@@ -26,13 +26,21 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
+      # This action installs command-line tools and accepts the SDK licenses.
+      # Install packages separately: the action's packages input passes a
+      # multiline block as one sdkmanager argument, which makes sdkmanager
+      # report the entire list as one unknown package.
+      - name: Set up Android SDK command-line tools
         uses: android-actions/setup-android@v4
-        with:
-          packages: |
-            platform-tools
-            platforms;android-37.0
-            build-tools;37.0.0
+
+      - name: Install required Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-37.0" \
+            "build-tools;37.0.0"
 
       - name: Verify Android SDK installation
         shell: bash
@@ -45,11 +53,6 @@ jobs:
           test -d "$SDK_DIR/platforms/android-37.0"
           test -d "$SDK_DIR/build-tools/37.0.0"
           test -d "$SDK_DIR/platform-tools"
-          set +o pipefail
-          yes | sdkmanager --licenses >/dev/null
-          LICENSE_EXIT=${PIPESTATUS[1]}
-          set -o pipefail
-          test "$LICENSE_EXIT" -eq 0
           sdkmanager --list_installed
 
       - name: Set up Gradle cache
