@@ -41,7 +41,7 @@ sealed class RestoreResult {
 }
 
 /**
- * Authenticated AES-256-GCM backup archive manager (schema v3).
+ * Authenticated AES-256-GCM backup archive manager (schema v4).
  * Explicitly NEVER exports API keys, Keystore material, or passcodes.
  * Fully backward-compatible with v1 and v2 .sardena backups.
  */
@@ -78,7 +78,7 @@ class BackupManager(private val db: SardenaDatabase) {
         val perfRecords = db.ceoDao().getAllPerformanceRecords()
 
         val root = JSONObject().apply {
-            put("schemaVersion", 3)
+            put("schemaVersion", 4)
             put("exportedAt", System.currentTimeMillis())
             put("company", JSONObject().apply {
                 put("id", company.id); put("name", company.name); put("tagline", company.tagline)
@@ -150,7 +150,7 @@ class BackupManager(private val db: SardenaDatabase) {
                         put("startedAt", t.startedAt ?: JSONObject.NULL); put("lastError", t.lastError)
                         put("fallbackUsed", t.fallbackUsed); put("fallbackReason", t.fallbackReason)
                         put("approvalId", t.approvalId ?: JSONObject.NULL); put("executionCount", t.executionCount)
-                        put("actionPayloadJson", t.actionPayloadJson); put("actionPayloadHash", t.actionPayloadHash)
+                        put("actionPayloadJson", t.actionPayloadJson); put("actionPayloadHash", t.actionPayloadHash); put("requiredToolsCsv", t.requiredToolsCsv)
                     })
                 }
             })
@@ -526,7 +526,8 @@ class BackupManager(private val db: SardenaDatabase) {
                     approvalId = if (o.isNull("approvalId")) null else o.optString("approvalId"),
                     executionCount = o.optInt("executionCount", 0),
                     actionPayloadJson = o.optString("actionPayloadJson"),
-                    actionPayloadHash = o.optString("actionPayloadHash")
+                    actionPayloadHash = o.optString("actionPayloadHash"),
+                    requiredToolsCsv = o.optString("requiredToolsCsv", "")
                 )
             })
         }
