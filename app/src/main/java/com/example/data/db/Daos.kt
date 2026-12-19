@@ -252,8 +252,20 @@ interface TaskDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(tasks: List<TaskEntity>)
 
-    @Query("UPDATE tasks SET status = :status, resultSummary = :summary, updatedAt = :updatedAt, completedAt = :completedAt WHERE id = :id AND status NOT IN ('COMPLETED', 'CANCELLED')")
-    suspend fun updateResult(id: String, status: String, summary: String, updatedAt: Long, completedAt: Long?)
+    @Query("UPDATE tasks SET status = :status, resultSummary = :summary, updatedAt = :updatedAt, completedAt = :completedAt WHERE id = :id AND status NOT IN ('COMPLETED', 'CANCELLED') AND (:status != 'COMPLETED' OR status = 'IN_PROGRESS')")
+    suspend fun updateResult(id: String, status: String, summary: String, updatedAt: Long, completedAt: Long?): Int
+
+    /**
+     * Atomic failure update from IN_PROGRESS preserving executionCount and startedAt.
+     */
+    @Query("UPDATE tasks SET status = 'FAILED', executionOrigin = 'FAILED', lastError = :lastError, resultSummary = :summary, retryCount = retryCount + 1, nextRetryAt = :nextRetryAt, updatedAt = :updatedAt WHERE id = :id AND status = 'IN_PROGRESS'")
+    suspend fun recordFailureFromInProgress(
+        id: String,
+        summary: String,
+        lastError: String,
+        nextRetryAt: Long?,
+        updatedAt: Long
+    ): Int
 
     /**
      * Atomic execution claim: transitions QUEUED/CREATED/PAUSED/FAILED -> IN_PROGRESS
@@ -498,6 +510,22 @@ interface GovernanceDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertApprovals(approvals: List<ApprovalEntity>)
+
+    /**
+     * Atomic claim preventing concurrent replay, revocation races, and expired approval execution.
+     */
+    @Query("""
+        UPDATE approvals
+        SET executionStatus = 'EXECUTING'
+        WHERE id = :id
+          AND status = 'APPROVED'
+          AND executionStatus = 'APPROVED_PENDING_EXECUTION'
+          AND revokedAt IS NULL
+          AND executedAt IS NULL
+          AND requestVersion = :expectedVersion
+          AND (expiresAt IS NULL OR expiresAt >= :now)
+    """)
+    suspend fun claimApprovalForExecution(id: String, expectedVersion: Int, now: Long): Int
 
     @Query("DELETE FROM approvals")
     suspend fun clearApprovals()

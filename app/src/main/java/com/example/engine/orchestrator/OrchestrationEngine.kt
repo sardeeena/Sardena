@@ -21,6 +21,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.io.File
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -768,16 +769,15 @@ class OrchestrationEngine(
                 db.taskDao().upsertExecution(
                     TaskExecutionEntity(runningExecId, task.id, emp.id, model.id, "FAILED", task.description, "", response.message, failedNow - now, 0, now, failedNow, attempt, ExecutionOrigin.FAILED.name, aiProv.providerId, fallbackUsed, fallbackReason, task.idempotencyKey.orEmpty())
                 )
-                db.taskDao().upsert(
-                    task.copy(
-                        status = TaskStatus.FAILED.name,
-                        executionOrigin = ExecutionOrigin.FAILED.name,
-                        lastError = response.message,
-                        resultSummary = "Failed: ${response.message}",
-                        retryCount = task.retryCount + 1,
-                        nextRetryAt = if (task.retryCount < task.maxRetries) failedNow + (5_000L * (task.retryCount + 1)) else null,
-                        updatedAt = failedNow
-                    )
+                val nextRetry = if (claimedTask.retryCount < claimedTask.maxRetries) {
+                    failedNow + (5_000L * (claimedTask.retryCount + 1))
+                } else null
+                db.taskDao().recordFailureFromInProgress(
+                    id = task.id,
+                    summary = "Failed: ${response.message}",
+                    lastError = response.message,
+                    nextRetryAt = nextRetry,
+                    updatedAt = failedNow
                 )
                 db.employeeDao().incrementFailed(emp.id, "Task failed — see details")
                 emitOfficeEvent(OfficeEventType.EMPLOYEE_TASK_FAILED, emp.id, zone, "Failed: ${task.title.take(18)}")
@@ -942,15 +942,46 @@ class OrchestrationEngine(
                 if (approval.status != "PENDING") {
                     return@withTransaction Result.failure(IllegalStateException("Only PENDING approvals can be approved (current: ${approval.status})."))
                 }
-                if (relatedTask != null) {
-                    val expectedHash = ApprovalIntegrity.computePayloadHash(
-                        actionType = relatedTask.approvalActionType ?: approval.actionType,
-                        payloadJson = relatedTask.actionPayloadJson,
-                        requestVersion = relatedTask.outputVersion,
-                        taskId = relatedTask.id,
-                        companyId = relatedTask.companyId
+                if (approval.expiresAt != null && now > approval.expiresAt) {
+                    val expired = approval.copy(
+                        status = "INVALIDATED",
+                        executionStatus = "INVALIDATED",
+                        ownerDecisionNote = "Approval expired before Owner decision.",
+                        decidedAt = now
                     )
-                    if (expectedHash != approval.actionPayloadHash) {
+                    db.governanceDao().upsertApproval(expired)
+                    return@withTransaction Result.failure(IllegalStateException("Approval expired before decision."))
+                }
+                if (relatedTask != null) {
+                    if (relatedTask.companyId != approval.companyId) {
+                        return@withTransaction Result.failure(SecurityException("Company identity mismatch for approval."))
+                    }
+                    if (relatedTask.status != TaskStatus.WAITING_FOR_APPROVAL.name) {
+                        return@withTransaction Result.failure(IllegalStateException("Associated task is not awaiting approval (status: ${relatedTask.status})."))
+                    }
+                    val expectedHash = try {
+                        ApprovalIntegrity.computePayloadHash(
+                            actionType = relatedTask.approvalActionType ?: approval.actionType,
+                            payloadJson = relatedTask.actionPayloadJson,
+                            requestVersion = relatedTask.outputVersion,
+                            taskId = relatedTask.id,
+                            companyId = relatedTask.companyId
+                        )
+                    } catch (e: IllegalArgumentException) {
+                        val inv = approval.copy(
+                            status = "INVALIDATED",
+                            executionStatus = "INVALIDATED",
+                            ownerDecisionNote = "Malformed action payload JSON: ${e.message}",
+                            decidedAt = now
+                        )
+                        db.governanceDao().upsertApproval(inv)
+                        return@withTransaction Result.failure(IllegalArgumentException("Malformed action payload JSON: ${e.message}"))
+                    }
+                    val hashMatches = MessageDigest.isEqual(
+                        expectedHash.toByteArray(Charsets.UTF_8),
+                        approval.actionPayloadHash.toByteArray(Charsets.UTF_8)
+                    )
+                    if (!hashMatches) {
                         val inv = approval.copy(
                             status = "INVALIDATED",
                             executionStatus = "INVALIDATED",
@@ -1030,29 +1061,38 @@ class OrchestrationEngine(
      *    execute handler, record TaskExecutionEntity, verify success & Emergency Stop, and ONLY THEN
      *    transition IN_PROGRESS -> COMPLETED (or FAILED if handler fails).
      */
+    private sealed class ApprovedClaimOutcome {
+        data class Proceed(val company: CompanyEntity, val approval: ApprovalEntity, val task: TaskEntity) : ApprovedClaimOutcome()
+        data class Done(val result: Result<String>) : ApprovedClaimOutcome()
+    }
+
     suspend fun executeApprovedAction(approvalId: String, actorName: String): Result<String> {
-        val company = db.companyDao().getPrimaryCompany()
-            ?: return Result.failure(IllegalStateException("Company not initialized."))
-        if (company.isPaused) {
-            return Result.failure(IllegalStateException("Emergency Stop is active. Cannot execute approved action."))
-        }
-        val approval = db.governanceDao().getApprovalById(approvalId)
-            ?: return Result.failure(IllegalArgumentException("Approval not found."))
-        val task = approval.relatedTaskId?.let { db.taskDao().getById(it) }
-            ?: return Result.failure(IllegalStateException("Associated task missing."))
+        val now = System.currentTimeMillis()
+        // Verify and atomically claim both approval and task in a single DB transaction
+        // so concurrent replays, revocations, or parameter tampering cannot race past checks.
+        val claimOutcome = db.withTransaction {
+            val company = db.companyDao().getPrimaryCompany()
+                ?: return@withTransaction ApprovedClaimOutcome.Done(Result.failure(IllegalStateException("Company not initialized.")))
+            if (company.isPaused) {
+                return@withTransaction ApprovedClaimOutcome.Done(Result.failure(IllegalStateException("Emergency Stop is active. Cannot execute approved action.")))
+            }
+            val approval = db.governanceDao().getApprovalById(approvalId)
+                ?: return@withTransaction ApprovedClaimOutcome.Done(Result.failure(IllegalArgumentException("Approval not found.")))
+            val task = approval.relatedTaskId?.let { db.taskDao().getById(it) }
+                ?: return@withTransaction ApprovedClaimOutcome.Done(Result.failure(IllegalStateException("Associated task missing.")))
 
-        val check = ApprovalIntegrity.verifyApprovalForExecution(
-            approval = approval,
-            currentActionType = task.approvalActionType ?: approval.actionType,
-            currentPayloadJson = task.actionPayloadJson,
-            currentVersion = task.outputVersion,
-            currentTaskId = task.id,
-            currentCompanyId = company.id
-        )
+            val check = ApprovalIntegrity.verifyApprovalForExecution(
+                approval = approval,
+                currentActionType = task.approvalActionType ?: approval.actionType,
+                currentPayloadJson = task.actionPayloadJson,
+                currentVersion = task.outputVersion,
+                currentTaskId = task.id,
+                currentCompanyId = company.id,
+                nowMs = now
+            )
 
-        if (check is ApprovalVerificationResult.Invalid) {
-            db.withTransaction {
-                if (check.reason.contains("hash mismatch", true) || check.reason.contains("changed", true) || check.reason.contains("mismatch", true)) {
+            if (check is ApprovalVerificationResult.Invalid) {
+                if (check.reason.contains("hash mismatch", true) || check.reason.contains("changed", true) || check.reason.contains("mismatch", true) || check.reason.contains("Invalid action payload", true)) {
                     db.governanceDao().upsertApproval(approval.copy(status = "INVALIDATED", executionStatus = "INVALIDATED"))
                     if (TaskStateMachine.canTransition(TaskStatus.fromLegacy(task.status), TaskStatus.WAITING_FOR_APPROVAL)) {
                         transitionTask(task, TaskStatus.WAITING_FOR_APPROVAL, summary = "Approval invalidated: ${check.reason}")
@@ -1061,15 +1101,12 @@ class OrchestrationEngine(
                 db.governanceDao().insertAuditLog(
                     AuditLogEntity(UUID.randomUUID().toString(), company.id, "SYSTEM", actorName, "APPROVAL_EXECUTION_BLOCKED", "APPROVAL", approval.id, check.reason, "CRITICAL")
                 )
+                return@withTransaction ApprovedClaimOutcome.Done(Result.failure(SecurityException(check.reason)))
             }
-            return Result.failure(SecurityException(check.reason))
-        }
 
-        val valid = check as ApprovalVerificationResult.Valid
-        val now = System.currentTimeMillis()
-        if (valid.isDraftOnly) {
-            // Honest safety boundary: external email / publishing / payment connector is NOT implemented.
-            db.withTransaction {
+            val valid = check as ApprovalVerificationResult.Valid
+            if (valid.isDraftOnly) {
+                // Honest safety boundary: external email / publishing / payment connector is NOT implemented.
                 db.governanceDao().upsertApproval(
                     approval.copy(executionStatus = "DRAFT_ONLY", executedAt = null)
                 )
@@ -1085,18 +1122,39 @@ class OrchestrationEngine(
                 db.governanceDao().insertAuditLog(
                     AuditLogEntity(UUID.randomUUID().toString(), company.id, "SYSTEM", actorName, "ACTION_KEPT_DRAFT_ONLY", "APPROVAL", approval.id, "External integration for ${approval.actionType} not implemented; kept safely in DRAFT_ONLY.", "WARN")
                 )
+                return@withTransaction ApprovedClaimOutcome.Done(
+                    Result.success("DRAFT_ONLY: ${approval.actionType} verified and retained as local draft (no external execution occurred).")
+                )
             }
-            return Result.success("DRAFT_ONLY: ${approval.actionType} verified and retained as local draft (no external execution occurred).")
+
+            if (task.status != TaskStatus.APPROVED_PENDING_EXECUTION.name) {
+                return@withTransaction ApprovedClaimOutcome.Done(
+                    Result.failure(IllegalStateException("Approved task is not ready for execution (status: ${task.status})."))
+                )
+            }
+            val approvalClaimed = db.governanceDao().claimApprovalForExecution(approval.id, task.outputVersion, now)
+            if (approvalClaimed == 0) {
+                return@withTransaction ApprovedClaimOutcome.Done(
+                    Result.failure(SecurityException("Approval could not be claimed atomically (already executing, executed, revoked, or expired)."))
+                )
+            }
+            val taskClaimed = db.taskDao().claimApprovedTaskForExecution(task.id, now)
+            if (taskClaimed == 0) {
+                db.governanceDao().upsertApproval(approval)
+                return@withTransaction ApprovedClaimOutcome.Done(
+                    Result.failure(IllegalStateException("Approved task could not be claimed (status: ${task.status}; already executing or terminal)."))
+                )
+            }
+            val freshTask = db.taskDao().getById(task.id) ?: task
+            ApprovedClaimOutcome.Proceed(company, approval.copy(executionStatus = "EXECUTING"), freshTask)
         }
 
-        // Atomic claim APPROVED_PENDING_EXECUTION -> IN_PROGRESS (prevents replay / duplicate execution)
-        val claimed = db.taskDao().claimApprovedTaskForExecution(task.id, now)
-        if (claimed == 0) {
-            return Result.failure(IllegalStateException("Approved task could not be claimed (status: ${task.status}; already executing or terminal)."))
+        val (company, approval, claimedTask) = when (claimOutcome) {
+            is ApprovedClaimOutcome.Done -> return claimOutcome.result
+            is ApprovedClaimOutcome.Proceed -> Triple(claimOutcome.company, claimOutcome.approval, claimOutcome.task)
         }
-
+        val task = claimedTask
         val execId = UUID.randomUUID().toString()
-        val claimedTask = db.taskDao().getById(task.id) ?: task
         db.taskDao().upsertExecution(
             TaskExecutionEntity(
                 id = execId,

@@ -13,8 +13,8 @@ permissions:
 jobs:
   verify:
     name: Test, Lint & Build Debug APK
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -27,19 +27,62 @@ jobs:
           java-version: "17"
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          packages: |
+            platform-tools
+            platforms;android-37.0
+            build-tools;37.0.0
+
+      - name: Verify Android SDK installation
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          echo "ANDROID_HOME=${ANDROID_HOME:-}"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-}"
+          test -n "$SDK_DIR"
+          test -d "$SDK_DIR/platforms/android-37.0"
+          test -d "$SDK_DIR/build-tools/37.0.0"
+          test -d "$SDK_DIR/platform-tools"
+          set +o pipefail
+          yes | sdkmanager --licenses >/dev/null
+          LICENSE_EXIT=${PIPESTATUS[1]}
+          set -o pipefail
+          test "$LICENSE_EXIT" -eq 0
+          sdkmanager --list_installed
 
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Ensure Gradle wrapper is executable
+        run: chmod +x ./gradlew
+
+      - name: Generate ephemeral debug keystore when absent
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair \
+              -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
       - name: Run unit, migration, and Robolectric Compose UI tests
-        run: ./gradlew --no-daemon :app:testDebugUnitTest
+        run: ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest
 
       - name: Run Android Lint
-        run: ./gradlew --no-daemon :app:lintDebug
+        run: ./gradlew --no-daemon --stacktrace :app:lintDebug
 
       - name: Build Debug APK
-        run: ./gradlew --no-daemon :app:assembleDebug
+        run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
 
       - name: Upload Debug APK artifact
         if: success()
@@ -50,7 +93,7 @@ jobs:
           retention-days: 14
 
       - name: Upload test and lint reports
-        if: always()
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: sardena-ops-reports

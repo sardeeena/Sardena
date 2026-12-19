@@ -370,15 +370,15 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
     fun moveTaskStatus(task: TaskEntity, newStatusRaw: String) {
         viewModelScope.launch {
             val target = TaskStatus.fromLegacy(newStatusRaw)
-            if (task.requiresApproval && target == TaskStatus.COMPLETED) {
-                _snackbar.value = "Approval and authorized execution required before COMPLETED."
+            if (target == TaskStatus.COMPLETED) {
+                _snackbar.value = "Tasks can only reach COMPLETED through verified execution."
                 return@launch
             }
             if (!TaskStateMachine.canTransition(TaskStatus.fromLegacy(task.status), target)) {
                 _snackbar.value = "Illegal transition: ${task.status} → $target"
                 return@launch
             }
-            db.taskDao().updateResult(task.id, target.name, task.resultSummary, System.currentTimeMillis(), if (target == TaskStatus.COMPLETED) System.currentTimeMillis() else null)
+            db.taskDao().updateResult(task.id, target.name, task.resultSummary, System.currentTimeMillis(), null)
         }
     }
 

@@ -6,6 +6,7 @@ import androidx.work.WorkerParameters
 import com.example.SardenaApplication
 import com.example.data.db.AuditLogEntity
 import com.example.data.db.TaskStatus
+import kotlinx.coroutines.CancellationException
 import java.util.UUID
 
 /**
@@ -39,34 +40,59 @@ class TaskExecutionWorker(
             return Result.success()
         }
 
-        val outcome = app.orchestrator.runTaskNow(taskId)
+        val outcome = try {
+            app.orchestrator.runTaskNow(taskId)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            val now = System.currentTimeMillis()
+            val stuck = app.database.taskDao().getById(taskId)
+            val errMsg = t.message ?: t::class.java.simpleName
+            if (stuck != null && stuck.status == TaskStatus.IN_PROGRESS.name) {
+                app.database.taskDao().recordFailureFromInProgress(
+                    id = stuck.id,
+                    summary = "Worker error: $errMsg",
+                    lastError = errMsg,
+                    nextRetryAt = null,
+                    updatedAt = now
+                )
+            }
+            kotlin.Result.failure(t)
+        }
         if (outcome.isSuccess) {
             return Result.success()
         }
 
-        val updated = app.database.taskDao().getById(taskId)
+        // Re-check Emergency Stop before deciding retry vs stop
+        if (app.database.companyDao().getPrimaryCompany()?.isPaused == true) {
+            return Result.success()
+        }
+
+        val updated = app.database.taskDao().getById(taskId) ?: return Result.success()
         val err = outcome.exceptionOrNull()?.message.orEmpty()
-        return if (
-            updated != null &&
-            updated.status == TaskStatus.FAILED.name &&
-            updated.retryCount < updated.maxRetries &&
-            !err.contains("Emergency Stop", ignoreCase = true) &&
-            !err.contains("duplicate", ignoreCase = true) &&
-            !err.contains("terminal", ignoreCase = true)
-        ) {
-            // Re-queue safely before returning retry so WorkManager backoff executes it cleanly
-            app.database.taskDao().transitionIfStatus(
-                id = updated.id,
-                expectedStatus = TaskStatus.FAILED.name,
-                toStatus = TaskStatus.QUEUED.name,
-                summary = "Scheduled retry via WorkManager (${updated.retryCount}/${updated.maxRetries}).",
-                lastError = updated.lastError,
-                origin = updated.executionOrigin,
-                now = System.currentTimeMillis()
-            )
-            Result.retry()
-        } else {
-            Result.success()
+        return when (updated.status) {
+            TaskStatus.FAILED.name -> {
+                val retryEligible = updated.retryCount < updated.maxRetries &&
+                    !err.contains("Emergency Stop", ignoreCase = true) &&
+                    !err.contains("duplicate", ignoreCase = true) &&
+                    !err.contains("terminal", ignoreCase = true)
+                if (retryEligible) {
+                    val requeued = app.database.taskDao().transitionIfStatus(
+                        id = updated.id,
+                        expectedStatus = TaskStatus.FAILED.name,
+                        toStatus = TaskStatus.QUEUED.name,
+                        summary = "Scheduled retry via WorkManager (${updated.retryCount}/${updated.maxRetries}).",
+                        lastError = updated.lastError,
+                        origin = updated.executionOrigin,
+                        now = System.currentTimeMillis()
+                    )
+                    if (requeued > 0) Result.retry() else Result.failure()
+                } else {
+                    // Reflect exhausted/non-retryable failure honestly in WorkManager state
+                    Result.failure()
+                }
+            }
+            else -> Result.success()
         }
     }
 }

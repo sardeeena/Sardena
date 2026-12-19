@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.ArrayDeque
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Resource-aware, dynamically adjustable concurrency controller.
@@ -30,6 +31,8 @@ class DynamicConcurrencyController(
     private val mutex = Mutex()
     private var configuredMax: Int = initialConfiguredMax.coerceAtLeast(1)
     private var activeCountInternal: Int = 0
+    private var nextSeq: Long = 0L
+    private var lastServedDepartmentId: String? = null
     private val waiters = ArrayDeque<Waiter>()
 
     private val _activeCount = MutableStateFlow(0)
@@ -41,7 +44,9 @@ class DynamicConcurrencyController(
     private data class Waiter(
         val priorityRank: Int,
         val departmentId: String,
-        val signal: CompletableDeferred<Unit>
+        val enqueueSeq: Long,
+        val signal: CompletableDeferred<Unit>,
+        var granted: Boolean = false
     )
 
     companion object {
@@ -131,16 +136,21 @@ class DynamicConcurrencyController(
         eff
     }
 
+    suspend fun queuedCount(): Int = mutex.withLock { waiters.size }
+
     suspend fun <T> withPermit(
         priority: String = "MEDIUM",
         departmentId: String = "default",
         block: suspend () -> T
     ): T {
+        val released = AtomicBoolean(false)
         acquire(priority, departmentId)
         return try {
             block()
         } finally {
-            release()
+            if (released.compareAndSet(false, true)) {
+                release()
+            }
         }
     }
 
@@ -150,10 +160,11 @@ class DynamicConcurrencyController(
             _effectiveLimit.value = eff
             if (activeCountInternal < eff && waiters.isEmpty()) {
                 activeCountInternal++
+                lastServedDepartmentId = departmentId
                 _activeCount.value = activeCountInternal
                 null
             } else {
-                val w = Waiter(priorityRank(priority), departmentId, CompletableDeferred())
+                val w = Waiter(priorityRank(priority), departmentId, nextSeq++, CompletableDeferred())
                 waiters.addLast(w)
                 w
             }
@@ -162,10 +173,12 @@ class DynamicConcurrencyController(
             try {
                 waiter.signal.await()
             } catch (t: Throwable) {
-                // If cancelled while waiting, remove cleanly or hand back granted slot
+                // Refund slot if drainEligibleWaitersLocked already marked granted = true
+                // even if signal.complete(Unit) had not executed yet before cancellation.
                 var refund = false
                 mutex.withLock {
-                    if (!waiters.remove(waiter) && waiter.signal.isCompleted && !waiter.signal.isCancelled) {
+                    if (!waiters.remove(waiter) && waiter.granted) {
+                        waiter.granted = false
                         refund = true
                     }
                 }
@@ -178,7 +191,9 @@ class DynamicConcurrencyController(
     suspend fun release() {
         val toWake = mutableListOf<Waiter>()
         mutex.withLock {
-            activeCountInternal = (activeCountInternal - 1).coerceAtLeast(0)
+            if (activeCountInternal > 0) {
+                activeCountInternal--
+            }
             val eff = calculateEffectiveLimit(configuredMax)
             _effectiveLimit.value = eff
             drainEligibleWaitersLocked(eff, toWake)
@@ -188,15 +203,17 @@ class DynamicConcurrencyController(
     }
 
     private fun drainEligibleWaitersLocked(effLimit: Int, out: MutableList<Waiter>) {
-        val lastDept = out.lastOrNull()?.departmentId
         while (activeCountInternal < effLimit && waiters.isNotEmpty()) {
-            // Prefer highest priority, then a department different from the last woken
-            val list = waiters.toList()
-            val best = list.minWithOrNull(
+            val prevDept = lastServedDepartmentId
+            // Highest priority first, then round-robin across departments, then FIFO sequence
+            val best = waiters.minWithOrNull(
                 compareBy<Waiter> { it.priorityRank }
-                    .thenBy { if (it.departmentId == lastDept) 1 else 0 }
+                    .thenBy { if (it.departmentId == prevDept) 1 else 0 }
+                    .thenBy { it.enqueueSeq }
             ) ?: break
             waiters.remove(best)
+            best.granted = true
+            lastServedDepartmentId = best.departmentId
             activeCountInternal++
             out.add(best)
         }

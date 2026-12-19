@@ -2,9 +2,6 @@ package com.example.engine.orchestrator
 
 import com.example.data.db.ApprovalEntity
 import com.example.data.db.TaskStatus
-import org.json.JSONArray
-import org.json.JSONObject
-import org.json.JSONTokener
 import java.math.BigDecimal
 import java.security.MessageDigest
 
@@ -121,67 +118,274 @@ object ApprovalIntegrity {
     )
 
     /**
-     * Produces deterministic canonical JSON regardless of object key order,
-     * whitespace, or equivalent numeric representations (e.g., 10.0 == 10, 1e2 == 100).
+     * Produces deterministic canonical JSON using a strict RFC 8259 recursive-descent parser.
+     *
+     * Strictly rejects:
+     * - Trailing garbage after the root value
+     * - Duplicate object keys at any depth (including unicode-escaped duplicates)
+     * - Trailing commas, single-quoted strings, unquoted keys, and comments
+     * - Unescaped control chars, invalid escape sequences, and lone UTF-16 surrogates
+     * - Invalid numbers (leading zeros like 01, +1, .5, 5., 1e, NaN, Infinity)
+     * - Excessive nesting (> 64 levels) or extreme exponents (|exp| > 10_000)
+     *
+     * Empty/blank input maps to "{}" for parameterless approvals.
      */
     fun canonicalizeJson(raw: String): String {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return "{}"
-        return try {
-            val parsed = JSONTokener(trimmed).nextValue()
-            // Ensure no trailing garbage after JSON value
-            when (parsed) {
-                is JSONObject -> canonicalizeObject(parsed)
-                is JSONArray -> canonicalizeArray(parsed)
-                else -> canonicalizeScalar(parsed)
+        return StrictJsonCanonicalizer(trimmed).parseAndCanonicalize()
+    }
+
+    private class StrictJsonCanonicalizer(private val input: String) {
+        private var pos = 0
+        private val len = input.length
+        private val maxDepth = 64
+
+        fun parseAndCanonicalize(): String {
+            skipWhitespace()
+            val canonical = parseValue(depth = 0)
+            skipWhitespace()
+            if (pos != len) {
+                throw IllegalArgumentException("Trailing unexpected character '${input[pos]}' at index $pos.")
             }
-        } catch (_: Exception) {
-            // Non-JSON payload: preserve exact content as canonical quoted JSON string
-            quoteJsonString(trimmed)
+            return canonical
         }
-    }
 
-    private fun canonicalizeObject(obj: JSONObject): String {
-        val keys = obj.keys().asSequence().toList().sorted()
-        val entries = keys.joinToString(",") { key ->
-            val value = obj.opt(key)
-            "${quoteJsonString(key)}:${canonicalizeValue(value)}"
-        }
-        return "{$entries}"
-    }
-
-    private fun canonicalizeArray(arr: JSONArray): String {
-        val items = (0 until arr.length()).joinToString(",") { idx ->
-            canonicalizeValue(arr.opt(idx))
-        }
-        return "[$items]"
-    }
-
-    private fun canonicalizeValue(value: Any?): String = when (value) {
-        null, JSONObject.NULL -> "null"
-        is JSONObject -> canonicalizeObject(value)
-        is JSONArray -> canonicalizeArray(value)
-        is Boolean -> if (value) "true" else "false"
-        is Number -> canonicalizeNumber(value)
-        is String -> quoteJsonString(value)
-        else -> quoteJsonString(value.toString())
-    }
-
-    private fun canonicalizeScalar(value: Any?): String = canonicalizeValue(value)
-
-    private fun canonicalizeNumber(num: Number): String {
-        return when (num) {
-            is Byte, is Short, is Int, is Long -> num.toLong().toString()
-            is Double -> {
-                if (num.isNaN() || num.isInfinite()) "null"
-                else normalizeDecimal(BigDecimal.valueOf(num))
+        private fun skipWhitespace() {
+            while (pos < len) {
+                when (input[pos]) {
+                    ' ', '\t', '\r', '\n' -> pos++
+                    else -> return
+                }
             }
-            is Float -> {
-                if (num.isNaN() || num.isInfinite()) "null"
-                else normalizeDecimal(BigDecimal.valueOf(num.toDouble()))
+        }
+
+        private fun parseValue(depth: Int): String {
+            if (depth > maxDepth) {
+                throw IllegalArgumentException("JSON nesting depth exceeds maximum ($maxDepth).")
             }
-            is BigDecimal -> normalizeDecimal(num)
-            else -> runCatching { normalizeDecimal(BigDecimal(num.toString())) }.getOrElse { num.toString() }
+            if (pos >= len) {
+                throw IllegalArgumentException("Unexpected end of JSON input at index $pos.")
+            }
+            return when (input[pos]) {
+                '{' -> parseObject(depth + 1)
+                '[' -> parseArray(depth + 1)
+                '"' -> quoteJsonString(parseString())
+                't' -> parseLiteral("true")
+                'f' -> parseLiteral("false")
+                'n' -> parseLiteral("null")
+                '-', in '0'..'9' -> parseNumber()
+                else -> throw IllegalArgumentException("Invalid JSON token starting with '${input[pos]}' at index $pos.")
+            }
+        }
+
+        private fun parseObject(depth: Int): String {
+            expect('{')
+            skipWhitespace()
+            if (pos < len && input[pos] == '}') {
+                pos++
+                return "{}"
+            }
+            val entries = sortedMapOf<String, String>()
+            while (true) {
+                skipWhitespace()
+                if (pos >= len || input[pos] != '"') {
+                    throw IllegalArgumentException("Expected quoted object key at index $pos.")
+                }
+                val key = parseString()
+                if (entries.containsKey(key)) {
+                    throw IllegalArgumentException("Duplicate JSON object key '$key' rejected.")
+                }
+                skipWhitespace()
+                expect(':')
+                skipWhitespace()
+                entries[key] = parseValue(depth)
+                skipWhitespace()
+                when {
+                    pos < len && input[pos] == ',' -> {
+                        pos++
+                        skipWhitespace()
+                        if (pos < len && input[pos] == '}') {
+                            throw IllegalArgumentException("Trailing comma in JSON object at index $pos.")
+                        }
+                    }
+                    pos < len && input[pos] == '}' -> {
+                        pos++
+                        break
+                    }
+                    else -> throw IllegalArgumentException("Expected ',' or '}' in JSON object at index $pos.")
+                }
+            }
+            return entries.entries.joinToString(prefix = "{", postfix = "}", separator = ",") { (k, v) ->
+                "${quoteJsonString(k)}:$v"
+            }
+        }
+
+        private fun parseArray(depth: Int): String {
+            expect('[')
+            skipWhitespace()
+            if (pos < len && input[pos] == ']') {
+                pos++
+                return "[]"
+            }
+            val items = mutableListOf<String>()
+            while (true) {
+                skipWhitespace()
+                items.add(parseValue(depth))
+                skipWhitespace()
+                when {
+                    pos < len && input[pos] == ',' -> {
+                        pos++
+                        skipWhitespace()
+                        if (pos < len && input[pos] == ']') {
+                            throw IllegalArgumentException("Trailing comma in JSON array at index $pos.")
+                        }
+                    }
+                    pos < len && input[pos] == ']' -> {
+                        pos++
+                        break
+                    }
+                    else -> throw IllegalArgumentException("Expected ',' or ']' in JSON array at index $pos.")
+                }
+            }
+            return items.joinToString(prefix = "[", postfix = "]", separator = ",")
+        }
+
+        private fun parseString(): String {
+            expect('"')
+            val out = StringBuilder()
+            while (pos < len) {
+                val ch = input[pos++]
+                when {
+                    ch == '"' -> return out.toString()
+                    ch.code < 0x20 -> throw IllegalArgumentException("Unescaped control character in JSON string at index ${pos - 1}.")
+                    ch == '\\' -> {
+                        if (pos >= len) throw IllegalArgumentException("Unterminated escape sequence at index $pos.")
+                        when (val esc = input[pos++]) {
+                            '"' -> out.append('"')
+                            '\\' -> out.append('\\')
+                            '/' -> out.append('/')
+                            'b' -> out.append('\b')
+                            'f' -> out.append('\u000C')
+                            'n' -> out.append('\n')
+                            'r' -> out.append('\r')
+                            't' -> out.append('\t')
+                            'u' -> {
+                                val codeUnit = parseHex4()
+                                if (codeUnit in 0xD800..0xDBFF) {
+                                    // High surrogate MUST be followed by a valid low surrogate escape
+                                    if (pos + 2 > len || input[pos] != '\\' || input[pos + 1] != 'u') {
+                                        throw IllegalArgumentException("Unpaired high UTF-16 surrogate at index $pos.")
+                                    }
+                                    pos += 2
+                                    val low = parseHex4()
+                                    if (low !in 0xDC00..0xDFFF) {
+                                        throw IllegalArgumentException("Invalid low UTF-16 surrogate at index $pos.")
+                                    }
+                                    out.append(codeUnit.toChar())
+                                    out.append(low.toChar())
+                                } else if (codeUnit in 0xDC00..0xDFFF) {
+                                    throw IllegalArgumentException("Unpaired low UTF-16 surrogate at index $pos.")
+                                } else {
+                                    out.append(codeUnit.toChar())
+                                }
+                            }
+                            else -> throw IllegalArgumentException("Invalid escape sequence '\\$esc' at index ${pos - 1}.")
+                        }
+                    }
+                    ch.isHighSurrogate() -> {
+                        if (pos >= len || !input[pos].isLowSurrogate()) {
+                            throw IllegalArgumentException("Unpaired high UTF-16 surrogate at index ${pos - 1}.")
+                        }
+                        out.append(ch)
+                        out.append(input[pos++])
+                    }
+                    ch.isLowSurrogate() -> throw IllegalArgumentException("Unpaired low UTF-16 surrogate at index ${pos - 1}.")
+                    else -> out.append(ch)
+                }
+            }
+            throw IllegalArgumentException("Unterminated JSON string.")
+        }
+
+        private fun parseHex4(): Int {
+            if (pos + 4 > len) {
+                throw IllegalArgumentException("Incomplete unicode escape sequence at index $pos.")
+            }
+            var value = 0
+            repeat(4) {
+                val c = input[pos++]
+                val digit = when (c) {
+                    in '0'..'9' -> c - '0'
+                    in 'a'..'f' -> c - 'a' + 10
+                    in 'A'..'F' -> c - 'A' + 10
+                    else -> throw IllegalArgumentException("Invalid hex digit '$c' in unicode escape at index ${pos - 1}.")
+                }
+                value = (value shl 4) or digit
+            }
+            return value
+        }
+
+        private fun parseNumber(): String {
+            val start = pos
+            if (input[pos] == '-') pos++
+            if (pos >= len) throw IllegalArgumentException("Incomplete number at index $start.")
+
+            when (input[pos]) {
+                '0' -> {
+                    pos++
+                    if (pos < len && input[pos] in '0'..'9') {
+                        throw IllegalArgumentException("Leading zero in JSON number at index $start.")
+                    }
+                }
+                in '1'..'9' -> {
+                    while (pos < len && input[pos] in '0'..'9') pos++
+                }
+                else -> throw IllegalArgumentException("Invalid JSON number at index $start.")
+            }
+
+            if (pos < len && input[pos] == '.') {
+                pos++
+                val fracStart = pos
+                while (pos < len && input[pos] in '0'..'9') pos++
+                if (pos == fracStart) {
+                    throw IllegalArgumentException("Missing fractional digits in JSON number at index $start.")
+                }
+            }
+
+            if (pos < len && (input[pos] == 'e' || input[pos] == 'E')) {
+                pos++
+                if (pos < len && (input[pos] == '+' || input[pos] == '-')) pos++
+                val expStart = pos
+                while (pos < len && input[pos] in '0'..'9') pos++
+                if (pos == expStart) {
+                    throw IllegalArgumentException("Missing exponent digits in JSON number at index $start.")
+                }
+                val expText = input.substring(expStart, pos).trimStart('0').ifEmpty { "0" }
+                if (expText.length > 5 || expText.toInt() > 10_000) {
+                    throw IllegalArgumentException("JSON number exponent out of safe canonical bounds at index $start.")
+                }
+            }
+
+            val rawNum = input.substring(start, pos)
+            val bd = runCatching { BigDecimal(rawNum) }.getOrElse {
+                throw IllegalArgumentException("Invalid numeric representation '$rawNum' at index $start.", it)
+            }
+            return normalizeDecimal(bd)
+        }
+
+        private fun parseLiteral(expected: String): String {
+            if (!input.startsWith(expected, startIndex = pos)) {
+                throw IllegalArgumentException("Invalid JSON literal at index $pos; expected '$expected'.")
+            }
+            pos += expected.length
+            return expected
+        }
+
+        private fun expect(ch: Char) {
+            if (pos >= len || input[pos] != ch) {
+                throw IllegalArgumentException("Expected '$ch' at index $pos.")
+            }
+            pos++
         }
     }
 
@@ -275,13 +479,17 @@ object ApprovalIntegrity {
         if (approval.actionType != currentActionType || approval.requestVersion != currentVersion) {
             return ApprovalVerificationResult.Invalid("Action type or version changed after approval.")
         }
-        val expectedHash = computePayloadHash(
-            actionType = currentActionType,
-            payloadJson = currentPayloadJson,
-            requestVersion = currentVersion,
-            taskId = currentTaskId,
-            companyId = currentCompanyId
-        )
+        val expectedHash = try {
+            computePayloadHash(
+                actionType = currentActionType,
+                payloadJson = currentPayloadJson,
+                requestVersion = currentVersion,
+                taskId = currentTaskId,
+                companyId = currentCompanyId
+            )
+        } catch (e: IllegalArgumentException) {
+            return ApprovalVerificationResult.Invalid("Invalid action payload JSON: ${e.message}")
+        }
         val matches = MessageDigest.isEqual(
             expectedHash.toByteArray(Charsets.UTF_8),
             approval.actionPayloadHash.toByteArray(Charsets.UTF_8)
