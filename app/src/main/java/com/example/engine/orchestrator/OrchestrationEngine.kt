@@ -259,8 +259,6 @@ class OrchestrationEngine(
             priority = priority,
             progressPercent = 5,
             milestonesCsv = "Planning,Specialist Execution,Dependency Review,Executive Briefing",
-            deadlineAt = now + 7 * 86_400_000L,
-            budgetAllocated = if (lower.contains("investment") || lower.contains("budget")) 50000.0 else 15000.0,
             createdAt = now,
             updatedAt = now
         )
@@ -320,6 +318,7 @@ class OrchestrationEngine(
                 status = if (idx == 0) TaskStatus.QUEUED.name else TaskStatus.WAITING_FOR_DEPENDENCY.name,
                 requiresApproval = needsApproval,
                 approvalActionType = actionType,
+                requiredToolsCsv = "DELIVERABLE_WRITE",
                 createdAt = now + idx,
                 updatedAt = now + idx,
                 idempotencyKey = "$effectiveKey-$idx",
@@ -674,6 +673,7 @@ class OrchestrationEngine(
         val capCheck = CapabilityGuard.checkEmployeeForTask(
             employee = emp,
             department = dept,
+            requiredToolsCsv = task.requiredToolsCsv,
             requiresApproval = task.requiresApproval,
             approvalActionType = task.approvalActionType
         )
@@ -1457,8 +1457,6 @@ class OrchestrationEngine(
             priority = "HIGH",
             progressPercent = 10,
             milestonesCsv = steps.joinToString(",") { it.title.take(24) },
-            deadlineAt = now + 7 * 86_400_000L,
-            budgetAllocated = 15000.0,
             createdAt = now,
             updatedAt = now
         )
@@ -1517,6 +1515,7 @@ class OrchestrationEngine(
                         status = if (hasDeps) TaskStatus.WAITING_FOR_DEPENDENCY.name else TaskStatus.QUEUED.name,
                         requiresApproval = step.requiresApproval,
                         approvalActionType = step.approvalActionType,
+                        requiredToolsCsv = step.requiredToolsCsv,
                         createdAt = now + idx,
                         updatedAt = now + idx,
                         idempotencyKey = "plan-${plan.id}-${step.stepOrder}",
