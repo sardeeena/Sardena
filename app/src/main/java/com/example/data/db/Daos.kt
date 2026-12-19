@@ -412,6 +412,12 @@ interface CommunicationDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMessages(messages: List<MessageEntity>)
 
+    @Query("SELECT * FROM messages WHERE relatedTaskId = :taskId ORDER BY timestamp ASC")
+    fun observeMessagesForTask(taskId: String): Flow<List<MessageEntity>>
+
+    @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY timestamp DESC LIMIT :limit")
+    suspend fun getRecentMessagesInConversation(conversationId: String, limit: Int): List<MessageEntity>
+
     @Query("DELETE FROM messages")
     suspend fun clearMessages()
 
@@ -487,8 +493,122 @@ interface KnowledgeDao {
     @Query("SELECT * FROM employee_memory WHERE employeeId = :employeeId ORDER BY importance DESC, updatedAt DESC")
     suspend fun getEmployeeMemory(employeeId: String): List<EmployeeMemoryEntity>
 
+    @Query("SELECT * FROM department_memory ORDER BY updatedAt DESC")
+    suspend fun getAllDepartmentMemory(): List<DepartmentMemoryEntity>
+
+    @Query("DELETE FROM department_memory")
+    suspend fun clearDepartmentMemory()
+
+    @Query("SELECT * FROM employee_memory ORDER BY updatedAt DESC")
+    suspend fun getAllEmployeeMemory(): List<EmployeeMemoryEntity>
+
+    @Query("DELETE FROM employee_memory")
+    suspend fun clearEmployeeMemory()
+
+    @Query("SELECT * FROM deliverables WHERE taskId = :taskId ORDER BY createdAt DESC")
+    suspend fun getDeliverablesForTask(taskId: String): List<DeliverableEntity>
+
+    @Query("SELECT * FROM deliverables WHERE projectId = :projectId ORDER BY createdAt DESC")
+    suspend fun getDeliverablesForProject(projectId: String): List<DeliverableEntity>
+
+    @Query("SELECT * FROM deliverables WHERE id = :id LIMIT 1")
+    suspend fun getDeliverableById(id: String): DeliverableEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertEmployeeMemory(item: EmployeeMemoryEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAllDepartmentMemory(items: List<DepartmentMemoryEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAllEmployeeMemory(items: List<EmployeeMemoryEntity>)
+}
+
+@Dao
+interface CeoDao {
+    @Query("SELECT * FROM ceo_plans ORDER BY updatedAt DESC")
+    fun observePlans(): Flow<List<CeoPlanEntity>>
+
+    @Query("SELECT * FROM ceo_plans ORDER BY updatedAt DESC")
+    suspend fun getAllPlans(): List<CeoPlanEntity>
+
+    @Query("SELECT * FROM ceo_plans WHERE conversationId = :conversationId ORDER BY updatedAt DESC")
+    fun observePlansForConversation(conversationId: String): Flow<List<CeoPlanEntity>>
+
+    @Query("SELECT * FROM ceo_plans WHERE id = :id LIMIT 1")
+    suspend fun getPlanById(id: String): CeoPlanEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPlan(plan: CeoPlanEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPlans(plans: List<CeoPlanEntity>)
+
+    @Query("UPDATE ceo_plans SET status = :status, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updatePlanStatus(id: String, status: String, updatedAt: Long)
+
+    @Query("DELETE FROM ceo_plans")
+    suspend fun clearPlans()
+
+    @Query("SELECT * FROM ceo_plan_steps ORDER BY planId ASC, stepOrder ASC")
+    fun observeAllSteps(): Flow<List<CeoPlanStepEntity>>
+
+    @Query("SELECT * FROM ceo_plan_steps ORDER BY planId ASC, stepOrder ASC")
+    suspend fun getAllSteps(): List<CeoPlanStepEntity>
+
+    @Query("SELECT * FROM ceo_plan_steps WHERE planId = :planId ORDER BY stepOrder ASC")
+    suspend fun getStepsForPlan(planId: String): List<CeoPlanStepEntity>
+
+    @Query("SELECT * FROM ceo_plan_steps WHERE taskId = :taskId LIMIT 1")
+    suspend fun getStepByTaskId(taskId: String): CeoPlanStepEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertStep(step: CeoPlanStepEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSteps(steps: List<CeoPlanStepEntity>)
+
+    @Query("UPDATE ceo_plan_steps SET status = :status WHERE taskId = :taskId")
+    suspend fun updateStepStatusForTask(taskId: String, status: String)
+
+    @Query("DELETE FROM ceo_plan_steps")
+    suspend fun clearSteps()
+
+    @Query("SELECT * FROM deliverable_versions ORDER BY createdAt DESC")
+    fun observeAllVersions(): Flow<List<DeliverableVersionEntity>>
+
+    @Query("SELECT * FROM deliverable_versions ORDER BY deliverableId ASC, versionNumber ASC")
+    suspend fun getAllVersions(): List<DeliverableVersionEntity>
+
+    @Query("SELECT * FROM deliverable_versions WHERE deliverableId = :deliverableId ORDER BY versionNumber DESC")
+    suspend fun getVersionsForDeliverable(deliverableId: String): List<DeliverableVersionEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertVersion(version: DeliverableVersionEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertVersions(versions: List<DeliverableVersionEntity>)
+
+    @Query("DELETE FROM deliverable_versions")
+    suspend fun clearVersions()
+
+    @Query("SELECT * FROM agent_performance_records ORDER BY recordedAt DESC LIMIT 250")
+    fun observePerformanceRecords(): Flow<List<AgentPerformanceRecordEntity>>
+
+    @Query("SELECT * FROM agent_performance_records ORDER BY recordedAt DESC")
+    suspend fun getAllPerformanceRecords(): List<AgentPerformanceRecordEntity>
+
+    @Query("SELECT * FROM agent_performance_records WHERE employeeId = :employeeId ORDER BY recordedAt DESC")
+    suspend fun getPerformanceForEmployee(employeeId: String): List<AgentPerformanceRecordEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPerformanceRecord(record: AgentPerformanceRecordEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPerformanceRecords(records: List<AgentPerformanceRecordEntity>)
+
+    @Query("DELETE FROM agent_performance_records")
+    suspend fun clearPerformanceRecords()
 }
 
 @Dao

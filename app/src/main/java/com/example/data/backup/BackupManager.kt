@@ -28,6 +28,9 @@ data class BackupPreview(
     val deliverableCount: Int,
     val memoryCount: Int,
     val auditCount: Int,
+    val ceoPlanCount: Int = 0,
+    val deliverableVersionCount: Int = 0,
+    val performanceRecordCount: Int = 0,
     val checksumSha256: String,
     val rawJson: JSONObject
 )
@@ -38,9 +41,9 @@ sealed class RestoreResult {
 }
 
 /**
- * Authenticated AES-256-GCM backup archive manager (schema v2).
+ * Authenticated AES-256-GCM backup archive manager (schema v3).
  * Explicitly NEVER exports API keys, Keystore material, or passcodes.
- * Fully backward-compatible with v1 .sardena backups.
+ * Fully backward-compatible with v1 and v2 .sardena backups.
  */
 class BackupManager(private val db: SardenaDatabase) {
 
@@ -65,11 +68,17 @@ class BackupManager(private val db: SardenaDatabase) {
         val msgs = db.communicationDao().getAllMessages()
         val deliverables = db.knowledgeDao().getAllDeliverables()
         val companyMem = db.knowledgeDao().getAllCompanyMemory()
+        val deptMem = db.knowledgeDao().getAllDepartmentMemory()
+        val empMem = db.knowledgeDao().getAllEmployeeMemory()
         val approvals = db.governanceDao().getAllApprovals()
         val audits = db.governanceDao().getAllAuditLogs()
+        val ceoPlans = db.ceoDao().getAllPlans()
+        val ceoPlanSteps = db.ceoDao().getAllSteps()
+        val deliverableVersions = db.ceoDao().getAllVersions()
+        val perfRecords = db.ceoDao().getAllPerformanceRecords()
 
         val root = JSONObject().apply {
-            put("schemaVersion", 2)
+            put("schemaVersion", 3)
             put("exportedAt", System.currentTimeMillis())
             put("company", JSONObject().apply {
                 put("id", company.id); put("name", company.name); put("tagline", company.tagline)
@@ -162,6 +171,8 @@ class BackupManager(private val db: SardenaDatabase) {
                         put("attemptNumber", ex.attemptNumber); put("executionOrigin", ex.executionOrigin)
                         put("providerId", ex.providerId); put("fallbackUsed", ex.fallbackUsed)
                         put("fallbackReason", ex.fallbackReason); put("idempotencyKey", ex.idempotencyKey)
+                        put("validationStatus", ex.validationStatus); put("validationNotes", ex.validationNotes)
+                        put("estimatedCostUsd", ex.estimatedCostUsd)
                     })
                 }
             })
@@ -182,6 +193,8 @@ class BackupManager(private val db: SardenaDatabase) {
                         put("messageType", m.messageType); put("body", m.body); put("timestamp", m.timestamp)
                         put("relatedTaskId", m.relatedTaskId ?: JSONObject.NULL)
                         put("relatedProjectId", m.relatedProjectId ?: JSONObject.NULL)
+                        put("attachmentDeliverableId", m.attachmentDeliverableId ?: JSONObject.NULL)
+                        put("senderRole", m.senderRole); put("threadType", m.threadType)
                     })
                 }
             })
@@ -190,7 +203,26 @@ class BackupManager(private val db: SardenaDatabase) {
                     put(JSONObject().apply {
                         put("id", mm.id); put("companyId", mm.companyId); put("title", mm.title)
                         put("category", mm.category); put("content", mm.content)
-                        put("accessLevel", mm.accessLevel); put("isArchived", mm.isArchived)
+                        put("accessLevel", mm.accessLevel); put("sourceRef", mm.sourceRef)
+                        put("isArchived", mm.isArchived)
+                    })
+                }
+            })
+            put("departmentMemory", JSONArray().apply {
+                deptMem.forEach { dm ->
+                    put(JSONObject().apply {
+                        put("id", dm.id); put("companyId", dm.companyId); put("departmentId", dm.departmentId)
+                        put("title", dm.title); put("content", dm.content); put("sourceRef", dm.sourceRef)
+                        put("updatedAt", dm.updatedAt)
+                    })
+                }
+            })
+            put("employeeMemory", JSONArray().apply {
+                empMem.forEach { em ->
+                    put(JSONObject().apply {
+                        put("id", em.id); put("companyId", em.companyId); put("employeeId", em.employeeId)
+                        put("keyTopic", em.keyTopic); put("content", em.content); put("importance", em.importance)
+                        put("updatedAt", em.updatedAt)
                     })
                 }
             })
@@ -200,7 +232,66 @@ class BackupManager(private val db: SardenaDatabase) {
                         put("id", dl.id); put("companyId", dl.companyId); put("title", dl.title)
                         put("format", dl.format); put("fileName", dl.fileName); put("filePath", dl.filePath)
                         put("sizeBytes", dl.sizeBytes); put("createdByEmployeeId", dl.createdByEmployeeId)
-                        put("summary", dl.summary); put("sha256", dl.sha256)
+                        put("departmentId", dl.departmentId ?: JSONObject.NULL)
+                        put("projectId", dl.projectId ?: JSONObject.NULL)
+                        put("taskId", dl.taskId ?: JSONObject.NULL)
+                        put("summary", dl.summary); put("sha256", dl.sha256); put("createdAt", dl.createdAt)
+                        put("executionOrigin", dl.executionOrigin); put("validationStatus", dl.validationStatus)
+                        put("validationNotes", dl.validationNotes); put("currentVersion", dl.currentVersion)
+                    })
+                }
+            })
+            put("deliverableVersions", JSONArray().apply {
+                deliverableVersions.forEach { v ->
+                    put(JSONObject().apply {
+                        put("id", v.id); put("deliverableId", v.deliverableId); put("versionNumber", v.versionNumber)
+                        put("format", v.format); put("fileName", v.fileName); put("filePath", v.filePath)
+                        put("sizeBytes", v.sizeBytes); put("sha256", v.sha256)
+                        put("executionOrigin", v.executionOrigin); put("validationStatus", v.validationStatus)
+                        put("validationNotes", v.validationNotes); put("createdByEmployeeId", v.createdByEmployeeId)
+                        put("createdAt", v.createdAt)
+                    })
+                }
+            })
+            put("ceoPlans", JSONArray().apply {
+                ceoPlans.forEach { p ->
+                    put(JSONObject().apply {
+                        put("id", p.id); put("companyId", p.companyId); put("conversationId", p.conversationId)
+                        put("projectId", p.projectId ?: JSONObject.NULL)
+                        put("ownerRequest", p.ownerRequest); put("status", p.status)
+                        put("summary", p.summary); put("reasoningSummary", p.reasoningSummary)
+                        put("clarificationQuestionsJson", p.clarificationQuestionsJson)
+                        put("extractedObjective", p.extractedObjective); put("extractedConstraints", p.extractedConstraints)
+                        put("extractedDeadline", p.extractedDeadline); put("executionOrigin", p.executionOrigin)
+                        put("providerId", p.providerId); put("modelId", p.modelId)
+                        put("fallbackUsed", p.fallbackUsed); put("fallbackReason", p.fallbackReason)
+                        put("createdAt", p.createdAt); put("updatedAt", p.updatedAt)
+                    })
+                }
+            })
+            put("ceoPlanSteps", JSONArray().apply {
+                ceoPlanSteps.forEach { s ->
+                    put(JSONObject().apply {
+                        put("id", s.id); put("planId", s.planId); put("stepOrder", s.stepOrder)
+                        put("title", s.title); put("objective", s.objective)
+                        put("departmentId", s.departmentId); put("assigneeId", s.assigneeId)
+                        put("dependsOnStepIdsCsv", s.dependsOnStepIdsCsv); put("expectedFormat", s.expectedFormat)
+                        put("requiredToolsCsv", s.requiredToolsCsv); put("requiresApproval", s.requiresApproval)
+                        put("approvalActionType", s.approvalActionType ?: JSONObject.NULL)
+                        put("taskId", s.taskId ?: JSONObject.NULL); put("status", s.status)
+                        put("createdAt", s.createdAt)
+                    })
+                }
+            })
+            put("agentPerformanceRecords", JSONArray().apply {
+                perfRecords.forEach { r ->
+                    put(JSONObject().apply {
+                        put("id", r.id); put("companyId", r.companyId); put("employeeId", r.employeeId)
+                        put("taskId", r.taskId); put("executionOrigin", r.executionOrigin)
+                        put("outcome", r.outcome); put("qualityScore", r.qualityScore)
+                        put("validationPassed", r.validationPassed); put("durationMs", r.durationMs)
+                        put("tokenCount", r.tokenCount); put("estimatedCostUsd", r.estimatedCostUsd)
+                        put("notes", r.notes); put("recordedAt", r.recordedAt)
                     })
                 }
             })
@@ -295,6 +386,9 @@ class BackupManager(private val db: SardenaDatabase) {
                 deliverableCount = json.optJSONArray("deliverables")?.length() ?: 0,
                 memoryCount = json.optJSONArray("memory")?.length() ?: 0,
                 auditCount = json.optJSONArray("auditLogs")?.length() ?: 0,
+                ceoPlanCount = json.optJSONArray("ceoPlans")?.length() ?: 0,
+                deliverableVersionCount = json.optJSONArray("deliverableVersions")?.length() ?: 0,
+                performanceRecordCount = json.optJSONArray("agentPerformanceRecords")?.length() ?: 0,
                 checksumSha256 = sha256Hex(plain),
                 rawJson = json
             )
@@ -468,7 +562,10 @@ class BackupManager(private val db: SardenaDatabase) {
                     providerId = o.optString("providerId"),
                     fallbackUsed = o.optBoolean("fallbackUsed", false),
                     fallbackReason = o.optString("fallbackReason"),
-                    idempotencyKey = o.optString("idempotencyKey")
+                    idempotencyKey = o.optString("idempotencyKey"),
+                    validationStatus = o.optString("validationStatus", "PENDING"),
+                    validationNotes = o.optString("validationNotes"),
+                    estimatedCostUsd = o.optDouble("estimatedCostUsd", 0.0)
                 )
             })
         }
@@ -531,7 +628,10 @@ class BackupManager(private val db: SardenaDatabase) {
                     body = o.optString("body"),
                     relatedTaskId = if (o.isNull("relatedTaskId")) null else o.optString("relatedTaskId"),
                     relatedProjectId = if (o.isNull("relatedProjectId")) null else o.optString("relatedProjectId"),
-                    timestamp = o.optLong("timestamp", System.currentTimeMillis())
+                    attachmentDeliverableId = if (o.isNull("attachmentDeliverableId")) null else o.optString("attachmentDeliverableId"),
+                    timestamp = o.optLong("timestamp", System.currentTimeMillis()),
+                    senderRole = o.optString("senderRole"),
+                    threadType = o.optString("threadType", "CHAT")
                 )
             })
         }
@@ -547,7 +647,164 @@ class BackupManager(private val db: SardenaDatabase) {
                     category = o.optString("category", "NOTE"),
                     content = o.getString("content"),
                     accessLevel = o.optString("accessLevel", "COMPANY"),
+                    sourceRef = o.optString("sourceRef"),
                     isArchived = o.optBoolean("isArchived", false)
+                )
+            })
+        }
+
+        db.knowledgeDao().clearDepartmentMemory()
+        json.optJSONArray("departmentMemory")?.let { arr ->
+            db.knowledgeDao().upsertAllDepartmentMemory((0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                DepartmentMemoryEntity(
+                    id = o.getString("id"),
+                    companyId = o.optString("companyId", companyId),
+                    departmentId = o.getString("departmentId"),
+                    title = o.getString("title"),
+                    content = o.getString("content"),
+                    sourceRef = o.optString("sourceRef"),
+                    updatedAt = o.optLong("updatedAt", System.currentTimeMillis())
+                )
+            })
+        }
+
+        db.knowledgeDao().clearEmployeeMemory()
+        json.optJSONArray("employeeMemory")?.let { arr ->
+            db.knowledgeDao().upsertAllEmployeeMemory((0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                EmployeeMemoryEntity(
+                    id = o.getString("id"),
+                    companyId = o.optString("companyId", companyId),
+                    employeeId = o.getString("employeeId"),
+                    keyTopic = o.getString("keyTopic"),
+                    content = o.getString("content"),
+                    importance = o.optInt("importance", 3),
+                    updatedAt = o.optLong("updatedAt", System.currentTimeMillis())
+                )
+            })
+        }
+
+        // Deliverables & versions (optional in v1/v2)
+        db.knowledgeDao().clearDeliverables()
+        json.optJSONArray("deliverables")?.let { arr ->
+            db.knowledgeDao().upsertDeliverables((0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                DeliverableEntity(
+                    id = o.getString("id"),
+                    companyId = o.optString("companyId", companyId),
+                    title = o.getString("title"),
+                    format = o.optString("format", "MD"),
+                    fileName = o.optString("fileName"),
+                    filePath = o.optString("filePath"),
+                    sizeBytes = o.optLong("sizeBytes", 0L),
+                    createdByEmployeeId = o.optString("createdByEmployeeId"),
+                    departmentId = if (o.isNull("departmentId")) null else o.optString("departmentId"),
+                    projectId = if (o.isNull("projectId")) null else o.optString("projectId"),
+                    taskId = if (o.isNull("taskId")) null else o.optString("taskId"),
+                    summary = o.optString("summary"),
+                    sha256 = o.optString("sha256"),
+                    createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                    executionOrigin = o.optString("executionOrigin", ExecutionOrigin.NONE.name),
+                    validationStatus = o.optString("validationStatus", "PENDING"),
+                    validationNotes = o.optString("validationNotes"),
+                    currentVersion = o.optInt("currentVersion", 1)
+                )
+            })
+        }
+
+        db.ceoDao().clearVersions()
+        json.optJSONArray("deliverableVersions")?.let { arr ->
+            db.ceoDao().upsertVersions((0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                DeliverableVersionEntity(
+                    id = o.getString("id"),
+                    deliverableId = o.getString("deliverableId"),
+                    versionNumber = o.optInt("versionNumber", 1),
+                    format = o.optString("format", "MD"),
+                    fileName = o.optString("fileName"),
+                    filePath = o.optString("filePath"),
+                    sizeBytes = o.optLong("sizeBytes", 0L),
+                    sha256 = o.optString("sha256"),
+                    executionOrigin = o.optString("executionOrigin", ExecutionOrigin.NONE.name),
+                    validationStatus = o.optString("validationStatus", "PENDING"),
+                    validationNotes = o.optString("validationNotes"),
+                    createdByEmployeeId = o.optString("createdByEmployeeId"),
+                    createdAt = o.optLong("createdAt", System.currentTimeMillis())
+                )
+            })
+        }
+
+        // CEO plans & steps (M3)
+        db.ceoDao().clearSteps()
+        db.ceoDao().clearPlans()
+        json.optJSONArray("ceoPlans")?.let { arr ->
+            db.ceoDao().upsertPlans((0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                CeoPlanEntity(
+                    id = o.getString("id"),
+                    companyId = o.optString("companyId", companyId),
+                    conversationId = o.optString("conversationId"),
+                    projectId = if (o.isNull("projectId")) null else o.optString("projectId"),
+                    ownerRequest = o.optString("ownerRequest"),
+                    status = o.optString("status", "PROPOSED"),
+                    summary = o.optString("summary"),
+                    reasoningSummary = o.optString("reasoningSummary"),
+                    clarificationQuestionsJson = o.optString("clarificationQuestionsJson", "[]"),
+                    extractedObjective = o.optString("extractedObjective"),
+                    extractedConstraints = o.optString("extractedConstraints"),
+                    extractedDeadline = o.optString("extractedDeadline"),
+                    executionOrigin = o.optString("executionOrigin", ExecutionOrigin.NONE.name),
+                    providerId = o.optString("providerId"),
+                    modelId = o.optString("modelId"),
+                    fallbackUsed = o.optBoolean("fallbackUsed", false),
+                    fallbackReason = o.optString("fallbackReason"),
+                    createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                    updatedAt = o.optLong("updatedAt", System.currentTimeMillis())
+                )
+            })
+        }
+        json.optJSONArray("ceoPlanSteps")?.let { arr ->
+            db.ceoDao().upsertSteps((0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                CeoPlanStepEntity(
+                    id = o.getString("id"),
+                    planId = o.getString("planId"),
+                    stepOrder = o.optInt("stepOrder", i),
+                    title = o.optString("title"),
+                    objective = o.optString("objective"),
+                    departmentId = o.optString("departmentId"),
+                    assigneeId = o.optString("assigneeId"),
+                    dependsOnStepIdsCsv = o.optString("dependsOnStepIdsCsv"),
+                    expectedFormat = o.optString("expectedFormat", "MD"),
+                    requiredToolsCsv = o.optString("requiredToolsCsv"),
+                    requiresApproval = o.optBoolean("requiresApproval", false),
+                    approvalActionType = if (o.isNull("approvalActionType")) null else o.optString("approvalActionType"),
+                    taskId = if (o.isNull("taskId")) null else o.optString("taskId"),
+                    status = o.optString("status", "PENDING"),
+                    createdAt = o.optLong("createdAt", System.currentTimeMillis())
+                )
+            })
+        }
+
+        db.ceoDao().clearPerformanceRecords()
+        json.optJSONArray("agentPerformanceRecords")?.let { arr ->
+            db.ceoDao().insertPerformanceRecords((0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                AgentPerformanceRecordEntity(
+                    id = o.getString("id"),
+                    companyId = o.optString("companyId", companyId),
+                    employeeId = o.optString("employeeId"),
+                    taskId = o.optString("taskId"),
+                    executionOrigin = o.optString("executionOrigin", ExecutionOrigin.NONE.name),
+                    outcome = o.optString("outcome", "VERIFIED"),
+                    qualityScore = o.optInt("qualityScore", 0),
+                    validationPassed = o.optBoolean("validationPassed", false),
+                    durationMs = o.optLong("durationMs", 0L),
+                    tokenCount = o.optInt("tokenCount", 0),
+                    estimatedCostUsd = o.optDouble("estimatedCostUsd", 0.0),
+                    notes = o.optString("notes"),
+                    recordedAt = o.optLong("recordedAt", System.currentTimeMillis())
                 )
             })
         }
@@ -561,7 +818,7 @@ class BackupManager(private val db: SardenaDatabase) {
                 action = "BACKUP_RESTORED",
                 targetType = "BACKUP",
                 targetId = preview.checksumSha256.take(12),
-                details = "Restored v${preview.schemaVersion} backup: ${preview.departmentCount} depts, ${preview.employeeCount} employees, ${preview.taskCount} tasks, ${preview.executionCount} executions, ${preview.approvalCount} approvals.",
+                details = "Restored v${preview.schemaVersion} backup: ${preview.departmentCount} depts, ${preview.employeeCount} employees, ${preview.taskCount} tasks, ${preview.executionCount} executions, ${preview.approvalCount} approvals, ${preview.ceoPlanCount} CEO plans.",
                 severity = "WARN"
             )
         )

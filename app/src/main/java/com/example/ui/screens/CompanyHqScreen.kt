@@ -41,8 +41,13 @@ fun CompanyHqScreen(
     val pendingApprovals = state.approvals.filter { it.status == "PENDING" }
     val activeProjects = state.projects.filter { it.status in listOf("ACTIVE", "PLANNING", "REVIEW") }
     val doneTasks = state.tasks.count { it.status == "COMPLETED" }
+    val inProgressTasks = state.tasks.count { it.status == "IN_PROGRESS" }
+    val blockedTasks = state.tasks.count { it.status in listOf("WAITING_FOR_DEPENDENCY", "PAUSED") }
     val failedTasks = state.tasks.count { it.status == "FAILED" }
     val totalBudget = state.departments.sumOf { it.annualBudget }
+    val ceo = state.employees.firstOrNull { it.id == "emp-ceo" } ?: state.employees.firstOrNull { it.seniority == "C_LEVEL" }
+    val latestBriefing = state.recentMessages.firstOrNull { it.threadType == "BRIEFING" }
+    val healthyExternalProviders = state.providers.count { it.providerType != "LOCAL_ENGINE" && it.healthStatus == "HEALTHY" }
 
     LazyColumn(
         modifier = modifier.fillMaxSize().testTag("hq_screen_list"),
@@ -107,13 +112,13 @@ fun CompanyHqScreen(
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
-                    onClick = { onNavigate("owner") },
+                    onClick = { onNavigate("ceo") },
                     modifier = Modifier.weight(1f).height(48.dp).testTag("hq_dispatch_ceo_btn"),
                     shape = MaterialTheme.shapes.small
                 ) {
                     Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Instruct CEO")
+                    Text("CEO Command")
                 }
                 if (isPaused) {
                     Button(
@@ -175,11 +180,59 @@ fun CompanyHqScreen(
                     MetricCard(
                         label = "Pending Approvals",
                         value = pendingApprovals.size.toString(),
-                        subtitle = "Total budget ${formatCurrency(totalBudget)}",
+                        subtitle = "$blockedTasks blocked • $inProgressTasks active",
                         icon = Icons.Filled.Gavel,
                         accent = if (pendingApprovals.isNotEmpty()) ext.amber else ext.info,
                         modifier = Modifier.weight(1f)
                     )
+                }
+            }
+        }
+
+        // M3 CEO Status, Concurrency & Provider Availability Card
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth().clickable { onNavigate("ceo") }.testTag("hq_ceo_status_card"),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            AvatarBadge(ceo?.avatarInitials ?: "CE", ceo?.avatarColorHex ?: "#C9A24B", size = 34.dp)
+                            Column {
+                                Text(ceo?.name ?: "Executive CEO", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text(ceo?.currentActivity ?: "Standing by", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        StatusBadge(
+                            label = "POOL ${state.activeJobCount}/${state.effectiveConcurrencyLimit}",
+                            color = ext.gold
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        StatusBadge(
+                            label = if (healthyExternalProviders > 0) "$healthyExternalProviders LLM READY" else "OFFLINE ENGINE",
+                            color = if (healthyExternalProviders > 0) ext.emerald else ext.info
+                        )
+                        StatusBadge(
+                            label = "MAX ${state.company?.maxConcurrency ?: 2}",
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        if (blockedTasks > 0) {
+                            StatusBadge("$blockedTasks BLOCKED", ext.amber)
+                        }
+                    }
+                    if (latestBriefing != null) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Text("Latest CEO Briefing", style = MaterialTheme.typography.labelSmall, color = ext.gold)
+                        Text(latestBriefing.body, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
         }
@@ -291,6 +344,42 @@ fun CompanyHqScreen(
                     }
                     if (dept.isPaused) StatusBadgeForState("PAUSED")
                     else Text(formatCurrency(dept.annualBudget), style = MaterialTheme.typography.labelMedium, color = ext.gold)
+                }
+            }
+        }
+
+        // Recent Deliverables with Validation Badges
+        if (state.deliverables.isNotEmpty()) {
+            item {
+                SectionHeader(
+                    title = "Recent Deliverables",
+                    subtitle = "${state.deliverables.count { it.validationStatus == "VALID" }} validated",
+                    actionLabel = "All Files",
+                    onAction = { onNavigate("reports") }
+                )
+            }
+            items(state.deliverables.take(3), key = { "deliv_${it.id}" }) { dl ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth().clickable { onNavigate("reports") },
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Filled.Description, contentDescription = null, tint = ext.gold, modifier = Modifier.size(18.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("${dl.title} (v${dl.currentVersion})", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${dl.format} • ${dl.executionOrigin}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        StatusBadge(
+                            label = dl.validationStatus,
+                            color = if (dl.validationStatus == "VALID") ext.emerald else if (dl.validationStatus == "INVALID") ext.crimson else ext.amber
+                        )
+                    }
                 }
             }
         }

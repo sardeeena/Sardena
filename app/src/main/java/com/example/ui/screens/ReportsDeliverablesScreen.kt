@@ -86,11 +86,19 @@ fun ReportsDeliverablesScreen(
                                 tint = SardenaTheme.extended.gold
                             )
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(item.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${item.title} (v${item.currentVersion})", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(item.fileName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${item.sizeBytes} bytes • ${formatTimeShort(item.createdAt)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("${item.sizeBytes} bytes • ${item.executionOrigin} • ${formatTimeShort(item.createdAt)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            StatusBadge(item.format, MaterialTheme.colorScheme.primary)
+                            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                StatusBadge(item.format, MaterialTheme.colorScheme.primary)
+                                StatusBadge(
+                                    label = item.validationStatus,
+                                    color = if (item.validationStatus == "VALID") SardenaTheme.extended.emerald
+                                    else if (item.validationStatus == "INVALID") SardenaTheme.extended.crimson
+                                    else SardenaTheme.extended.amber
+                                )
+                            }
                         }
                     }
                 }

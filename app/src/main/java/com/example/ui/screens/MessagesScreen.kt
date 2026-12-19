@@ -81,10 +81,16 @@ fun MessagesScreen(
                             border = BorderStroke(1.dp, if (isOwner) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant)
                         ) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(msg.senderName, style = MaterialTheme.typography.labelMedium, color = if (isOwner) SardenaTheme.extended.gold else MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-                                    if (msg.messageType != "TEXT") {
-                                        StatusBadge(msg.messageType, SardenaTheme.extended.info)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = if (msg.senderRole.isNotBlank()) "${msg.senderName} · ${msg.senderRole}" else msg.senderName,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (isOwner) SardenaTheme.extended.gold else MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    val badgeLabel = if (msg.threadType != "CHAT") msg.threadType else msg.messageType
+                                    if (badgeLabel != "TEXT") {
+                                        StatusBadge(badgeLabel, SardenaTheme.extended.info)
                                     }
                                 }
                                 Text(msg.body, style = MaterialTheme.typography.bodyMedium)

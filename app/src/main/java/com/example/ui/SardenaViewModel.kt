@@ -8,6 +8,7 @@ import com.example.data.backup.BackupPreview
 import com.example.data.backup.RestoreResult
 import com.example.data.db.*
 import com.example.engine.godot.OfficeEvent
+import com.example.engine.orchestrator.CeoExecutiveAgent
 import com.example.engine.orchestrator.TaskStateMachine
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -47,9 +48,15 @@ data class SardenaUiState(
     val backups: List<BackupMetadataEntity> = emptyList(),
     val officeConfig: OfficeConfigurationEntity? = null,
     val activeJobCount: Int = 0,
+    val effectiveConcurrencyLimit: Int = 2,
     val engineBanner: String = "Ready • Local-first engine active",
     val snackbarMessage: String? = null,
-    val pendingRestorePreview: BackupPreview? = null
+    val pendingRestorePreview: BackupPreview? = null,
+    // M3 CEO & Quality State
+    val ceoPlans: List<CeoPlanEntity> = emptyList(),
+    val ceoPlanSteps: List<CeoPlanStepEntity> = emptyList(),
+    val deliverableVersions: List<DeliverableVersionEntity> = emptyList(),
+    val performanceRecords: List<AgentPerformanceRecordEntity> = emptyList()
 )
 
 class SardenaViewModel(application: Application) : AndroidViewModel(application) {
@@ -124,6 +131,13 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { db.governanceDao().observeBudgets().collect { v -> _uiState.update { it.copy(budgets = v) } } }
         viewModelScope.launch { db.governanceDao().observeOfficeConfig().collect { v -> _uiState.update { it.copy(officeConfig = v) } } }
         viewModelScope.launch { db.governanceDao().observeBackups().collect { v -> _uiState.update { it.copy(backups = v) } } }
+        viewModelScope.launch { db.ceoDao().observePlans().collect { v -> _uiState.update { it.copy(ceoPlans = v) } } }
+        viewModelScope.launch { db.ceoDao().observeAllSteps().collect { v -> _uiState.update { it.copy(ceoPlanSteps = v) } } }
+        viewModelScope.launch { db.ceoDao().observeAllVersions().collect { v -> _uiState.update { it.copy(deliverableVersions = v) } } }
+        viewModelScope.launch { db.ceoDao().observePerformanceRecords().collect { v -> _uiState.update { it.copy(performanceRecords = v) } } }
+        viewModelScope.launch {
+            _uiState.update { it.copy(effectiveConcurrencyLimit = orchestrator.effectiveConcurrencyLimit()) }
+        }
     }
 
     fun observeMessages(conversationId: String): Flow<List<MessageEntity>> =
@@ -196,6 +210,104 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
                     _snackbar.value = err.message ?: "Could not launch directive."
                     onDone(null)
                 }
+        }
+    }
+
+    // --- M3 CEO Command Center ---
+    fun sendCeoMessage(
+        text: String,
+        conversationId: String = CeoExecutiveAgent.DEFAULT_CEO_CONVERSATION_ID,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            orchestrator.sendCeoMessage(text, conversationId, authOwnerName())
+                .onSuccess { res ->
+                    _snackbar.value = when {
+                        res.providerError != null -> "CEO provider error: ${res.providerError}"
+                        res.plan.status == "NEEDS_CLARIFICATION" -> "CEO requested clarification."
+                        res.plan.status == "COMPLETED" -> "CEO briefing ready."
+                        else -> "CEO prepared plan (${res.steps.size} step(s))."
+                    }
+                    onDone()
+                }
+                .onFailure { err ->
+                    _snackbar.value = err.message ?: "Could not reach CEO."
+                    onDone()
+                }
+        }
+    }
+
+    fun startNewCeoConversation(title: String = "", onCreated: (String) -> Unit) {
+        viewModelScope.launch {
+            val cid = _uiState.value.company?.id ?: CompanySeeder.DEFAULT_COMPANY_ID
+            val convId = "conv-ceo-${UUID.randomUUID().toString().take(8)}"
+            val label = title.trim().ifBlank { "CEO Session #${_uiState.value.conversations.count { it.conversationType == "OWNER_CEO" } + 1}" }
+            db.communicationDao().upsertConversation(
+                ConversationEntity(
+                    id = convId,
+                    companyId = cid,
+                    title = label,
+                    conversationType = "OWNER_CEO",
+                    departmentId = "dept-exec",
+                    participantIdsCsv = "${CompanySeeder.OWNER_ID},emp-ceo",
+                    lastMessagePreview = "New executive session ready.",
+                    lastMessageAt = System.currentTimeMillis()
+                )
+            )
+            onCreated(convId)
+        }
+    }
+
+    fun executeCeoPlan(planId: String) {
+        viewModelScope.launch {
+            orchestrator.executeCeoPlan(planId, authOwnerName())
+                .onSuccess { proj -> _snackbar.value = "Executing plan: \"${proj.title.take(28)}\"." }
+                .onFailure { err -> _snackbar.value = err.message ?: "Could not execute plan." }
+        }
+    }
+
+    fun cancelCeoPlan(planId: String) {
+        viewModelScope.launch {
+            orchestrator.cancelCeoPlan(planId, authOwnerName())
+                .onSuccess { _snackbar.value = "CEO plan cancelled." }
+                .onFailure { err -> _snackbar.value = err.message ?: "Could not cancel plan." }
+        }
+    }
+
+    fun requestConsolidatedBriefing(conversationId: String = CeoExecutiveAgent.DEFAULT_CEO_CONVERSATION_ID) {
+        viewModelScope.launch {
+            orchestrator.requestConsolidatedBriefing(conversationId)
+                .onSuccess { _snackbar.value = "Consolidated CEO briefing generated." }
+                .onFailure { err -> _snackbar.value = err.message ?: "Briefing failed." }
+        }
+    }
+
+    fun reassignTask(taskId: String, newAssigneeId: String, reason: String) {
+        viewModelScope.launch {
+            orchestrator.reassignTask(taskId, newAssigneeId, reason, CompanySeeder.OWNER_ID, authOwnerName())
+                .onSuccess { _snackbar.value = "Task reassigned and audited." }
+                .onFailure { err -> _snackbar.value = err.message ?: "Reassignment blocked." }
+        }
+    }
+
+    fun requestTaskRevision(taskId: String, note: String) {
+        viewModelScope.launch {
+            val task = db.taskDao().getById(taskId) ?: return@launch
+            if (task.status == TaskStatus.COMPLETED.name || task.status == TaskStatus.CANCELLED.name) {
+                _snackbar.value = "Cannot revise a terminal task (${task.status})."
+                return@launch
+            }
+            val now = System.currentTimeMillis()
+            db.taskDao().upsert(
+                task.copy(
+                    status = TaskStatus.QUEUED.name,
+                    outputVersion = task.outputVersion + 1,
+                    resultSummary = "Revision requested: ${note.ifBlank { "Improve completeness & validation" }}",
+                    updatedAt = now
+                )
+            )
+            audit("TASK_REVISION_REQUESTED", "TASK", task.id, "v${task.outputVersion + 1}: $note", "INFO")
+            _snackbar.value = "Revision requested (v${task.outputVersion + 1})."
         }
     }
 
@@ -514,6 +626,7 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
     fun updateMaxConcurrency(newMax: Int) {
         viewModelScope.launch {
             val effective = orchestrator.setMaxConcurrency(newMax)
+            _uiState.update { it.copy(effectiveConcurrencyLimit = effective) }
             audit("CONCURRENCY_UPDATED", "COMPANY", _uiState.value.company?.id ?: CompanySeeder.DEFAULT_COMPANY_ID, "Set maxConcurrency=$newMax (effective device limit=$effective).")
             _snackbar.value = "Max concurrency set to $newMax (effective: $effective on this device)."
         }
@@ -523,8 +636,8 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
 
     suspend fun createBackupBytes(password: String): ByteArray {
         val (bytes, meta) = app.backupManager.createEncryptedBackupBytes(password)
-        audit("BACKUP_CREATED", "BACKUP", meta.id, "Encrypted v2 backup (${meta.sizeBytes} bytes).")
-        _snackbar.value = "Encrypted backup created."
+        audit("BACKUP_CREATED", "BACKUP", meta.id, "Encrypted v3 backup (${meta.sizeBytes} bytes).")
+        _snackbar.value = "Encrypted v3 backup created."
         return bytes
     }
 

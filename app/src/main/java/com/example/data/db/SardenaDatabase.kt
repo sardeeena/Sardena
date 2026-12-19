@@ -37,9 +37,13 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         BudgetEntity::class,
         ModelUsageEntity::class,
         OfficeConfigurationEntity::class,
-        BackupMetadataEntity::class
+        BackupMetadataEntity::class,
+        CeoPlanEntity::class,
+        CeoPlanStepEntity::class,
+        DeliverableVersionEntity::class,
+        AgentPerformanceRecordEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class SardenaDatabase : RoomDatabase() {
@@ -54,6 +58,7 @@ abstract class SardenaDatabase : RoomDatabase() {
     abstract fun communicationDao(): CommunicationDao
     abstract fun knowledgeDao(): KnowledgeDao
     abstract fun governanceDao(): GovernanceDao
+    abstract fun ceoDao(): CeoDao
 
     companion object {
         @Volatile
@@ -115,6 +120,127 @@ abstract class SardenaDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Explicit non-destructive migration from v2 to v3 (M3).
+         * Adds CEO plans, plan steps, deliverable versions, agent performance records,
+         * and additive provenance/validation/thread columns while preserving all v2 records.
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // task_executions additive M3 columns
+                db.execSQL("ALTER TABLE task_executions ADD COLUMN validationStatus TEXT NOT NULL DEFAULT 'PENDING'")
+                db.execSQL("ALTER TABLE task_executions ADD COLUMN validationNotes TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE task_executions ADD COLUMN estimatedCostUsd REAL NOT NULL DEFAULT 0.0")
+
+                // messages additive M3 columns
+                db.execSQL("ALTER TABLE messages ADD COLUMN senderRole TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE messages ADD COLUMN threadType TEXT NOT NULL DEFAULT 'CHAT'")
+
+                // deliverables additive M3 columns
+                db.execSQL("ALTER TABLE deliverables ADD COLUMN executionOrigin TEXT NOT NULL DEFAULT 'NONE'")
+                db.execSQL("ALTER TABLE deliverables ADD COLUMN validationStatus TEXT NOT NULL DEFAULT 'PENDING'")
+                db.execSQL("ALTER TABLE deliverables ADD COLUMN validationNotes TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE deliverables ADD COLUMN currentVersion INTEGER NOT NULL DEFAULT 1")
+
+                // ceo_plans
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS ceo_plans (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        companyId TEXT NOT NULL,
+                        conversationId TEXT NOT NULL,
+                        projectId TEXT,
+                        ownerRequest TEXT NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'PROPOSED',
+                        summary TEXT NOT NULL DEFAULT '',
+                        reasoningSummary TEXT NOT NULL DEFAULT '',
+                        clarificationQuestionsJson TEXT NOT NULL DEFAULT '[]',
+                        extractedObjective TEXT NOT NULL DEFAULT '',
+                        extractedConstraints TEXT NOT NULL DEFAULT '',
+                        extractedDeadline TEXT NOT NULL DEFAULT '',
+                        executionOrigin TEXT NOT NULL DEFAULT 'NONE',
+                        providerId TEXT NOT NULL DEFAULT '',
+                        modelId TEXT NOT NULL DEFAULT '',
+                        fallbackUsed INTEGER NOT NULL DEFAULT 0,
+                        fallbackReason TEXT NOT NULL DEFAULT '',
+                        createdAt INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_ceo_plans_companyId ON ceo_plans(companyId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_ceo_plans_conversationId ON ceo_plans(conversationId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_ceo_plans_projectId ON ceo_plans(projectId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_ceo_plans_status ON ceo_plans(status)")
+
+                // ceo_plan_steps
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS ceo_plan_steps (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        planId TEXT NOT NULL,
+                        stepOrder INTEGER NOT NULL,
+                        title TEXT NOT NULL,
+                        objective TEXT NOT NULL,
+                        departmentId TEXT NOT NULL,
+                        assigneeId TEXT NOT NULL,
+                        dependsOnStepIdsCsv TEXT NOT NULL DEFAULT '',
+                        expectedFormat TEXT NOT NULL DEFAULT 'MD',
+                        requiredToolsCsv TEXT NOT NULL DEFAULT '',
+                        requiresApproval INTEGER NOT NULL DEFAULT 0,
+                        approvalActionType TEXT,
+                        taskId TEXT,
+                        status TEXT NOT NULL DEFAULT 'PENDING',
+                        createdAt INTEGER NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_ceo_plan_steps_planId ON ceo_plan_steps(planId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_ceo_plan_steps_departmentId ON ceo_plan_steps(departmentId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_ceo_plan_steps_assigneeId ON ceo_plan_steps(assigneeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_ceo_plan_steps_taskId ON ceo_plan_steps(taskId)")
+
+                // deliverable_versions
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS deliverable_versions (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        deliverableId TEXT NOT NULL,
+                        versionNumber INTEGER NOT NULL,
+                        format TEXT NOT NULL,
+                        fileName TEXT NOT NULL,
+                        filePath TEXT NOT NULL,
+                        sizeBytes INTEGER NOT NULL,
+                        sha256 TEXT NOT NULL,
+                        executionOrigin TEXT NOT NULL DEFAULT 'NONE',
+                        validationStatus TEXT NOT NULL DEFAULT 'PENDING',
+                        validationNotes TEXT NOT NULL DEFAULT '',
+                        createdByEmployeeId TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_deliverable_versions_deliverableId ON deliverable_versions(deliverableId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_deliverable_versions_createdByEmployeeId ON deliverable_versions(createdByEmployeeId)")
+
+                // agent_performance_records
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS agent_performance_records (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        companyId TEXT NOT NULL,
+                        employeeId TEXT NOT NULL,
+                        taskId TEXT NOT NULL,
+                        executionOrigin TEXT NOT NULL,
+                        outcome TEXT NOT NULL,
+                        qualityScore INTEGER NOT NULL DEFAULT 0,
+                        validationPassed INTEGER NOT NULL DEFAULT 0,
+                        durationMs INTEGER NOT NULL DEFAULT 0,
+                        tokenCount INTEGER NOT NULL DEFAULT 0,
+                        estimatedCostUsd REAL NOT NULL DEFAULT 0.0,
+                        notes TEXT NOT NULL DEFAULT '',
+                        recordedAt INTEGER NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_agent_performance_records_companyId ON agent_performance_records(companyId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_agent_performance_records_employeeId ON agent_performance_records(employeeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_agent_performance_records_taskId ON agent_performance_records(taskId)")
+            }
+        }
+
         fun getInstance(context: Context): SardenaDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -122,7 +248,7 @@ abstract class SardenaDatabase : RoomDatabase() {
                     SardenaDatabase::class.java,
                     "sardena_ops.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

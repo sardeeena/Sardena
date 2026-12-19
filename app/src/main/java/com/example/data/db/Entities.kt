@@ -36,6 +36,7 @@ enum class ExecutionOrigin {
     NONE,
     LLM_GENERATED,
     DETERMINISTIC_OFFLINE,
+    HUMAN_PROVIDED,
     FAILED
 }
 
@@ -309,7 +310,11 @@ data class TaskExecutionEntity(
     val providerId: String = "",
     val fallbackUsed: Boolean = false,
     val fallbackReason: String = "",
-    val idempotencyKey: String = ""
+    val idempotencyKey: String = "",
+    // M3 validation & cost provenance
+    val validationStatus: String = "PENDING", // PENDING, VALID, INVALID, SKIPPED
+    val validationNotes: String = "",
+    val estimatedCostUsd: Double = 0.0
 )
 
 @Entity(
@@ -345,7 +350,10 @@ data class MessageEntity(
     val relatedProjectId: String? = null,
     val attachmentDeliverableId: String? = null,
     val deliveryStatus: String = "DELIVERED",
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    // M3 structured inter-agent thread metadata
+    val senderRole: String = "",
+    val threadType: String = "CHAT" // CHAT, CLARIFICATION, DELEGATION, HANDOFF, ESCALATION, REVIEW, BRIEFING
 )
 
 @Entity(
@@ -385,7 +393,12 @@ data class DeliverableEntity(
     val taskId: String? = null,
     val summary: String = "",
     val sha256: String = "",
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    // M3 provenance, validation & versioning
+    val executionOrigin: String = ExecutionOrigin.NONE.name,
+    val validationStatus: String = "PENDING", // PENDING, VALID, INVALID
+    val validationNotes: String = "",
+    val currentVersion: Int = 1
 )
 
 @Entity(
@@ -566,3 +579,94 @@ data class BackupMetadataEntity(
     val checksumSha256: String,
     val createdAt: Long = System.currentTimeMillis()
 )
+
+// ==================== M3 Entities ====================
+
+@Entity(
+    tableName = "ceo_plans",
+    indices = [Index("companyId"), Index("conversationId"), Index("projectId"), Index("status")]
+)
+data class CeoPlanEntity(
+    @PrimaryKey val id: String,
+    val companyId: String,
+    val conversationId: String,
+    val projectId: String? = null,
+    val ownerRequest: String,
+    val status: String = "PROPOSED", // NEEDS_CLARIFICATION, PROPOSED, APPROVED, EXECUTING, REVIEW, COMPLETED, CANCELLED
+    val summary: String = "",
+    val reasoningSummary: String = "",
+    val clarificationQuestionsJson: String = "[]",
+    val extractedObjective: String = "",
+    val extractedConstraints: String = "",
+    val extractedDeadline: String = "",
+    val executionOrigin: String = ExecutionOrigin.NONE.name,
+    val providerId: String = "",
+    val modelId: String = "",
+    val fallbackUsed: Boolean = false,
+    val fallbackReason: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "ceo_plan_steps",
+    indices = [Index("planId"), Index("departmentId"), Index("assigneeId"), Index("taskId")]
+)
+data class CeoPlanStepEntity(
+    @PrimaryKey val id: String,
+    val planId: String,
+    val stepOrder: Int,
+    val title: String,
+    val objective: String,
+    val departmentId: String,
+    val assigneeId: String,
+    val dependsOnStepIdsCsv: String = "",
+    val expectedFormat: String = "MD",
+    val requiredToolsCsv: String = "",
+    val requiresApproval: Boolean = false,
+    val approvalActionType: String? = null,
+    val taskId: String? = null,
+    val status: String = "PENDING", // PENDING, DELEGATED, COMPLETED, FAILED, CANCELLED, BLOCKED
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "deliverable_versions",
+    indices = [Index("deliverableId"), Index("createdByEmployeeId")]
+)
+data class DeliverableVersionEntity(
+    @PrimaryKey val id: String,
+    val deliverableId: String,
+    val versionNumber: Int,
+    val format: String,
+    val fileName: String,
+    val filePath: String,
+    val sizeBytes: Long,
+    val sha256: String,
+    val executionOrigin: String = ExecutionOrigin.NONE.name,
+    val validationStatus: String = "PENDING", // PENDING, VALID, INVALID
+    val validationNotes: String = "",
+    val createdByEmployeeId: String,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "agent_performance_records",
+    indices = [Index("companyId"), Index("employeeId"), Index("taskId")]
+)
+data class AgentPerformanceRecordEntity(
+    @PrimaryKey val id: String,
+    val companyId: String,
+    val employeeId: String,
+    val taskId: String,
+    val executionOrigin: String,
+    val outcome: String, // VERIFIED, REVISION_REQUESTED, FAILED, CANCELLED
+    val qualityScore: Int = 0,
+    val validationPassed: Boolean = false,
+    val durationMs: Long = 0L,
+    val tokenCount: Int = 0,
+    val estimatedCostUsd: Double = 0.0,
+    val notes: String = "",
+    val recordedAt: Long = System.currentTimeMillis()
+)
+

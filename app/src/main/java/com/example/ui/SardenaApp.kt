@@ -39,6 +39,7 @@ val ALL_DESTINATIONS = listOf(
     SardenaDestination("hq", "Company HQ", Icons.Filled.Dashboard, Icons.Outlined.Dashboard, true),
     SardenaDestination("office", "Virtual Office", Icons.Filled.Apartment, Icons.Outlined.Apartment, true),
     SardenaDestination("owner", "Owner Office", Icons.Filled.Shield, Icons.Outlined.Shield, true),
+    SardenaDestination("ceo", "CEO Command", Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome, false),
     SardenaDestination("projects", "Projects", Icons.Filled.Folder, Icons.Outlined.Folder, true),
     SardenaDestination("messages", "Messages", Icons.Filled.Chat, Icons.Outlined.Chat, true),
     SardenaDestination("departments", "Departments", Icons.Filled.AccountTree, Icons.Outlined.AccountTree, false),
@@ -329,6 +330,19 @@ fun SardenaApp(viewModel: SardenaViewModel) {
                         onResumeOps = viewModel::resumeOps,
                         onEndMeeting = viewModel::endMeeting,
                         onLockSession = viewModel::lockSession
+                    )
+                    "ceo" -> CeoCommandScreen(
+                        state = state,
+                        observeMessages = viewModel::observeMessages,
+                        onSendMessage = viewModel::sendCeoMessage,
+                        onNewConversation = { cb -> viewModel.startNewCeoConversation(onCreated = cb) },
+                        onExecutePlan = viewModel::executeCeoPlan,
+                        onCancelPlan = viewModel::cancelCeoPlan,
+                        onRequestBriefing = viewModel::requestConsolidatedBriefing,
+                        onDecideApproval = viewModel::decideApproval,
+                        onExecuteApproved = viewModel::executeApprovedAction,
+                        onCancelTask = viewModel::cancelTask,
+                        onReviseTask = viewModel::requestTaskRevision
                     )
                     "settings" -> SettingsScreen(
                         state = state,

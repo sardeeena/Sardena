@@ -5,9 +5,11 @@ import com.example.data.db.*
 import com.example.data.files.DeliverableFileManager
 import com.example.data.prefs.SecurityPreferences
 import com.example.engine.ai.*
+import com.example.engine.deliverables.DeliverableValidator
 import com.example.engine.godot.GodotBridgeContract
 import com.example.engine.godot.OfficeEvent
 import com.example.engine.godot.OfficeEventType
+import com.example.engine.memory.ScopedContextBuilder
 import com.example.engine.work.NoOpWorkScheduler
 import com.example.engine.work.WorkScheduler
 import kotlinx.coroutines.*
@@ -61,6 +63,12 @@ class OrchestrationEngine(
     private val runningTaskIds = mutableSetOf<String>()
     private val runningJobs = mutableMapOf<String, Job>()
     private val localFallback = StructuredLocalEngine()
+    val modelRouter = ModelRouter(db, prefs, localFallback, providerFactory)
+    val contextBuilder = ScopedContextBuilder(db)
+    val ceoAgent = CeoExecutiveAgent(db, modelRouter, contextBuilder)
+
+    suspend fun effectiveConcurrencyLimit(): Int = concurrencyController.currentEffectiveLimit()
+    suspend fun queuedConcurrencyCount(): Int = concurrencyController.queuedCount()
 
     suspend fun syncConfiguredConcurrency(): Int {
         val company = db.companyDao().getPrimaryCompany() ?: return concurrencyController.currentEffectiveLimit()
@@ -663,10 +671,16 @@ class OrchestrationEngine(
         val dept = db.departmentDao().getById(emp.departmentId)
         val zone = dept?.floorZone ?: "OPEN_PLAN"
 
-        if (emp.status == "SUSPENDED" || emp.status == "ARCHIVED" || dept?.isPaused == true) {
-            transitionTask(task, TaskStatus.PAUSED, summary = "Assignee or department is paused/suspended.")
+        val capCheck = CapabilityGuard.checkEmployeeForTask(
+            employee = emp,
+            department = dept,
+            requiresApproval = task.requiresApproval,
+            approvalActionType = task.approvalActionType
+        )
+        if (capCheck is CapabilityCheckResult.Denied) {
+            transitionTask(task, TaskStatus.PAUSED, summary = "Blocked by CapabilityGuard: ${capCheck.reason}", lastError = capCheck.reason)
             emitOfficeEvent(OfficeEventType.EMPLOYEE_WAITING, emp.id, zone, "Paused: ${task.title.take(18)}")
-            return Result.failure(IllegalStateException("Assignee or department is paused."))
+            return Result.failure(IllegalStateException(capCheck.reason))
         }
 
         val now = System.currentTimeMillis()
@@ -698,19 +712,27 @@ class OrchestrationEngine(
         db.employeeDao().updateState(emp.id, "WORKING", "Attempt #$attempt: ${task.title.take(32)}", zone)
         emitOfficeEvent(OfficeEventType.EMPLOYEE_TASK_STARTED, emp.id, zone, task.title.take(22))
 
-        val memSnippets = db.knowledgeDao().searchCompanyMemory(task.title.split(" ").firstOrNull().orEmpty())
-            .take(3)
-            .map { "${it.title}: ${it.content}" }
-
-        val model = db.aiRegistryDao().getModel(emp.modelId)
-            ?: db.aiRegistryDao().getModels().firstOrNull { it.isActive }
-            ?: AiModelEntity("local-deterministic-v1", "prov-local-engine", "Sardena Structured Workflow v1", "sardena-workflow-v1", "GENERAL", "Built-in", true)
-        val providerEntity = db.aiRegistryDao().getProvider(model.providerId)
-        val useExternal = providerEntity != null && providerEntity.isEnabled && providerEntity.providerType != "LOCAL_ENGINE"
-        val aiProv: AiProvider = if (useExternal) {
-            providerFactory(providerEntity!!, prefs.readEncryptedSecret(providerEntity.secretKeyAlias))
-        } else {
-            localFallback
+        val scopedCtx = contextBuilder.buildForEmployee(
+            employee = emp,
+            queryHint = "${task.title} ${task.description}",
+            projectId = task.projectId,
+            conversationId = conversationId
+        )
+        if (scopedCtx.promptInjectionSignalsFound > 0) {
+            db.governanceDao().insertAuditLog(
+                AuditLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    companyId = task.companyId,
+                    actorId = "SYSTEM",
+                    actorName = "Context Security Guard",
+                    action = "PROMPT_INJECTION_FILTERED",
+                    targetType = "TASK",
+                    targetId = task.id,
+                    details = "Neutralized ${scopedCtx.promptInjectionSignalsFound} untrusted directive signal(s) in retrieved memory/messages.",
+                    severity = "WARN",
+                    timestamp = now
+                )
+            )
         }
 
         val req = AiRequest(
@@ -719,44 +741,49 @@ class OrchestrationEngine(
             roleTitle = emp.jobTitle,
             departmentName = dept?.name ?: "Operations",
             employeeName = emp.name,
-            contextSnippets = memSnippets,
+            contextSnippets = scopedCtx.snippets,
             temperature = emp.temperature,
             timeoutMs = task.timeoutMs
         )
 
-        var fallbackUsed = false
-        var fallbackReason = ""
-        var response = try {
-            aiProv.generate(req, model)
+        val resolution = modelRouter.resolveForEmployee(emp)
+        val model = resolution.modelEntity
+        val routed = try {
+            modelRouter.generate(
+                request = req,
+                employee = emp,
+                allowDeterministicFallbackOnExternalFailure = true
+            )
         } catch (ce: CancellationException) {
             db.taskDao().upsertExecution(
-                TaskExecutionEntity(runningExecId, task.id, emp.id, model.id, "CANCELLED", task.description, "", "Cancelled by Emergency Stop or user.", System.currentTimeMillis() - now, 0, now, System.currentTimeMillis(), attempt, ExecutionOrigin.FAILED.name, aiProv.providerId, false, "", task.idempotencyKey.orEmpty())
+                TaskExecutionEntity(runningExecId, task.id, emp.id, model.id, "CANCELLED", task.description, "", "Cancelled by Emergency Stop or user.", System.currentTimeMillis() - now, 0, now, System.currentTimeMillis(), attempt, ExecutionOrigin.FAILED.name, resolution.provider.providerId, false, "", task.idempotencyKey.orEmpty(), "SKIPPED", "Cancelled")
             )
             val latest = db.taskDao().getById(task.id) ?: task
             transitionTask(latest, TaskStatus.PAUSED, summary = "Cancelled mid-execution; safely paused.", lastError = "Execution cancelled")
             throw ce
         }
 
-        // Update provider health & handle fallback HONESTLY (never silently!)
-        if (useExternal && providerEntity != null) {
-            when (response) {
-                is AiResponse.Success -> {
-                    db.aiRegistryDao().updateProviderHealth(providerEntity.id, "HEALTHY", System.currentTimeMillis(), System.currentTimeMillis(), "")
-                }
-                is AiResponse.Failure -> {
-                    val hStatus = if (response.isAuthError) "AUTH_ERROR" else "UNREACHABLE"
-                    db.aiRegistryDao().updateProviderHealth(providerEntity.id, hStatus, System.currentTimeMillis(), null, response.message)
-                    fallbackUsed = true
-                    fallbackReason = "${providerEntity.name} failed (${response.message}); explicit fallback to deterministic offline draft."
-                    response = localFallback.generate(req, model)
-                }
+        var fallbackUsed = false
+        var fallbackReason = ""
+        var estimatedCostUsd = 0.0
+        val response: AiResponse = when (routed) {
+            is RoutedGenerationResult.Succeeded -> {
+                fallbackUsed = routed.fallbackUsed
+                fallbackReason = routed.fallbackReason
+                estimatedCostUsd = routed.estimatedCostUsd
+                routed.response
             }
+            is RoutedGenerationResult.Failed -> AiResponse.Failure(
+                message = routed.message,
+                isAuthError = routed.isAuthError,
+                recoverable = routed.recoverable
+            )
         }
 
         // Verify Emergency Stop wasn't pressed while awaiting response
         if (db.companyDao().getPrimaryCompany()?.isPaused == true) {
             db.taskDao().upsertExecution(
-                TaskExecutionEntity(runningExecId, task.id, emp.id, model.id, "CANCELLED", task.description, "", "Halted by Emergency Stop before commit.", System.currentTimeMillis() - now, 0, now, System.currentTimeMillis(), attempt, ExecutionOrigin.FAILED.name, aiProv.providerId, fallbackUsed, fallbackReason, task.idempotencyKey.orEmpty())
+                TaskExecutionEntity(runningExecId, task.id, emp.id, model.id, "CANCELLED", task.description, "", "Halted by Emergency Stop before commit.", System.currentTimeMillis() - now, 0, now, System.currentTimeMillis(), attempt, ExecutionOrigin.FAILED.name, resolution.provider.providerId, fallbackUsed, fallbackReason, task.idempotencyKey.orEmpty(), "SKIPPED", "Emergency Stop")
             )
             val latest = db.taskDao().getById(task.id) ?: task
             transitionTask(latest, TaskStatus.PAUSED, summary = "Halted by Emergency Stop; result not committed.")
@@ -767,7 +794,7 @@ class OrchestrationEngine(
             is AiResponse.Failure -> {
                 val failedNow = System.currentTimeMillis()
                 db.taskDao().upsertExecution(
-                    TaskExecutionEntity(runningExecId, task.id, emp.id, model.id, "FAILED", task.description, "", response.message, failedNow - now, 0, now, failedNow, attempt, ExecutionOrigin.FAILED.name, aiProv.providerId, fallbackUsed, fallbackReason, task.idempotencyKey.orEmpty())
+                    TaskExecutionEntity(runningExecId, task.id, emp.id, model.id, "FAILED", task.description, "", response.message, failedNow - now, 0, now, failedNow, attempt, ExecutionOrigin.FAILED.name, resolution.provider.providerId, fallbackUsed, fallbackReason, task.idempotencyKey.orEmpty(), "INVALID", response.message, estimatedCostUsd)
                 )
                 val nextRetry = if (claimedTask.retryCount < claimedTask.maxRetries) {
                     failedNow + (5_000L * (claimedTask.retryCount + 1))
@@ -778,6 +805,22 @@ class OrchestrationEngine(
                     lastError = response.message,
                     nextRetryAt = nextRetry,
                     updatedAt = failedNow
+                )
+                db.ceoDao().updateStepStatusForTask(task.id, "FAILED")
+                db.ceoDao().insertPerformanceRecord(
+                    AgentPerformanceRecordEntity(
+                        id = UUID.randomUUID().toString(),
+                        companyId = task.companyId,
+                        employeeId = emp.id,
+                        taskId = task.id,
+                        executionOrigin = ExecutionOrigin.FAILED.name,
+                        outcome = "FAILED",
+                        qualityScore = 0,
+                        validationPassed = false,
+                        durationMs = failedNow - now,
+                        notes = response.message,
+                        recordedAt = failedNow
+                    )
                 )
                 db.employeeDao().incrementFailed(emp.id, "Task failed — see details")
                 emitOfficeEvent(OfficeEventType.EMPLOYEE_TASK_FAILED, emp.id, zone, "Failed: ${task.title.take(18)}")
@@ -791,7 +834,7 @@ class OrchestrationEngine(
                 } else ""
                 val finalOutput = provenanceHeader + response.content
 
-                val deliv = files.writeTextDeliverable(
+                val rawDeliv = files.writeTextDeliverable(
                     title = task.title,
                     format = "MD",
                     content = finalOutput,
@@ -799,17 +842,70 @@ class OrchestrationEngine(
                     departmentId = emp.departmentId,
                     projectId = task.projectId,
                     taskId = task.id,
-                    summary = "${origin.name} via ${response.providerLabel}${if (fallbackUsed) " [FALLBACK]" else ""}."
+                    summary = "${origin.name} via ${response.providerLabel}${if (fallbackUsed) " [FALLBACK]" else ""}.",
+                    executionOrigin = origin.name,
+                    currentVersion = claimedTask.outputVersion
                 )
 
-                // Verify artifact actually exists on disk before recording success
-                val verifiedFile = File(deliv.filePath)
-                if (!verifiedFile.exists() || verifiedFile.length() == 0L) {
-                    val latest = db.taskDao().getById(task.id) ?: task
-                    transitionTask(latest, TaskStatus.FAILED, summary = "Deliverable verification failed (missing file).", lastError = "Artifact missing on disk", origin = ExecutionOrigin.FAILED)
-                    return Result.failure(IllegalStateException("Deliverable failed verification."))
-                }
+                val validation = DeliverableValidator.validateFile(rawDeliv)
+                val deliv = rawDeliv.copy(
+                    validationStatus = validation.status,
+                    validationNotes = validation.notes
+                )
+                val review = ceoAgent.evaluateDeliverable(deliv, validation, attempt, claimedTask.maxRetries)
+
+                // Always store deliverable & immutable version snapshot for auditability
                 db.knowledgeDao().upsertDeliverable(deliv)
+                db.ceoDao().upsertVersion(DeliverableValidator.buildVersionRecord(deliv))
+
+                if (!validation.passed) {
+                    db.taskDao().upsertExecution(
+                        TaskExecutionEntity(
+                            id = runningExecId, taskId = task.id, employeeId = emp.id,
+                            modelId = response.modelUsed, status = "FAILED", inputPrompt = task.description,
+                            outputText = finalOutput, errorText = validation.notes,
+                            durationMs = response.durationMs,
+                            tokenEstimate = response.promptTokensEst + response.completionTokensEst,
+                            startedAt = now, finishedAt = doneNow, attemptNumber = attempt,
+                            executionOrigin = origin.name, providerId = response.providerId,
+                            fallbackUsed = fallbackUsed, fallbackReason = fallbackReason,
+                            idempotencyKey = task.idempotencyKey.orEmpty(),
+                            validationStatus = validation.status, validationNotes = validation.notes,
+                            estimatedCostUsd = estimatedCostUsd
+                        )
+                    )
+                    db.taskDao().recordFailureFromInProgress(
+                        id = task.id,
+                        summary = "Deliverable validation failed: ${validation.notes}",
+                        lastError = validation.notes,
+                        nextRetryAt = if (review.requestRevision) doneNow + 3_000L else null,
+                        updatedAt = doneNow
+                    )
+                    db.ceoDao().updateStepStatusForTask(task.id, "FAILED")
+                    db.ceoDao().insertPerformanceRecord(
+                        AgentPerformanceRecordEntity(
+                            id = UUID.randomUUID().toString(), companyId = task.companyId,
+                            employeeId = emp.id, taskId = task.id, executionOrigin = origin.name,
+                            outcome = if (review.requestRevision) "REVISION_REQUESTED" else "FAILED",
+                            qualityScore = review.qualityScore, validationPassed = false,
+                            durationMs = response.durationMs,
+                            tokenCount = response.promptTokensEst + response.completionTokensEst,
+                            estimatedCostUsd = estimatedCostUsd, notes = review.feedback, recordedAt = doneNow
+                        )
+                    )
+                    db.communicationDao().insertMessage(
+                        MessageEntity(
+                            id = UUID.randomUUID().toString(), conversationId = conversationId,
+                            senderId = "emp-ceo", senderName = "CEO Review", recipientId = emp.id,
+                            messageType = "ESCALATION",
+                            body = "Revision required for \"${task.title}\": ${review.feedback}",
+                            relatedProjectId = task.projectId, relatedTaskId = task.id,
+                            attachmentDeliverableId = deliv.id, timestamp = doneNow,
+                            senderRole = "C_LEVEL", threadType = "REVIEW"
+                        )
+                    )
+                    return Result.failure(IllegalStateException("Deliverable failed validation: ${validation.notes}"))
+                }
 
                 db.taskDao().upsertExecution(
                     TaskExecutionEntity(
@@ -829,7 +925,10 @@ class OrchestrationEngine(
                         providerId = response.providerId,
                         fallbackUsed = fallbackUsed,
                         fallbackReason = fallbackReason,
-                        idempotencyKey = task.idempotencyKey.orEmpty()
+                        idempotencyKey = task.idempotencyKey.orEmpty(),
+                        validationStatus = validation.status,
+                        validationNotes = validation.notes,
+                        estimatedCostUsd = estimatedCostUsd
                     )
                 )
                 db.aiRegistryDao().logUsage(
@@ -880,7 +979,7 @@ class OrchestrationEngine(
                             approvalId = apprId,
                             actionPayloadJson = payloadJson,
                             actionPayloadHash = hash,
-                            resultSummary = "Draft ready (${origin.name}); awaiting Owner approval (${task.approvalActionType}).",
+                            resultSummary = "Draft ready (${origin.name}, validated); awaiting Owner approval (${task.approvalActionType}).",
                             updatedAt = doneNow
                         )
                     )
@@ -889,13 +988,24 @@ class OrchestrationEngine(
                 } else {
                     val completedRows = db.taskDao().completeTaskFromInProgress(
                         id = task.id,
-                        summary = "Verified deliverable saved (${deliv.fileName}) [${origin.name}].",
+                        summary = "Verified deliverable saved (${deliv.fileName}) [${origin.name}, v${deliv.currentVersion}, ${validation.status}].",
                         origin = origin.name,
                         fallbackUsed = fallbackUsed,
                         fallbackReason = fallbackReason,
                         completedAt = doneNow
                     )
                     if (completedRows > 0) {
+                        db.ceoDao().updateStepStatusForTask(task.id, "COMPLETED")
+                        db.ceoDao().insertPerformanceRecord(
+                            AgentPerformanceRecordEntity(
+                                id = UUID.randomUUID().toString(), companyId = task.companyId,
+                                employeeId = emp.id, taskId = task.id, executionOrigin = origin.name,
+                                outcome = "VERIFIED", qualityScore = review.qualityScore,
+                                validationPassed = true, durationMs = response.durationMs,
+                                tokenCount = response.promptTokensEst + response.completionTokensEst,
+                                estimatedCostUsd = estimatedCostUsd, notes = review.feedback, recordedAt = doneNow
+                            )
+                        )
                         db.employeeDao().incrementCompleted(emp.id, "Completed: ${task.title.take(28)}")
                         emitOfficeEvent(OfficeEventType.EMPLOYEE_TASK_COMPLETED, emp.id, zone, "Done: ${task.title.take(18)}")
                         unlockAndScheduleDependents(task.id)
@@ -910,11 +1020,13 @@ class OrchestrationEngine(
                         senderName = "${emp.name} (${dept?.code ?: "TEAM"})",
                         recipientId = task.creatorId,
                         messageType = if (task.requiresApproval) "ESCALATION" else "RESULT",
-                        body = "[${origin.name}${if (fallbackUsed) " • FALLBACK" else ""}] \"${task.title}\" saved to ${deliv.fileName}.${if (fallbackUsed) " Reason: $fallbackReason" else ""}",
+                        body = "[${origin.name}${if (fallbackUsed) " • FALLBACK" else ""} • ${validation.status}] \"${task.title}\" saved to ${deliv.fileName}.${if (fallbackUsed) " Reason: $fallbackReason" else ""}",
                         relatedProjectId = task.projectId,
                         relatedTaskId = task.id,
                         attachmentDeliverableId = deliv.id,
-                        timestamp = doneNow
+                        timestamp = doneNow,
+                        senderRole = emp.seniority,
+                        threadType = if (task.requiresApproval) "ESCALATION" else "REVIEW"
                     )
                 )
                 Result.success(finalOutput)
@@ -930,8 +1042,16 @@ class OrchestrationEngine(
         approvalId: String,
         decision: String, // APPROVED, REJECTED, CHANGES_REQUESTED, REVOKED
         note: String,
-        ownerName: String
+        ownerName: String,
+        actorId: String = CompanySeeder.OWNER_ID,
+        actorSeniority: String = "OWNER"
     ): Result<ApprovalEntity> = db.withTransaction {
+        if (decision.uppercase() == "APPROVED") {
+            val authCheck = CapabilityGuard.checkCanApproveAction(actorId, actorSeniority)
+            if (authCheck is CapabilityCheckResult.Denied) {
+                return@withTransaction Result.failure(SecurityException(authCheck.reason))
+            }
+        }
         val approval = db.governanceDao().getApprovalById(approvalId)
             ?: return@withTransaction Result.failure(IllegalArgumentException("Approval not found."))
         val now = System.currentTimeMillis()
@@ -1265,11 +1385,328 @@ class OrchestrationEngine(
                     origin = child.executionOrigin,
                     now = now
                 )
-                if (updated > 0 && db.companyDao().getPrimaryCompany()?.isPaused != true) {
-                    workScheduler.enqueueTask(child.id)
+                if (updated > 0) {
+                    val parentTask = db.taskDao().getById(completedTaskId)
+                    val convId = child.projectId?.let { "conv-$it" } ?: "conv-exec-room"
+                    db.communicationDao().insertMessage(
+                        MessageEntity(
+                            id = UUID.randomUUID().toString(),
+                            conversationId = convId,
+                            senderId = parentTask?.assigneeId ?: "emp-ceo",
+                            senderName = "Workflow Handoff",
+                            recipientId = child.assigneeId,
+                            messageType = "DELEGATION",
+                            body = "Handoff unlocked: prerequisite \"${parentTask?.title ?: completedTaskId}\" completed. \"${child.title}\" is now QUEUED.",
+                            relatedProjectId = child.projectId,
+                            relatedTaskId = child.id,
+                            timestamp = now,
+                            senderRole = "SYSTEM",
+                            threadType = "HANDOFF"
+                        )
+                    )
+                    if (db.companyDao().getPrimaryCompany()?.isPaused != true) {
+                        workScheduler.enqueueTask(child.id)
+                    }
                 }
             }
         }
+    }
+
+    // ==================== M3 CEO Command Center & Reassignment APIs ====================
+
+    suspend fun sendCeoMessage(
+        ownerText: String,
+        conversationId: String = CeoExecutiveAgent.DEFAULT_CEO_CONVERSATION_ID,
+        ownerName: String = "Owner"
+    ): Result<CeoTurnResult> = ceoAgent.handleOwnerRequest(
+        ownerText = ownerText,
+        conversationId = conversationId,
+        ownerName = ownerName
+    )
+
+    suspend fun executeCeoPlan(planId: String, ownerName: String = "Owner"): Result<ProjectEntity> {
+        val company = db.companyDao().getPrimaryCompany()
+            ?: return Result.failure(IllegalStateException("Company not initialized."))
+        if (company.isPaused) {
+            return Result.failure(IllegalStateException("Emergency Stop is active. Resume operations first."))
+        }
+        val plan = db.ceoDao().getPlanById(planId)
+            ?: return Result.failure(IllegalArgumentException("CEO plan not found."))
+        if (plan.status !in setOf("PROPOSED", "APPROVED")) {
+            return Result.failure(IllegalStateException("Plan cannot be executed from status ${plan.status}."))
+        }
+        val steps = db.ceoDao().getStepsForPlan(plan.id)
+        if (steps.isEmpty()) {
+            return Result.failure(IllegalStateException("Plan has no executable steps."))
+        }
+        val ceo = db.employeeDao().getById("emp-ceo")
+            ?: db.employeeDao().getAll().firstOrNull { it.seniority == "C_LEVEL" }
+            ?: return Result.failure(IllegalStateException("CEO employee missing."))
+
+        val now = System.currentTimeMillis()
+        val projectId = plan.projectId ?: "proj-${UUID.randomUUID().toString().take(8)}"
+        val projectTitle = deriveProjectTitle(plan.extractedObjective.ifBlank { plan.ownerRequest })
+        val project = ProjectEntity(
+            id = projectId,
+            companyId = company.id,
+            title = projectTitle,
+            objective = plan.extractedObjective.ifBlank { plan.ownerRequest },
+            leadDepartmentId = steps.first().departmentId,
+            ownerEmployeeId = ceo.id,
+            status = "ACTIVE",
+            priority = "HIGH",
+            progressPercent = 10,
+            milestonesCsv = steps.joinToString(",") { it.title.take(24) },
+            deadlineAt = now + 7 * 86_400_000L,
+            budgetAllocated = 15000.0,
+            createdAt = now,
+            updatedAt = now
+        )
+        val projectConvId = "conv-$projectId"
+        val stepToTaskId = mutableMapOf<String, String>()
+        val tasks = mutableListOf<TaskEntity>()
+        val deps = mutableListOf<TaskDependencyEntity>()
+
+        db.withTransaction {
+            db.projectDao().upsert(project)
+            db.communicationDao().upsertConversation(
+                ConversationEntity(
+                    id = projectConvId,
+                    companyId = company.id,
+                    title = "Plan: ${projectTitle.take(34)}",
+                    conversationType = "CROSS_DEPT",
+                    projectId = projectId,
+                    participantIdsCsv = (listOf(ceo.id) + steps.map { it.assigneeId }).distinct().joinToString(","),
+                    lastMessagePreview = "CEO delegated ${steps.size} plan step(s).",
+                    lastMessageAt = now
+                )
+            )
+            steps.forEachIndexed { idx, step ->
+                val taskId = "task-${UUID.randomUUID().toString().take(8)}"
+                stepToTaskId[step.id] = taskId
+                val hasDeps = step.dependsOnStepIdsCsv.isNotBlank()
+                val payloadJson = if (step.requiresApproval && !step.approvalActionType.isNullOrBlank()) {
+                    JSONObject().apply {
+                        put("planId", plan.id)
+                        put("stepId", step.id)
+                        put("projectId", projectId)
+                        put("actionType", step.approvalActionType)
+                        put("objective", step.objective.take(180))
+                    }.toString()
+                } else ""
+                val payloadHash = if (payloadJson.isNotEmpty() && !step.approvalActionType.isNullOrBlank()) {
+                    ApprovalIntegrity.computePayloadHash(
+                        actionType = step.approvalActionType,
+                        payloadJson = payloadJson,
+                        requestVersion = 1,
+                        taskId = taskId,
+                        companyId = company.id
+                    )
+                } else ""
+                tasks.add(
+                    TaskEntity(
+                        id = taskId,
+                        companyId = company.id,
+                        projectId = projectId,
+                        departmentId = step.departmentId,
+                        title = step.title,
+                        description = step.objective,
+                        creatorId = ceo.id,
+                        assigneeId = step.assigneeId,
+                        priority = if (idx == 0) "HIGH" else "MEDIUM",
+                        status = if (hasDeps) TaskStatus.WAITING_FOR_DEPENDENCY.name else TaskStatus.QUEUED.name,
+                        requiresApproval = step.requiresApproval,
+                        approvalActionType = step.approvalActionType,
+                        createdAt = now + idx,
+                        updatedAt = now + idx,
+                        idempotencyKey = "plan-${plan.id}-${step.stepOrder}",
+                        actionPayloadJson = payloadJson,
+                        actionPayloadHash = payloadHash
+                    )
+                )
+                db.ceoDao().upsertStep(step.copy(taskId = taskId, status = "DELEGATED"))
+            }
+            steps.forEach { step ->
+                val childTaskId = stepToTaskId[step.id] ?: return@forEach
+                step.dependsOnStepIdsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }.forEach { depStepId ->
+                    val parentTaskId = stepToTaskId[depStepId] ?: return@forEach
+                    deps.add(TaskDependencyEntity(taskId = childTaskId, dependsOnTaskId = parentTaskId))
+                }
+            }
+            db.taskDao().upsertAll(tasks)
+            deps.forEach { db.taskDao().upsertDependency(it) }
+            db.ceoDao().upsertPlan(plan.copy(projectId = projectId, status = "EXECUTING", updatedAt = now))
+            tasks.forEachIndexed { idx, task ->
+                db.communicationDao().insertMessage(
+                    MessageEntity(
+                        id = UUID.randomUUID().toString(),
+                        conversationId = projectConvId,
+                        senderId = ceo.id,
+                        senderName = "${ceo.name} (CEO)",
+                        recipientId = task.assigneeId,
+                        messageType = "DELEGATION",
+                        body = "Plan step delegated: \"${task.title}\" (${task.status}). Submit validated ${steps[idx].expectedFormat} deliverable.",
+                        relatedProjectId = projectId,
+                        relatedTaskId = task.id,
+                        timestamp = now + idx + 5,
+                        senderRole = "C_LEVEL",
+                        threadType = "DELEGATION"
+                    )
+                )
+            }
+            db.governanceDao().insertAuditLog(
+                AuditLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    companyId = company.id,
+                    actorId = CompanySeeder.OWNER_ID,
+                    actorName = ownerName,
+                    action = "CEO_PLAN_EXECUTED",
+                    targetType = "CEO_PLAN",
+                    targetId = plan.id,
+                    details = "Approved and delegated ${tasks.size} task(s) (${deps.size} dependencies) for project $projectId.",
+                    severity = "INFO",
+                    timestamp = now
+                )
+            )
+        }
+
+        val job = scope.launch {
+            runProjectScheduler(project, ceo, projectConvId)
+            val refreshedTasks = db.taskDao().getByProject(project.id)
+            val finalPlanStatus = when {
+                refreshedTasks.isNotEmpty() && refreshedTasks.all { it.status == TaskStatus.COMPLETED.name } -> "COMPLETED"
+                refreshedTasks.any { it.status in listOf(TaskStatus.WAITING_FOR_APPROVAL.name, TaskStatus.APPROVED_PENDING_EXECUTION.name, TaskStatus.FAILED.name) } -> "REVIEW"
+                else -> "EXECUTING"
+            }
+            db.ceoDao().updatePlanStatus(plan.id, finalPlanStatus, System.currentTimeMillis())
+        }
+        runningJobs[projectId] = job
+        job.invokeOnCompletion { runningJobs.remove(projectId) }
+        return Result.success(project)
+    }
+
+    suspend fun cancelCeoPlan(planId: String, ownerName: String = "Owner"): Result<Unit> {
+        val plan = db.ceoDao().getPlanById(planId) ?: return Result.failure(IllegalArgumentException("Plan not found."))
+        val now = System.currentTimeMillis()
+        val steps = db.ceoDao().getStepsForPlan(planId)
+        steps.forEach { step ->
+            step.taskId?.let { tid ->
+                val t = db.taskDao().getById(tid)
+                if (t != null && !TaskStateMachine.isTerminal(t.status)) cancelTask(tid, "Plan cancelled by $ownerName")
+            }
+            db.ceoDao().upsertStep(step.copy(status = "CANCELLED"))
+        }
+        db.ceoDao().updatePlanStatus(planId, "CANCELLED", now)
+        return Result.success(Unit)
+    }
+
+    suspend fun requestConsolidatedBriefing(
+        conversationId: String = CeoExecutiveAgent.DEFAULT_CEO_CONVERSATION_ID
+    ): Result<MessageEntity> {
+        val company = db.companyDao().getPrimaryCompany()
+            ?: return Result.failure(IllegalStateException("Company not initialized."))
+        val ceo = db.employeeDao().getById("emp-ceo")
+            ?: db.employeeDao().getAll().firstOrNull { it.seniority == "C_LEVEL" }
+            ?: return Result.failure(IllegalStateException("CEO missing."))
+        val body = ceoAgent.buildConsolidatedBriefing(company, ceo)
+        val now = System.currentTimeMillis()
+        val msg = MessageEntity(
+            id = UUID.randomUUID().toString(),
+            conversationId = conversationId,
+            senderId = ceo.id,
+            senderName = "${ceo.name} (CEO)",
+            recipientId = CompanySeeder.OWNER_ID,
+            messageType = "RESULT",
+            body = body,
+            timestamp = now,
+            senderRole = "C_LEVEL",
+            threadType = "BRIEFING"
+        )
+        db.communicationDao().insertMessage(msg)
+        db.communicationDao().getConversation(conversationId)?.let { conv ->
+            db.communicationDao().upsertConversation(conv.copy(lastMessagePreview = body.replace("\n", " ").take(90), lastMessageAt = now))
+        }
+        return Result.success(msg)
+    }
+
+    /**
+     * Explicit, audited task reassignment preserving companyId, permissions, approvals,
+     * and execution history. Never performs silent takeover.
+     */
+    suspend fun reassignTask(
+        taskId: String,
+        newAssigneeId: String,
+        reason: String,
+        actorId: String = CompanySeeder.OWNER_ID,
+        actorName: String = "Owner"
+    ): Result<TaskEntity> = db.withTransaction {
+        val task = db.taskDao().getById(taskId)
+            ?: return@withTransaction Result.failure(IllegalArgumentException("Task not found."))
+        if (TaskStateMachine.isTerminal(task.status)) {
+            return@withTransaction Result.failure(IllegalStateException("Cannot reassign a terminal task (${task.status})."))
+        }
+        val targetEmp = db.employeeDao().getById(newAssigneeId)
+            ?: return@withTransaction Result.failure(IllegalArgumentException("Target employee not found."))
+        val targetDept = db.departmentDao().getById(targetEmp.departmentId)
+        val allEmps = db.employeeDao().getAll()
+        val actor = allEmps.firstOrNull { it.id == actorId }
+
+        val authCheck = CapabilityGuard.checkDelegationAuthority(actor, targetEmp, allEmps)
+        if (authCheck is CapabilityCheckResult.Denied) {
+            return@withTransaction Result.failure(SecurityException(authCheck.reason))
+        }
+        val capCheck = CapabilityGuard.checkEmployeeForTask(
+            employee = targetEmp,
+            department = targetDept,
+            requiresApproval = task.requiresApproval,
+            approvalActionType = task.approvalActionType
+        )
+        if (capCheck is CapabilityCheckResult.Denied) {
+            return@withTransaction Result.failure(IllegalStateException(capCheck.reason))
+        }
+
+        val now = System.currentTimeMillis()
+        val prevAssignee = task.assigneeId
+        val updated = task.copy(
+            assigneeId = targetEmp.id,
+            departmentId = targetEmp.departmentId,
+            status = if (task.status == TaskStatus.FAILED.name || task.status == TaskStatus.PAUSED.name) TaskStatus.QUEUED.name else task.status,
+            updatedAt = now
+        )
+        db.taskDao().upsert(updated)
+        db.taskDao().upsertAssignment(TaskAssignmentEntity(UUID.randomUUID().toString(), task.id, targetEmp.id, actorId, now))
+        val convId = task.projectId?.let { "conv-$it" } ?: CeoExecutiveAgent.DEFAULT_CEO_CONVERSATION_ID
+        db.communicationDao().insertMessage(
+            MessageEntity(
+                id = UUID.randomUUID().toString(),
+                conversationId = convId,
+                senderId = actorId,
+                senderName = actorName,
+                recipientId = targetEmp.id,
+                messageType = "DELEGATION",
+                body = "Task \"${task.title}\" reassigned from $prevAssignee to ${targetEmp.name}. Reason: ${reason.ifBlank { "Explicit reassignment" }}.",
+                relatedProjectId = task.projectId,
+                relatedTaskId = task.id,
+                timestamp = now,
+                senderRole = actor?.seniority ?: "OWNER",
+                threadType = "HANDOFF"
+            )
+        )
+        db.governanceDao().insertAuditLog(
+            AuditLogEntity(
+                id = UUID.randomUUID().toString(),
+                companyId = task.companyId,
+                actorId = actorId,
+                actorName = actorName,
+                action = "TASK_REASSIGNED",
+                targetType = "TASK",
+                targetId = task.id,
+                details = "Reassigned from $prevAssignee to ${targetEmp.id} (${targetEmp.name}): $reason",
+                severity = "INFO",
+                timestamp = now
+            )
+        )
+        Result.success(updated)
     }
 
     suspend fun cancelTask(taskId: String, reason: String = "Cancelled by Owner"): Result<Unit> {

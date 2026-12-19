@@ -148,7 +148,7 @@ class M2ExecutionIntegrityTest {
         fakeProviderBehavior = { _, _ ->
             delay(250)
             AiResponse.Success(
-                content = "LLM result",
+                content = "LLM generated execution result confirming duplicate execution lock enforcement.",
                 modelUsed = model.id,
                 providerId = extProv.id,
                 providerLabel = "Slow Test LLM",

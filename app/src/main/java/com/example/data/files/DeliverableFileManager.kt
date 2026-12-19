@@ -8,6 +8,7 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import com.example.data.db.CompanySeeder
 import com.example.data.db.DeliverableEntity
+import com.example.data.db.ExecutionOrigin
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
@@ -37,7 +38,11 @@ class DeliverableFileManager(private val context: Context) {
         departmentId: String?,
         projectId: String?,
         taskId: String?,
-        summary: String
+        summary: String,
+        executionOrigin: String = ExecutionOrigin.NONE.name,
+        validationStatus: String = "PENDING",
+        validationNotes: String = "",
+        currentVersion: Int = 1
     ): DeliverableEntity {
         val ext = format.lowercase()
         val fileName = sanitizeFileName(title, ext)
@@ -57,7 +62,11 @@ class DeliverableFileManager(private val context: Context) {
             projectId = projectId,
             taskId = taskId,
             summary = summary,
-            sha256 = sha256(bytes)
+            sha256 = sha256(bytes),
+            executionOrigin = executionOrigin,
+            validationStatus = validationStatus,
+            validationNotes = validationNotes,
+            currentVersion = currentVersion
         )
     }
 
@@ -68,7 +77,11 @@ class DeliverableFileManager(private val context: Context) {
         departmentId: String?,
         projectId: String?,
         taskId: String?,
-        summary: String
+        summary: String,
+        executionOrigin: String = ExecutionOrigin.NONE.name,
+        validationStatus: String = "PENDING",
+        validationNotes: String = "",
+        currentVersion: Int = 1
     ): DeliverableEntity {
         val fileName = sanitizeFileName(title, "pdf")
         val file = safeResolve(fileName)
@@ -144,7 +157,11 @@ class DeliverableFileManager(private val context: Context) {
             projectId = projectId,
             taskId = taskId,
             summary = summary,
-            sha256 = sha256(bytes)
+            sha256 = sha256(bytes),
+            executionOrigin = executionOrigin,
+            validationStatus = validationStatus,
+            validationNotes = validationNotes,
+            currentVersion = currentVersion
         )
     }
 
@@ -160,7 +177,11 @@ class DeliverableFileManager(private val context: Context) {
         departmentId: String?,
         projectId: String?,
         taskId: String?,
-        summary: String
+        summary: String,
+        executionOrigin: String = ExecutionOrigin.NONE.name,
+        validationStatus: String = "PENDING",
+        validationNotes: String = "",
+        currentVersion: Int = 1
     ): DeliverableEntity {
         val fileName = sanitizeFileName(title, "xlsx")
         val file = safeResolve(fileName)
@@ -211,7 +232,11 @@ class DeliverableFileManager(private val context: Context) {
             projectId = projectId,
             taskId = taskId,
             summary = summary,
-            sha256 = sha256(bytes)
+            sha256 = sha256(bytes),
+            executionOrigin = executionOrigin,
+            validationStatus = validationStatus,
+            validationNotes = validationNotes,
+            currentVersion = currentVersion
         )
     }
 
