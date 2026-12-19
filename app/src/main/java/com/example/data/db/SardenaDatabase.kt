@@ -43,7 +43,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         DeliverableVersionEntity::class,
         AgentPerformanceRecordEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class SardenaDatabase : RoomDatabase() {
@@ -241,6 +241,17 @@ abstract class SardenaDatabase : RoomDatabase() {
             }
         }
 
+
+        /**
+         * Non-destructive M3.1 migration: persist task-level required tool capabilities.
+         * Existing tasks remain backward-compatible with an empty requirement set.
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tasks ADD COLUMN requiredToolsCsv TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): SardenaDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -248,7 +259,7 @@ abstract class SardenaDatabase : RoomDatabase() {
                     SardenaDatabase::class.java,
                     "sardena_ops.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }
