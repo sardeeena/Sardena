@@ -7,7 +7,12 @@ import com.example.SardenaApplication
 import com.example.data.backup.BackupPreview
 import com.example.data.backup.RestoreResult
 import com.example.data.db.*
+import com.example.engine.godot.BridgeSyncStats
+import com.example.engine.godot.GodotRuntimeDiagnostics
 import com.example.engine.godot.OfficeEvent
+import com.example.engine.godot.OfficeEventType
+import com.example.engine.godot.OfficeStateMapper
+import com.example.engine.godot.OfficeWorldSnapshot
 import com.example.engine.orchestrator.CeoExecutiveAgent
 import com.example.engine.orchestrator.TaskStateMachine
 import kotlinx.coroutines.flow.*
@@ -56,7 +61,11 @@ data class SardenaUiState(
     val ceoPlans: List<CeoPlanEntity> = emptyList(),
     val ceoPlanSteps: List<CeoPlanStepEntity> = emptyList(),
     val deliverableVersions: List<DeliverableVersionEntity> = emptyList(),
-    val performanceRecords: List<AgentPerformanceRecordEntity> = emptyList()
+    val performanceRecords: List<AgentPerformanceRecordEntity> = emptyList(),
+    // M4 Virtual HQ & Godot Bridge State
+    val officeSnapshot: OfficeWorldSnapshot? = null,
+    val bridgeStats: BridgeSyncStats = BridgeSyncStats(),
+    val bridgeDiagnostics: GodotRuntimeDiagnostics? = null
 )
 
 class SardenaViewModel(application: Application) : AndroidViewModel(application) {
@@ -87,12 +96,51 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
         }
         viewModelScope.launch {
             orchestrator.officeEvents.collect { evt ->
-                _officeEvents.update { (listOf(evt) + it).take(30) }
+                _officeEvents.update { (listOf(evt) + it).take(40) }
+            }
+        }
+        viewModelScope.launch {
+            app.godotSyncManager.stats.collect { st ->
+                _uiState.update { it.copy(bridgeStats = st, bridgeDiagnostics = app.godotSyncManager.diagnostics()) }
             }
         }
         collectCoreFlows()
         collectOperationsFlows()
         collectGovernanceFlows()
+        observeOfficeSnapshot()
+    }
+
+    private fun observeOfficeSnapshot() {
+        viewModelScope.launch {
+            _uiState
+                .map {
+                    listOf(it.company, it.departments, it.employees, it.tasks, it.meetings, it.deliverables, it.officeConfig)
+                }
+                .distinctUntilChanged()
+                .collect {
+                    val s = _uiState.value
+                    if (s.company == null && s.employees.isEmpty()) return@collect
+                    val snap = OfficeStateMapper.buildSnapshot(
+                        company = s.company,
+                        departments = s.departments,
+                        employees = s.employees,
+                        tasks = s.tasks,
+                        meetings = s.meetings,
+                        deliverables = s.deliverables,
+                        officeConfig = s.officeConfig,
+                        sequenceNumber = app.godotSyncManager.currentSequence()
+                    )
+                    _uiState.update {
+                        it.copy(
+                            officeSnapshot = snap,
+                            bridgeDiagnostics = app.godotSyncManager.diagnostics()
+                        )
+                    }
+                    if (s.bridgeStats.isLifecycleActive) {
+                        app.godotSyncManager.triggerFullResync(snap, reason = "state_update")
+                    }
+                }
+        }
     }
 
     private fun collectCoreFlows() {
@@ -329,8 +377,21 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
 
     fun cancelTask(taskId: String) {
         viewModelScope.launch {
+            val task = db.taskDao().getById(taskId)
             orchestrator.cancelTask(taskId)
-                .onSuccess { _snackbar.value = "Task cancelled." }
+                .onSuccess {
+                    if (task != null) {
+                        orchestrator.emitOfficeEvent(
+                            OfficeEventType.TASK_CANCELLED,
+                            task.assigneeId,
+                            "DEPT_${task.departmentId.uppercase()}",
+                            "Cancelled: ${task.title.take(18)}",
+                            departmentId = task.departmentId,
+                            taskId = task.id
+                        )
+                    }
+                    _snackbar.value = "Task cancelled."
+                }
                 .onFailure { _snackbar.value = it.message ?: "Cannot cancel task." }
         }
     }
@@ -367,14 +428,23 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
             val zone = code.uppercase().replace(Regex("[^A-Z]"), "").take(10).ifBlank { "OPEN_PLAN" }
             db.departmentDao().upsert(DepartmentEntity(id, cid, name.trim(), code.uppercase().take(6).ifBlank { "DEPT" }, description.trim(), objectives.trim(), null, budget, 0.0, accentHex, zone))
             audit("DEPARTMENT_CREATED", "DEPARTMENT", id, "Created department $name ($code).")
+            orchestrator.emitOfficeEvent(OfficeEventType.DEPARTMENT_CREATED, "emp-ceo", "DEPT_${id.uppercase()}", "New dept: ${name.take(20)}", departmentId = id)
             _snackbar.value = "Department \"$name\" created."
         }
     }
 
     fun toggleDepartmentPause(dept: DepartmentEntity) {
         viewModelScope.launch {
-            db.departmentDao().setPaused(dept.id, !dept.isPaused)
-            audit(if (!dept.isPaused) "DEPARTMENT_PAUSED" else "DEPARTMENT_RESUMED", "DEPARTMENT", dept.id, "Toggled pause for ${dept.name}.")
+            val nextPaused = !dept.isPaused
+            db.departmentDao().setPaused(dept.id, nextPaused)
+            audit(if (nextPaused) "DEPARTMENT_PAUSED" else "DEPARTMENT_RESUMED", "DEPARTMENT", dept.id, "Toggled pause for ${dept.name}.")
+            orchestrator.emitOfficeEvent(
+                if (nextPaused) OfficeEventType.DEPARTMENT_PAUSED else OfficeEventType.DEPARTMENT_RESUMED,
+                dept.directorEmployeeId ?: "emp-ceo",
+                "DEPT_${dept.id.uppercase()}",
+                "${dept.code} ${if (nextPaused) "paused" else "resumed"}",
+                departmentId = dept.id
+            )
         }
     }
 
@@ -387,6 +457,7 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
             }
             db.departmentDao().deleteById(dept.id)
             audit("DEPARTMENT_DELETED", "DEPARTMENT", dept.id, "Deleted empty department ${dept.name}.", "WARN")
+            orchestrator.emitOfficeEvent(OfficeEventType.DEPARTMENT_DELETED, "emp-ceo", "DEPT_${dept.id.uppercase()}", "Removed ${dept.code}", departmentId = dept.id)
             _snackbar.value = "Department removed."
         }
     }
@@ -415,6 +486,7 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
                 db.relationshipDao().upsert(ReportingRelationshipEntity("rel-$id", id, managerId, "DIRECT"))
             }
             audit("EMPLOYEE_HIRED", "EMPLOYEE", id, "Hired $name ($title) into ${dept?.name ?: departmentId}.")
+            orchestrator.emitOfficeEvent(OfficeEventType.EMPLOYEE_CREATED, id, "DEPT_${departmentId.uppercase()}", "Joined: ${name.take(20)}", departmentId = departmentId)
             _snackbar.value = "Hired $name ($title)."
         }
     }
@@ -426,6 +498,55 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             db.employeeDao().updateState(emp.id, status, if (status == "SUSPENDED") "Suspended" else "Active", emp.currentZone)
             audit("EMPLOYEE_STATUS_CHANGED", "EMPLOYEE", emp.id, "Set ${emp.name} status to $status.")
+            orchestrator.emitOfficeEvent(
+                if (status == "SUSPENDED") OfficeEventType.EMPLOYEE_SUSPENDED else OfficeEventType.EMPLOYEE_REACTIVATED,
+                emp.id,
+                "DEPT_${emp.departmentId.uppercase()}",
+                "${emp.name.take(16)}: $status",
+                departmentId = emp.departmentId
+            )
+        }
+    }
+
+    fun transferEmployee(emp: EmployeeEntity, newDepartmentId: String) {
+        viewModelScope.launch {
+            if (emp.departmentId == newDepartmentId) return@launch
+            val newDept = db.departmentDao().getById(newDepartmentId) ?: return@launch
+            val updated = emp.copy(departmentId = newDept.id, currentZone = newDept.floorZone)
+            db.employeeDao().update(updated)
+            audit("EMPLOYEE_TRANSFERRED", "EMPLOYEE", emp.id, "Transferred ${emp.name} to ${newDept.name}.")
+            orchestrator.emitOfficeEvent(
+                OfficeEventType.EMPLOYEE_TRANSFERRED,
+                emp.id,
+                "DEPT_${newDept.id.uppercase()}",
+                "Moved to ${newDept.code}",
+                departmentId = newDept.id,
+                metadata = mapOf("fromDepartmentId" to emp.departmentId, "toDepartmentId" to newDept.id)
+            )
+            _snackbar.value = "Transferred ${emp.name} to ${newDept.name}."
+        }
+    }
+
+    fun changeEmployeeManager(emp: EmployeeEntity, newManagerId: String?) {
+        viewModelScope.launch {
+            if (emp.seniority == "OWNER" || emp.id == newManagerId) return@launch
+            val updated = emp.copy(managerId = newManagerId)
+            db.employeeDao().update(updated)
+            db.relationshipDao().deleteForEmployee(emp.id)
+            if (!newManagerId.isNullOrBlank()) {
+                db.relationshipDao().upsert(ReportingRelationshipEntity("rel-${emp.id}", emp.id, newManagerId, "DIRECT"))
+            }
+            val mgrName = newManagerId?.let { db.employeeDao().getById(it)?.name } ?: "None"
+            audit("EMPLOYEE_MANAGER_CHANGED", "EMPLOYEE", emp.id, "Updated manager of ${emp.name} to $mgrName.")
+            orchestrator.emitOfficeEvent(
+                OfficeEventType.EMPLOYEE_MANAGER_CHANGED,
+                emp.id,
+                "DEPT_${emp.departmentId.uppercase()}",
+                "Reports to ${mgrName.take(16)}",
+                targetEmployeeId = newManagerId,
+                departmentId = emp.departmentId
+            )
+            _snackbar.value = "Updated reporting line for ${emp.name}."
         }
     }
 
@@ -441,7 +562,9 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
                 return@launch
             }
             db.employeeDao().deleteById(emp.id)
+            db.relationshipDao().deleteForEmployee(emp.id)
             audit("EMPLOYEE_DELETED", "EMPLOYEE", emp.id, "Deleted ${emp.name}.", "WARN")
+            orchestrator.emitOfficeEvent(OfficeEventType.EMPLOYEE_REMOVED, emp.id, "DEPT_${emp.departmentId.uppercase()}", "Removed ${emp.name.take(18)}", departmentId = emp.departmentId)
             _snackbar.value = "Removed ${emp.name}."
         }
     }
@@ -472,6 +595,14 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
                 )
             )
             audit("TASK_CREATED", "TASK", id, "Created task \"$title\".")
+            orchestrator.emitOfficeEvent(
+                OfficeEventType.TASK_QUEUED,
+                assigneeId,
+                "DEPT_${deptId.uppercase()}",
+                "Queued: ${title.take(18)}",
+                departmentId = deptId,
+                taskId = id
+            )
             if (app.database.companyDao().getPrimaryCompany()?.isPaused != true) {
                 app.workScheduler.enqueueTask(id)
             }
@@ -491,6 +622,13 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
                 return@launch
             }
             db.taskDao().updateResult(task.id, target.name, task.resultSummary, System.currentTimeMillis(), null)
+            val evtType = when (target) {
+                TaskStatus.PAUSED -> OfficeEventType.TASK_PAUSED
+                TaskStatus.CANCELLED -> OfficeEventType.TASK_CANCELLED
+                TaskStatus.QUEUED -> OfficeEventType.TASK_QUEUED
+                else -> OfficeEventType.EMPLOYEE_WAITING
+            }
+            orchestrator.emitOfficeEvent(evtType, task.assigneeId, "DEPT_${task.departmentId.uppercase()}", "${target.name}: ${task.title.take(16)}", departmentId = task.departmentId, taskId = task.id)
         }
     }
 
@@ -607,9 +745,52 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
     fun updateOfficeConfig(renderMode: String, enable3D: Boolean, showLabels: Boolean) {
         viewModelScope.launch {
             val cid = _uiState.value.company?.id ?: CompanySeeder.DEFAULT_COMPANY_ID
-            db.governanceDao().upsertOfficeConfig(OfficeConfigurationEntity(cid, renderMode, enable3D, showLabels = showLabels, godotModuleEnabled = false))
+            val diag = app.godotSyncManager.diagnostics()
+            val godotActive = diag.godotClassFound && diag.pckAssetFound
+            db.governanceDao().upsertOfficeConfig(
+                OfficeConfigurationEntity(
+                    cid,
+                    renderMode,
+                    enable3D,
+                    showLabels = showLabels,
+                    godotModuleEnabled = godotActive
+                )
+            )
+            app.godotSyncManager.setRenderMode(renderMode)
+            orchestrator.emitOfficeEvent(
+                OfficeEventType.OFFICE_CONFIG_UPDATED,
+                "emp-ceo",
+                "EXEC_SUITE",
+                "Render: $renderMode",
+                metadata = mapOf("renderMode" to renderMode, "enable3D" to enable3D.toString(), "showLabels" to showLabels.toString())
+            )
         }
     }
+
+    fun onOfficeScreenVisible() {
+        viewModelScope.launch {
+            val snap = orchestrator.buildOfficeSnapshot()
+            _uiState.update { it.copy(officeSnapshot = snap, bridgeDiagnostics = app.godotSyncManager.diagnostics()) }
+            app.godotSyncManager.onOfficeVisible(snap)
+        }
+    }
+
+    fun onOfficeScreenHidden() {
+        app.godotSyncManager.onOfficeHidden()
+    }
+
+    fun resyncOffice() {
+        viewModelScope.launch {
+            val snap = orchestrator.buildOfficeSnapshot()
+            val ok = app.godotSyncManager.triggerFullResync(snap, reason = "owner_manual_resync")
+            _uiState.update { it.copy(officeSnapshot = snap, bridgeDiagnostics = app.godotSyncManager.diagnostics()) }
+            _snackbar.value = if (ok) "Virtual HQ synchronized (${snap.zones.size} zones, ${snap.avatars.size} staff)." else "Office resync failed — see diagnostics."
+        }
+    }
+
+    fun focusOfficeZone(zoneId: String) = app.godotSyncManager.focusZone(zoneId)
+    fun followOfficeEmployee(employeeId: String?) = app.godotSyncManager.followEmployee(employeeId)
+    fun resetOfficeCamera() = app.godotSyncManager.resetCamera()
 
     fun toggleAutomation(auto: AutomationEntity) {
         viewModelScope.launch {

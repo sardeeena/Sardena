@@ -36,12 +36,25 @@ fun EmployeesScreen(
     onDeleteEmployee: (EmployeeEntity) -> Unit,
     onAssignModel: (employeeId: String, modelId: String) -> Unit,
     onMessageEmployee: (EmployeeEntity) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    initialSelectedEmployeeId: String? = null,
+    onConsumeInitialSelection: () -> Unit = {},
+    onTransferEmployee: (EmployeeEntity, String) -> Unit = { _, _ -> },
+    onChangeManager: (EmployeeEntity, String?) -> Unit = { _, _ -> }
 ) {
     var search by remember { mutableStateOf("") }
     var selectedDeptFilter by remember { mutableStateOf<String?>(null) }
     var showHireDialog by remember { mutableStateOf(false) }
     var selectedEmployee by remember { mutableStateOf<EmployeeEntity?>(null) }
+
+    LaunchedEffect(initialSelectedEmployeeId, employees) {
+        if (!initialSelectedEmployeeId.isNullOrBlank()) {
+            employees.firstOrNull { it.id == initialSelectedEmployeeId }?.let { emp ->
+                selectedEmployee = emp
+                onConsumeInitialSelection()
+            }
+        }
+    }
 
     val filtered = remember(employees, search, selectedDeptFilter) {
         employees.filter { emp ->
@@ -170,6 +183,43 @@ fun EmployeesScreen(
                                 },
                                 label = { Text(m.name.take(14)) }
                             )
+                        }
+                    }
+                    if (emp.seniority != "OWNER" && departments.size > 1) {
+                        Text("Transfer Department:", style = MaterialTheme.typography.labelMedium)
+                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            departments.forEach { d ->
+                                FilterChip(
+                                    selected = emp.departmentId == d.id,
+                                    onClick = {
+                                        onTransferEmployee(emp, d.id)
+                                        selectedEmployee = emp.copy(departmentId = d.id)
+                                    },
+                                    label = { Text(d.code) }
+                                )
+                            }
+                        }
+                        Text("Reports To (Manager):", style = MaterialTheme.typography.labelMedium)
+                        val candidates = employees.filter { it.id != emp.id && it.seniority in listOf("OWNER", "C_LEVEL", "DIRECTOR", "MANAGER") }
+                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(
+                                selected = emp.managerId.isNullOrBlank(),
+                                onClick = {
+                                    onChangeManager(emp, null)
+                                    selectedEmployee = emp.copy(managerId = null)
+                                },
+                                label = { Text("None") }
+                            )
+                            candidates.forEach { mgr ->
+                                FilterChip(
+                                    selected = emp.managerId == mgr.id,
+                                    onClick = {
+                                        onChangeManager(emp, mgr.id)
+                                        selectedEmployee = emp.copy(managerId = mgr.id)
+                                    },
+                                    label = { Text(mgr.name.split(" ").first()) }
+                                )
+                            }
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

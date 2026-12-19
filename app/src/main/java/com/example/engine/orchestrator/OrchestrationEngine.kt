@@ -7,8 +7,11 @@ import com.example.data.prefs.SecurityPreferences
 import com.example.engine.ai.*
 import com.example.engine.deliverables.DeliverableValidator
 import com.example.engine.godot.GodotBridgeContract
+import com.example.engine.godot.GodotBridgeSyncManager
 import com.example.engine.godot.OfficeEvent
 import com.example.engine.godot.OfficeEventType
+import com.example.engine.godot.OfficeStateMapper
+import com.example.engine.godot.OfficeWorldSnapshot
 import com.example.engine.memory.ScopedContextBuilder
 import com.example.engine.work.NoOpWorkScheduler
 import com.example.engine.work.WorkScheduler
@@ -34,6 +37,7 @@ class OrchestrationEngine(
     private val prefs: SecurityPreferences,
     private val files: DeliverableFileManager,
     private val godotBridge: GodotBridgeContract,
+    val godotSyncManager: GodotBridgeSyncManager = GodotBridgeSyncManager(godotBridge),
     val concurrencyController: DynamicConcurrencyController = DynamicConcurrencyController(),
     private val workScheduler: WorkScheduler = NoOpWorkScheduler(),
     private val providerFactory: (AiProviderEntity, String) -> AiProvider = { entity, key ->
@@ -86,24 +90,47 @@ class OrchestrationEngine(
         return effective
     }
 
-    private fun emitOfficeEvent(
+    fun emitOfficeEvent(
         type: OfficeEventType,
         employeeId: String,
         targetZone: String,
         label: String,
-        targetEmployeeId: String? = null
+        targetEmployeeId: String? = null,
+        departmentId: String? = null,
+        taskId: String? = null,
+        meetingId: String? = null,
+        metadata: Map<String, String> = emptyMap()
     ) {
+        val nextSeq = godotSyncManager.currentSequence() + 1L
         val event = OfficeEvent(
             id = UUID.randomUUID().toString(),
             type = type,
             employeeId = employeeId,
             targetEmployeeId = targetEmployeeId,
             targetZone = targetZone,
-            label = label
+            label = label,
+            sequenceNumber = nextSeq,
+            departmentId = departmentId,
+            taskId = taskId,
+            meetingId = meetingId,
+            metadata = metadata
         )
         _officeEvents.tryEmit(event)
-        godotBridge.dispatchEvent(event)
+        godotSyncManager.stampAndDispatch(event)
     }
+
+    suspend fun buildOfficeSnapshot(cameraZoom: Float = 1.0f): OfficeWorldSnapshot =
+        OfficeStateMapper.buildSnapshot(
+            company = db.companyDao().getPrimaryCompany(),
+            departments = db.departmentDao().getAll(),
+            employees = db.employeeDao().getAll(),
+            tasks = db.taskDao().getAll(),
+            meetings = db.communicationDao().getMeetings(),
+            deliverables = db.knowledgeDao().getAllDeliverables(),
+            officeConfig = db.governanceDao().getOfficeConfig(),
+            sequenceNumber = godotSyncManager.currentSequence(),
+            cameraZoom = cameraZoom
+        )
 
     /**
      * Transactional, idempotent recovery routine executed on app startup and via WorkManager RecoveryWorker.
@@ -1820,7 +1847,13 @@ class OrchestrationEngine(
         db.communicationDao().upsertMeeting(meeting)
         participantIds.forEach { empId ->
             db.employeeDao().updateState(empId, "MEETING", "In meeting: ${title.take(28)}", zone)
-            emitOfficeEvent(OfficeEventType.EMPLOYEE_MEETING_STARTED, empId, zone, title.take(20))
+            emitOfficeEvent(
+                type = OfficeEventType.EMPLOYEE_MEETING_STARTED,
+                employeeId = empId,
+                targetZone = zone,
+                label = title.take(24),
+                meetingId = meeting.id
+            )
         }
     }
 
@@ -1831,7 +1864,14 @@ class OrchestrationEngine(
             val dept = emp?.let { db.departmentDao().getById(it.departmentId) }
             val homeZone = dept?.floorZone ?: "OPEN_PLAN"
             db.employeeDao().updateState(id, "ACTIVE", "Returned to desk", homeZone)
-            emitOfficeEvent(OfficeEventType.EMPLOYEE_RETURNED_TO_WORK, id, homeZone, "Returned to desk")
+            emitOfficeEvent(
+                type = OfficeEventType.EMPLOYEE_MEETING_COMPLETED,
+                employeeId = id,
+                targetZone = homeZone,
+                label = "Ended: ${meeting.title.take(18)}",
+                departmentId = emp?.departmentId,
+                meetingId = meeting.id
+            )
         }
     }
 

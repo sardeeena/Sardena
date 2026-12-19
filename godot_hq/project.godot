@@ -1,0 +1,33 @@
+; Engine configuration file.
+; Sardena OPS — Virtual 3D Headquarters (Godot 4.x)
+; Original procedural architecture & avatar rigs (no third-party copyrighted assets).
+
+config_version=5
+
+[application]
+
+config/name="Sardena OPS HQ"
+run/main_scene="res://scenes/main_office.tscn"
+config/features=PackedStringArray("4.3", "Mobile")
+
+[autoload]
+
+SardenaBridge="*res://scripts/sardena_bridge.gd"
+
+[display]
+
+window/size/viewport_width=1080
+window/size/viewport_height=1920
+window/handheld/orientation=6
+
+[input_devices]
+
+pointing/emulate_touch_from_mouse=true
+
+[rendering]
+
+renderer/rendering_method="mobile"
+renderer/rendering_method.mobile="mobile"
+textures/vram_compression/import_etc2_astc=true
+environment/defaults/default_clear_color=Color(0.039, 0.031, 0.071, 1.0)
+anti_aliasing/quality/msaa_3d=1

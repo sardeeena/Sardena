@@ -6,7 +6,8 @@ import com.example.data.db.SardenaDatabase
 import com.example.data.files.DeliverableFileManager
 import com.example.data.prefs.SecurityPreferences
 import com.example.engine.godot.GodotBridgeContract
-import com.example.engine.godot.UnavailableGodotBridge
+import com.example.engine.godot.GodotBridgeSyncManager
+import com.example.engine.godot.ReflectiveGodotBridge
 import com.example.engine.orchestrator.DynamicConcurrencyController
 import com.example.engine.orchestrator.OrchestrationEngine
 import com.example.engine.work.SardenaWorkScheduler
@@ -27,6 +28,8 @@ class SardenaApplication : Application() {
         private set
     lateinit var godotBridge: GodotBridgeContract
         private set
+    lateinit var godotSyncManager: GodotBridgeSyncManager
+        private set
     lateinit var workScheduler: WorkScheduler
         private set
     lateinit var concurrencyController: DynamicConcurrencyController
@@ -40,7 +43,8 @@ class SardenaApplication : Application() {
         securityPrefs = SecurityPreferences(this)
         fileManager = DeliverableFileManager(this)
         backupManager = BackupManager(database)
-        godotBridge = UnavailableGodotBridge()
+        godotBridge = ReflectiveGodotBridge(this)
+        godotSyncManager = GodotBridgeSyncManager(godotBridge)
         workScheduler = SardenaWorkScheduler(this)
         concurrencyController = DynamicConcurrencyController(context = this, initialConfiguredMax = 2)
         orchestrator = OrchestrationEngine(
@@ -48,6 +52,7 @@ class SardenaApplication : Application() {
             prefs = securityPrefs,
             files = fileManager,
             godotBridge = godotBridge,
+            godotSyncManager = godotSyncManager,
             concurrencyController = concurrencyController,
             workScheduler = workScheduler
         )

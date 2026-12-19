@@ -60,6 +60,7 @@ fun SardenaApp(viewModel: SardenaViewModel) {
 
     var currentRoute by remember { mutableStateOf("hq") }
     var activeConversationId by remember { mutableStateOf<String?>(null) }
+    var selectedProfileEmployeeId by remember { mutableStateOf<String?>(null) }
     var showNotifications by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.snackbarMessage) {
@@ -252,7 +253,26 @@ fun SardenaApp(viewModel: SardenaViewModel) {
                                 currentRoute = "messages"
                             }
                         },
-                        onCallMeeting = viewModel::callExecutiveMeeting
+                        onCallMeeting = viewModel::callExecutiveMeeting,
+                        tasks = state.tasks,
+                        meetings = state.meetings,
+                        deliverables = state.deliverables,
+                        snapshotOverride = state.officeSnapshot,
+                        bridgeStats = state.bridgeStats,
+                        bridgeDiagnostics = state.bridgeDiagnostics,
+                        onOpenEmployeeProfile = { emp ->
+                            selectedProfileEmployeeId = emp.id
+                            currentRoute = "employees"
+                        },
+                        onOpenDepartment = { currentRoute = "departments" },
+                        onOpenTask = { currentRoute = "tasks" },
+                        onEndMeeting = viewModel::endMeeting,
+                        onOfficeVisible = viewModel::onOfficeScreenVisible,
+                        onOfficeHidden = viewModel::onOfficeScreenHidden,
+                        onResyncOffice = viewModel::resyncOffice,
+                        onFocusZone = viewModel::focusOfficeZone,
+                        onFollowEmployee = viewModel::followOfficeEmployee,
+                        onResetCamera = viewModel::resetOfficeCamera
                     )
                     "departments" -> DepartmentsScreen(
                         departments = state.departments,
@@ -276,7 +296,11 @@ fun SardenaApp(viewModel: SardenaViewModel) {
                                 activeConversationId = convId
                                 currentRoute = "messages"
                             }
-                        }
+                        },
+                        initialSelectedEmployeeId = selectedProfileEmployeeId,
+                        onConsumeInitialSelection = { selectedProfileEmployeeId = null },
+                        onTransferEmployee = viewModel::transferEmployee,
+                        onChangeManager = viewModel::changeEmployeeManager
                     )
                     "projects" -> ProjectsTasksScreen(
                         projects = state.projects,
