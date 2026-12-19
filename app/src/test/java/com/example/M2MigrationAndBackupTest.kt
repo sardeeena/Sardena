@@ -10,6 +10,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.backup.BackupManager
 import com.example.data.backup.RestoreResult
 import com.example.data.db.*
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.json.JSONArray
 import org.json.JSONObject
@@ -32,7 +33,7 @@ class M2MigrationAndBackupTest {
 
     // 19. Backup & restore of new v2 execution, approval, and dependency records (and no secrets leaked!)
     @Test
-    fun encryptedBackupV2_roundTripsDependenciesExecutionsApprovals_withoutSecrets() = runTest {
+    fun encryptedBackupV2_roundTripsDependenciesExecutionsApprovals_withoutSecrets() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = Room.inMemoryDatabaseBuilder(context, SardenaDatabase::class.java)
             .allowMainThreadQueries()
