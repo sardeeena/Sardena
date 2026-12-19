@@ -389,6 +389,9 @@ class CeoExecutiveAgent(
                         assigneeId = assignee.id,
                         dependsOnStepIdsCsv = depIds.joinToString(","),
                         expectedFormat = s.optString("expectedFormat", "MD").uppercase().takeIf { it in setOf("MD", "TXT", "JSON", "CSV") } ?: "MD",
+                        requiredToolsCsv = CapabilityGuard.parseCsvSet(s.optString("requiredToolsCsv"))
+                            .ifEmpty { setOf("DELIVERABLE_WRITE") }
+                            .joinToString(","),
                         requiresApproval = enforcedApproval,
                         approvalActionType = actionType,
                         status = "PENDING",

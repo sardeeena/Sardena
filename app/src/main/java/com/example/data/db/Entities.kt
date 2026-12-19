@@ -262,7 +262,9 @@ data class TaskEntity(
     val approvalId: String? = null,
     val executionCount: Int = 0,
     val actionPayloadJson: String = "",
-    val actionPayloadHash: String = ""
+    val actionPayloadHash: String = "",
+    // M3.1: explicit least-privilege tool requirements carried from plan to execution
+    val requiredToolsCsv: String = ""
 )
 
 @Entity(

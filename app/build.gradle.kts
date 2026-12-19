@@ -63,7 +63,18 @@ android {
     compose = true
     buildConfig = true
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      // Robolectric downloads Android runtime artifacts outside Gradle's repository resolver.
+      // repo1.maven.org was returning HTTP 429 in GitHub Actions; use Maven Central's
+      // canonical endpoint to avoid the rate-limited alias.
+      all {
+        it.systemProperty("robolectric.dependency.repo.id", "maven-central")
+        it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+      }
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
