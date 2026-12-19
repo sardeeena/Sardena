@@ -30,6 +30,32 @@ import javax.crypto.spec.SecretKeySpec
 class M3MigrationAndBackupTest {
 
     @Test
+    fun migration3To4_addsRequiredToolsColumnAndPreservesExistingTasks() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "sardena_migration_3_4_test.db"
+        context.deleteDatabase(dbName)
+        val helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(dbName)
+                .callback(object : SupportSQLiteOpenHelper.Callback(3) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        db.execSQL("CREATE TABLE tasks (id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL)")
+                        db.execSQL("INSERT INTO tasks (id, title) VALUES ('existing-task', 'Preserve me')")
+                    }
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                }).build()
+        )
+        val raw = helper.writableDatabase
+        SardenaDatabase.MIGRATION_3_4.migrate(raw)
+        raw.query("SELECT title, requiredToolsCsv FROM tasks WHERE id='existing-task'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("Preserve me", c.getString(0))
+            assertEquals("", c.getString(1))
+        }
+        helper.close()
+        context.deleteDatabase(dbName)
+    }
+    @Test
     fun migration2To3_preservesExistingV2Rows_andCreatesM3Tables() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val dbName = "sardena_migration_2_3_test.db"
@@ -112,7 +138,7 @@ class M3MigrationAndBackupTest {
     }
 
     @Test
-    fun encryptedBackupV3_roundTripsM3Entities_withoutSecrets() = runBlocking {
+    fun encryptedBackupV4_roundTripsM3EntitiesAndRequiredTaskTools_withoutSecrets() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = Room.inMemoryDatabaseBuilder(context, SardenaDatabase::class.java)
             .allowMainThreadQueries()
@@ -148,6 +174,14 @@ class M3MigrationAndBackupTest {
                 taskId = "task-1", executionOrigin = ExecutionOrigin.DETERMINISTIC_OFFLINE.name,
                 outcome = "VERIFIED", qualityScore = 90, validationPassed = true, durationMs = 150, tokenCount = 80
             )
+            db.taskDao().upsert(
+                TaskEntity(
+                    id = "task-tools-1", companyId = CompanySeeder.DEFAULT_COMPANY_ID,
+                    departmentId = "dept-res", title = "Tool-bound task", description = "Create report",
+                    creatorId = "emp-ceo", assigneeId = "emp-ceo",
+                    requiredToolsCsv = "DELIVERABLE_WRITE,RESEARCH_READ"
+                )
+            )
             db.ceoDao().upsertPlan(plan)
             db.ceoDao().upsertStep(step)
             db.knowledgeDao().upsertDeliverable(deliv)
@@ -165,7 +199,7 @@ class M3MigrationAndBackupTest {
             val inspect = manager.inspectAndDecrypt(bytes, "VaultM3!2026")
             assertTrue(inspect is RestoreResult.Success)
             val preview = (inspect as RestoreResult.Success).preview
-            assertEquals(3, preview.schemaVersion)
+            assertEquals(4, preview.schemaVersion)
             assertEquals(1, preview.ceoPlanCount)
             assertEquals(1, preview.deliverableVersionCount)
             assertEquals(1, preview.performanceRecordCount)
@@ -184,6 +218,7 @@ class M3MigrationAndBackupTest {
 
             manager.applyRestore(preview, "Owner M3")
             assertEquals(1, db.ceoDao().getAllPlans().size)
+            assertEquals("DELIVERABLE_WRITE,RESEARCH_READ", db.taskDao().getById("task-tools-1")?.requiredToolsCsv)
             assertEquals("Launch product research", db.ceoDao().getPlanById("plan-1")?.ownerRequest)
             assertEquals(1, db.ceoDao().getStepsForPlan("plan-1").size)
             assertEquals("VALID", db.knowledgeDao().getDeliverableById("deliv-1")?.validationStatus)
