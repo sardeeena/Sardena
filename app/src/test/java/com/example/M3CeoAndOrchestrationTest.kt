@@ -360,6 +360,41 @@ class M3CeoAndOrchestrationTest {
         assertFalse(perf?.validationPassed == true)
     }
 
+    @Test
+    fun taskExecution_deniesMissingRequiredToolPermission() = runBlocking {
+        val ceo = db.employeeDao().getById("emp-ceo")!!
+        db.employeeDao().update(ceo.copy(toolsCsv = "MEMORY_READ"))
+        val task = TaskEntity(
+            id = "t-tool-denied", companyId = CompanySeeder.DEFAULT_COMPANY_ID,
+            departmentId = ceo.departmentId, title = "Create report",
+            description = "Write a research report", creatorId = CompanySeeder.OWNER_ID,
+            assigneeId = ceo.id, status = TaskStatus.QUEUED.name,
+            requiredToolsCsv = "DELIVERABLE_WRITE"
+        )
+        db.taskDao().upsert(task)
+        val result = makeEngine().runTaskNow(task.id)
+        assertTrue(result.isFailure)
+        assertEquals(TaskStatus.PAUSED.name, db.taskDao().getById(task.id)?.status)
+        assertTrue(db.taskDao().getById(task.id)?.lastError?.contains("DELIVERABLE_WRITE") == true)
+    }
+
+    @Test
+    fun executeCeoPlan_doesNotInventProjectBudgetOrDeadline_andPersistsRequiredTools() = runBlocking {
+        val engine = makeEngine()
+        val plan = engine.sendCeoMessage(
+            "Prepare a marketing campaign research report and a finance budget analysis for next month"
+        ).getOrThrow().plan
+        assertEquals("PROPOSED", plan.status)
+        val steps = db.ceoDao().getStepsForPlan(plan.id)
+        assertTrue(steps.isNotEmpty())
+        assertTrue(steps.all { it.requiredToolsCsv.contains("DELIVERABLE_WRITE") })
+        val project = engine.executeCeoPlan(plan.id, "Owner").getOrThrow()
+        assertNull("No deadline was supplied as a validated timestamp", project.deadlineAt)
+        assertEquals(0.0, project.budgetAllocated, 0.0001)
+        val tasks = db.taskDao().getByProject(project.id)
+        assertEquals(steps.size, tasks.size)
+        assertTrue(tasks.all { it.requiredToolsCsv.contains("DELIVERABLE_WRITE") })
+    }
     // --- 7. Emergency Stop & Consolidated Executive Briefing ---
 
     @Test
