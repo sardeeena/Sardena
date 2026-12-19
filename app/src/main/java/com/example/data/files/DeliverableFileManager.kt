@@ -72,54 +72,63 @@ class DeliverableFileManager(private val context: Context) {
     ): DeliverableEntity {
         val fileName = sanitizeFileName(title, "pdf")
         val file = safeResolve(fileName)
-        val pdf = PdfDocument()
-        val pageWidth = 595
-        val pageHeight = 842
-        val margin = 42f
-        val lineHeight = 16f
-
-        val titlePaint = Paint().apply {
-            color = Color.rgb(34, 24, 68)
-            textSize = 18f
-            isFakeBoldText = true
-            isAntiAlias = true
-        }
-        val bodyPaint = Paint().apply {
-            color = Color.rgb(40, 40, 50)
-            textSize = 10.5f
-            isAntiAlias = true
-        }
-        val footerPaint = Paint().apply {
-            color = Color.rgb(120, 120, 135)
-            textSize = 8.5f
-            isAntiAlias = true
-        }
-
         val wrapped = bodyLines.flatMap { wrapLine(it, 84) }
-        var pageNum = 1
-        var y = margin + 36f
-        var page = pdf.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
-        var canvas = page.canvas
-        canvas.drawText(title.take(64), margin, margin + 12f, titlePaint)
-        canvas.drawLine(margin, margin + 20f, pageWidth - margin, margin + 20f, footerPaint)
+        val pdf = PdfDocument()
+        val nativeOk = try {
+            val pageWidth = 595
+            val pageHeight = 842
+            val margin = 42f
+            val lineHeight = 16f
 
-        for (line in wrapped) {
-            if (y > pageHeight - 48f) {
-                canvas.drawText("Sardena OPS • Page $pageNum", margin, pageHeight - 24f, footerPaint)
-                pdf.finishPage(page)
-                pageNum++
-                page = pdf.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
-                canvas = page.canvas
-                y = margin + 16f
+            val titlePaint = Paint().apply {
+                color = Color.rgb(34, 24, 68)
+                textSize = 18f
+                isFakeBoldText = true
+                isAntiAlias = true
             }
-            canvas.drawText(line, margin, y, bodyPaint)
-            y += lineHeight
-        }
-        canvas.drawText("Sardena OPS • Page $pageNum", margin, pageHeight - 24f, footerPaint)
-        pdf.finishPage(page)
+            val bodyPaint = Paint().apply {
+                color = Color.rgb(40, 40, 50)
+                textSize = 10.5f
+                isAntiAlias = true
+            }
+            val footerPaint = Paint().apply {
+                color = Color.rgb(120, 120, 135)
+                textSize = 8.5f
+                isAntiAlias = true
+            }
 
-        FileOutputStream(file).use { pdf.writeTo(it) }
-        pdf.close()
+            var pageNum = 1
+            var y = margin + 36f
+            var page = pdf.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
+            var canvas = page.canvas
+            canvas.drawText(title.take(64), margin, margin + 12f, titlePaint)
+            canvas.drawLine(margin, margin + 20f, pageWidth - margin, margin + 20f, footerPaint)
+
+            for (line in wrapped) {
+                if (y > pageHeight - 48f) {
+                    canvas.drawText("Sardena OPS • Page $pageNum", margin, pageHeight - 24f, footerPaint)
+                    pdf.finishPage(page)
+                    pageNum++
+                    page = pdf.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
+                    canvas = page.canvas
+                    y = margin + 16f
+                }
+                canvas.drawText(line, margin, y, bodyPaint)
+                y += lineHeight
+            }
+            canvas.drawText("Sardena OPS • Page $pageNum", margin, pageHeight - 24f, footerPaint)
+            pdf.finishPage(page)
+            FileOutputStream(file).use { pdf.writeTo(it) }
+            true
+        } catch (_: Throwable) {
+            false
+        } finally {
+            runCatching { pdf.close() }
+        }
+
+        if (!nativeOk) {
+            file.writeBytes(buildMinimalPdfBytes(title, wrapped))
+        }
 
         val bytes = file.readBytes()
         return DeliverableEntity(
@@ -262,6 +271,39 @@ class DeliverableFileManager(private val context: Context) {
         }
         if (remaining.isNotBlank()) result.add(remaining)
         return result
+    }
+
+    private fun buildMinimalPdfBytes(title: String, lines: List<String>): ByteArray {
+        fun esc(s: String) = s.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+        val textOps = buildString {
+            appendLine("BT /F1 14 Tf 42 790 Td (${esc(title.take(64))}) Tj ET")
+            var y = 762
+            lines.take(44).forEach { line ->
+                appendLine("BT /F1 10 Tf 42 $y Td (${esc(line.take(96))}) Tj ET")
+                y -= 15
+            }
+        }
+        val streamBytes = textOps.toByteArray(Charsets.ISO_8859_1)
+        val out = java.io.ByteArrayOutputStream()
+        val offsets = mutableListOf<Int>()
+        fun writeObj(id: Int, body: String) {
+            offsets.add(out.size())
+            out.write("$id 0 obj\n$body\nendobj\n".toByteArray(Charsets.ISO_8859_1))
+        }
+        out.write("%PDF-1.4\n".toByteArray(Charsets.ISO_8859_1))
+        writeObj(1, "<< /Type /Catalog /Pages 2 0 R >>")
+        writeObj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+        writeObj(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>")
+        writeObj(4, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+        offsets.add(out.size())
+        out.write("5 0 obj\n<< /Length ${streamBytes.size} >>\nstream\n".toByteArray(Charsets.ISO_8859_1))
+        out.write(streamBytes)
+        out.write("\nendstream\nendobj\n".toByteArray(Charsets.ISO_8859_1))
+        val xrefPos = out.size()
+        out.write("xref\n0 ${offsets.size + 1}\n0000000000 65535 f \n".toByteArray(Charsets.ISO_8859_1))
+        offsets.forEach { off -> out.write("%010d 00000 n \n".format(off).toByteArray(Charsets.ISO_8859_1)) }
+        out.write("trailer\n<< /Size ${offsets.size + 1} /Root 1 0 R >>\nstartxref\n$xrefPos\n%%EOF\n".toByteArray(Charsets.ISO_8859_1))
+        return out.toByteArray()
     }
 
     private fun sha256(bytes: ByteArray): String =

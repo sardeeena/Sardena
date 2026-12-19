@@ -8,6 +8,7 @@ import com.example.data.backup.RestoreResult
 import com.example.data.db.CompanySeeder
 import com.example.data.db.DepartmentEntity
 import com.example.data.db.EmployeeEntity
+import com.example.data.db.ExecutionOrigin
 import com.example.data.db.SardenaDatabase
 import com.example.data.files.DeliverableFileManager
 import com.example.engine.ai.AiRequest
@@ -20,9 +21,11 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
 class SardenaOpsTest {
 
     private lateinit var context: Context

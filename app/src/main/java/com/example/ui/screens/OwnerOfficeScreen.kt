@@ -20,21 +20,21 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.db.ApprovalEntity
 import com.example.data.db.MeetingEntity
 import com.example.ui.SardenaUiState
-import com.example.ui.components.EmptyStatePanel
-import com.example.ui.components.StatusBadge
-import com.example.ui.components.StatusBadgeForState
+import com.example.ui.components.*
 import com.example.ui.theme.SardenaTheme
 
 @Composable
 fun OwnerOfficeScreen(
     state: SardenaUiState,
     onSubmitDirective: (String) -> Unit,
-    onDecideApproval: (ApprovalEntity, Boolean, String) -> Unit,
+    onDecideApproval: (ApprovalEntity, String, String) -> Unit,
+    onExecuteApproved: (ApprovalEntity) -> Unit,
     onEmergencyStop: () -> Unit,
     onResumeOps: () -> Unit,
     onEndMeeting: (MeetingEntity) -> Unit,
@@ -44,8 +44,14 @@ fun OwnerOfficeScreen(
     val ext = SardenaTheme.extended
     var directive by remember { mutableStateOf("") }
     val pendingApprovals = state.approvals.filter { it.status == "PENDING" }
+    val approvedAwaitingExec = state.approvals.filter { it.status == "APPROVED" && it.executionStatus in listOf("APPROVED_PENDING_EXECUTION", "DRAFT_ONLY") }
     val activeMeetings = state.meetings.filter { it.status == "ACTIVE" }
     val isPaused = state.company?.isPaused == true
+    val queuedCount = state.tasks.count { it.status in listOf("QUEUED", "WAITING_FOR_DEPENDENCY") }
+    val inProgressCount = state.tasks.count { it.status == "IN_PROGRESS" }
+    val completedCount = state.tasks.count { it.status == "COMPLETED" }
+    val failedCount = state.tasks.count { it.status == "FAILED" }
+    val ceo = state.employees.firstOrNull { it.id == "emp-ceo" }
 
     LazyColumn(
         modifier = modifier.fillMaxSize().testTag("owner_office_list"),
@@ -54,9 +60,7 @@ fun OwnerOfficeScreen(
     ) {
         // Owner Suite Hero
         item {
-            Box(
-                modifier = Modifier.fillMaxWidth().height(150.dp).clip(MaterialTheme.shapes.large)
-            ) {
+            Box(modifier = Modifier.fillMaxWidth().height(152.dp).clip(MaterialTheme.shapes.large)) {
                 Image(
                     painter = painterResource(R.drawable.img_owner_suite),
                     contentDescription = "Owner Command Suite",
@@ -69,8 +73,47 @@ fun OwnerOfficeScreen(
                     )
                 )
                 Column(modifier = Modifier.align(Alignment.BottomStart).padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    StatusBadge("ULTIMATE AUTHORITY • OWNER", ext.gold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StatusBadge(if (isPaused) "EMERGENCY STOP" else "ULTIMATE AUTHORITY", if (isPaused) ext.crimson else ext.gold)
+                        StatusBadge("CONCURRENCY ${state.activeJobCount}/${state.company?.maxConcurrency ?: 2}", ext.emerald)
+                    }
                     Text("Owner Command Center", style = MaterialTheme.typography.headlineMedium, color = Color.White)
+                    Text("CEO: ${ceo?.name ?: "Unassigned"} • ${ceo?.currentActivity ?: "Ready"}", style = MaterialTheme.typography.bodySmall, color = Color(0xFFD9D3EB), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+
+        // Execution Pipeline Telemetry Grid
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MetricCard("Running", inProgressCount.toString(), "$queuedCount queued", Icons.Filled.Bolt, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
+                    MetricCard("Completed", completedCount.toString(), "$failedCount failed", Icons.Filled.TaskAlt, if (failedCount > 0) ext.crimson else ext.emerald, Modifier.weight(1f))
+                }
+            }
+        }
+
+        // Provider Health Strip
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("AI Provider Health", style = MaterialTheme.typography.titleMedium)
+                    state.providers.filter { it.isEnabled || it.providerType == "LOCAL_ENGINE" }.forEach { prov ->
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(prov.name, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                                if (prov.lastError.isNotBlank()) {
+                                    Text(prov.lastError, style = MaterialTheme.typography.labelSmall, color = ext.crimson, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            StatusBadgeForState(if (prov.providerType == "LOCAL_ENGINE") "HEALTHY" else prov.healthStatus)
+                        }
+                    }
                 }
             }
         }
@@ -89,7 +132,7 @@ fun OwnerOfficeScreen(
                         Text("Issue Directive to CEO", style = MaterialTheme.typography.titleLarge)
                     }
                     Text(
-                        "The CEO will create a project, delegate tasks across relevant departments, generate MD/PDF/XLSX deliverables, and escalate sensitive items for your approval.",
+                        "CEO selects only relevant departments/specialists, creates dependencies, tracks exact output origin (LLM vs deterministic offline), and escalates sensitive actions for approval.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -101,9 +144,7 @@ fun OwnerOfficeScreen(
                         minLines = 3
                     )
                     AssistChip(
-                        onClick = {
-                            directive = "Research a business opportunity in Hurghada and prepare a complete investment proposal."
-                        },
+                        onClick = { directive = "Research a business opportunity in Hurghada and prepare a complete investment proposal." },
                         label = { Text("Try: Hurghada investment proposal") },
                         leadingIcon = { Icon(Icons.Filled.Lightbulb, contentDescription = null, modifier = Modifier.size(16.dp)) }
                     )
@@ -127,7 +168,7 @@ fun OwnerOfficeScreen(
                             Button(
                                 onClick = onResumeOps,
                                 colors = ButtonDefaults.buttonColors(containerColor = ext.emerald, contentColor = Color(0xFF042018)),
-                                modifier = Modifier.height(48.dp),
+                                modifier = Modifier.height(48.dp).testTag("owner_resume_button"),
                                 shape = MaterialTheme.shapes.small
                             ) { Text("Resume") }
                         } else {
@@ -135,26 +176,22 @@ fun OwnerOfficeScreen(
                                 onClick = onEmergencyStop,
                                 border = BorderStroke(1.dp, ext.crimson),
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = ext.crimson),
-                                modifier = Modifier.height(48.dp),
+                                modifier = Modifier.height(48.dp).testTag("owner_emergency_stop_button"),
                                 shape = MaterialTheme.shapes.small
-                            ) {
-                                Icon(Icons.Filled.StopCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                            }
+                            ) { Icon(Icons.Filled.StopCircle, contentDescription = null, modifier = Modifier.size(18.dp)) }
                         }
                     }
                 }
             }
         }
 
-        // Pending Human Approvals Queue
-        item {
-            Text("Pending Approvals (${pendingApprovals.size})", style = MaterialTheme.typography.titleLarge)
-        }
+        // Pending Approvals (strictly permission-only, NEVER auto-completes task!)
+        item { Text("Pending Approvals (${pendingApprovals.size})", style = MaterialTheme.typography.titleLarge) }
         if (pendingApprovals.isEmpty()) {
             item {
                 EmptyStatePanel(
                     title = "Approval Queue Clear",
-                    description = "Sensitive actions (financial transactions, external emails, content publishing, security changes) always pause here for your explicit sign-off.",
+                    description = "Approving grants permission bound to an exact SHA-256 payload hash. External actions remain DRAFT_ONLY until an authorized handler executes them.",
                     icon = Icons.Filled.VerifiedUser
                 )
             }
@@ -162,35 +199,33 @@ fun OwnerOfficeScreen(
             items(pendingApprovals, key = { it.id }) { appr ->
                 var note by remember { mutableStateOf("") }
                 Surface(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("approval_card_${appr.id}"),
                     shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     border = BorderStroke(1.dp, ext.amber.copy(alpha = 0.55f))
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(appr.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
                             StatusBadgeForState(appr.riskLevel)
                         }
                         Text(appr.justification, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        OutlinedTextField(
-                            value = note,
-                            onValueChange = { note = it },
-                            placeholder = { Text("Decision note (optional)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Action: ${appr.actionType} • v${appr.requestVersion} • SHA-256: ${appr.actionPayloadHash.take(14)}...", style = MaterialTheme.typography.labelSmall, color = ext.gold)
+                        OutlinedTextField(value = note, onValueChange = { note = it }, placeholder = { Text("Owner decision note") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Button(
-                                onClick = { onDecideApproval(appr, true, note.ifBlank { "Approved by Owner" }) },
+                                onClick = { onDecideApproval(appr, "APPROVED", note.ifBlank { "Approved (permission only)" }) },
                                 colors = ButtonDefaults.buttonColors(containerColor = ext.emerald, contentColor = Color(0xFF042018)),
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(1f).testTag("approve_btn_${appr.id}")
                             ) { Text("Approve") }
                             OutlinedButton(
-                                onClick = { onDecideApproval(appr, false, note.ifBlank { "Rejected by Owner" }) },
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = ext.crimson),
-                                border = BorderStroke(1.dp, ext.crimson.copy(alpha = 0.6f)),
+                                onClick = { onDecideApproval(appr, "CHANGES_REQUESTED", note.ifBlank { "Revise draft" }) },
                                 modifier = Modifier.weight(1f)
+                            ) { Text("Revise") }
+                            OutlinedButton(
+                                onClick = { onDecideApproval(appr, "REJECTED", note.ifBlank { "Rejected by Owner" }) },
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = ext.crimson),
+                                border = BorderStroke(1.dp, ext.crimson.copy(alpha = 0.6f))
                             ) { Text("Reject") }
                         }
                     }
@@ -198,20 +233,71 @@ fun OwnerOfficeScreen(
             }
         }
 
-        // Active Meetings
-        if (activeMeetings.isNotEmpty()) {
-            item { Text("Active Meetings", style = MaterialTheme.typography.titleLarge) }
-            items(activeMeetings, key = { it.id }) { mtg ->
+        // Approved Actions Awaiting Authorized Execution / Draft-Only
+        if (approvedAwaitingExec.isNotEmpty()) {
+            item { Text("Approved — Pending Execution (${approvedAwaitingExec.size})", style = MaterialTheme.typography.titleLarge) }
+            items(approvedAwaitingExec, key = { it.id }) { appr ->
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
                 ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(appr.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                            StatusBadgeForState(appr.executionStatus)
+                        }
+                        Text("Hash: ${appr.actionPayloadHash.take(14)}... • v${appr.requestVersion}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { onExecuteApproved(appr) }, modifier = Modifier.weight(1f)) {
+                                Text("Run Authorized Handler")
+                            }
+                            OutlinedButton(
+                                onClick = { onDecideApproval(appr, "REVOKED", "Revoked prior to execution") },
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = ext.crimson)
+                            ) { Text("Revoke") }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Recent Execution History (LLM vs Deterministic Offline!)
+        if (state.recentExecutions.isNotEmpty()) {
+            item { Text("Recent Execution History", style = MaterialTheme.typography.titleLarge) }
+            items(state.recentExecutions.take(8), key = { it.id }) { ex ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Attempt #${ex.attemptNumber} • ${ex.modelId}", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            ExecutionOriginBadge(ex.executionOrigin, ex.fallbackUsed)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            StatusBadgeForState(ex.status)
+                            Text("${ex.durationMs}ms • ${formatTimeShort(ex.startedAt)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (ex.fallbackReason.isNotBlank()) {
+                            Text("Fallback: ${ex.fallbackReason}", style = MaterialTheme.typography.labelSmall, color = ext.amber)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (activeMeetings.isNotEmpty()) {
+            item { Text("Active Meetings", style = MaterialTheme.typography.titleLarge) }
+            items(activeMeetings, key = { it.id }) { mtg ->
+                Surface(modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
                     Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(mtg.title, style = MaterialTheme.typography.titleMedium)
-                            Text("Zone: ${mtg.roomZone} • ${mtg.participantIdsCsv.split(",").count { it.isNotBlank() }} participants", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Zone: ${mtg.roomZone}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         OutlinedButton(onClick = { onEndMeeting(mtg) }) { Text("End") }
                     }
@@ -219,12 +305,8 @@ fun OwnerOfficeScreen(
             }
         }
 
-        // Session Security Control
         item {
-            OutlinedButton(
-                onClick = onLockSession,
-                modifier = Modifier.fillMaxWidth().height(48.dp)
-            ) {
+            OutlinedButton(onClick = onLockSession, modifier = Modifier.fillMaxWidth().height(48.dp)) {
                 Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("Lock Owner Session")

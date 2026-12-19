@@ -32,6 +32,7 @@ fun SettingsScreen(
     state: SardenaUiState,
     onToggleTheme: () -> Unit,
     onSaveProvider: (AiProviderEntity, String, String, Boolean) -> Unit,
+    onTestProvider: (AiProviderEntity) -> Unit,
     onSelectActiveModel: (String) -> Unit,
     onAddMemory: (title: String, category: String, content: String, accessLevel: String) -> Unit,
     onArchiveMemory: (String) -> Unit,
@@ -117,12 +118,16 @@ fun SettingsScreen(
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Text(p.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                                    StatusBadgeForState(if (p.isEnabled) "ACTIVE" else "PAUSED")
+                                    StatusBadgeForState(if (p.providerType == "LOCAL_ENGINE") "HEALTHY" else p.healthStatus)
                                 }
                                 Text(p.notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 if (p.baseUrl.isNotBlank()) Text(p.baseUrl, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                                if (p.providerType != "LOCAL_ENGINE") {
-                                    OutlinedButton(onClick = { editProvider = p }) { Text("Configure Endpoint / Key") }
+                                if (p.lastError.isNotBlank()) Text("Last error: ${p.lastError}", style = MaterialTheme.typography.labelSmall, color = SardenaTheme.extended.crimson)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = { onTestProvider(p) }) { Text("Test Connection") }
+                                    if (p.providerType != "LOCAL_ENGINE") {
+                                        OutlinedButton(onClick = { editProvider = p }) { Text("Configure") }
+                                    }
                                 }
                             }
                         }
@@ -376,11 +381,13 @@ fun SettingsScreen(
             title = { Text("Confirm Restore Preview") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Archive verified with AES-256-GCM.", color = SardenaTheme.extended.emerald, style = MaterialTheme.typography.bodySmall)
+                    Text("Archive verified with AES-256-GCM (Schema v${prev.schemaVersion}).", color = SardenaTheme.extended.emerald, style = MaterialTheme.typography.bodySmall)
                     Text("Company: ${prev.companyName}", fontWeight = FontWeight.SemiBold)
                     Text("Departments: ${prev.departmentCount} • Employees: ${prev.employeeCount}")
                     Text("Projects: ${prev.projectCount} • Tasks: ${prev.taskCount}")
-                    Text("Messages: ${prev.messageCount} • Memory: ${prev.memoryCount}")
+                    Text("Executions: ${prev.executionCount} • Approvals: ${prev.approvalCount}")
+                    Text("Messages: ${prev.messageCount} • Memory: ${prev.memoryCount} • Files: ${prev.deliverableCount}")
+                    Text("API keys & Keystore secrets are never included in backups.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("SHA-256: ${prev.checksumSha256.take(18)}...", style = MaterialTheme.typography.labelSmall)
                     Text("Restoring replaces current company records. Continue?", color = SardenaTheme.extended.amber, style = MaterialTheme.typography.bodySmall)
                 }

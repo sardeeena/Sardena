@@ -127,13 +127,29 @@ fun StatusBadge(
 fun StatusBadgeForState(status: String, modifier: Modifier = Modifier) {
     val ext = SardenaTheme.extended
     val (color, bg) = when (status.uppercase()) {
-        "ACTIVE", "DONE", "COMPLETED", "APPROVED", "SUCCEEDED", "AVAILABLE_LOCAL", "VERIFIED_FILE" -> ext.emerald to ext.emeraldContainer
-        "WORKING", "IN_PROGRESS", "MEETING", "RUNNING", "HIGH" -> MaterialTheme.colorScheme.primary to MaterialTheme.colorScheme.primaryContainer
-        "NEEDS_APPROVAL", "PENDING", "REVIEW", "WAITING", "MEDIUM", "PAUSED" -> ext.amber to ext.amberContainer
-        "FAILED", "REJECTED", "CRITICAL", "CANCELLED", "SUSPENDED" -> ext.crimson to ext.crimsonContainer
+        "ACTIVE", "DONE", "COMPLETED", "APPROVED", "SUCCEEDED", "EXECUTED", "AVAILABLE_LOCAL", "VERIFIED_FILE", "HEALTHY", "LLM_GENERATED" -> ext.emerald to ext.emeraldContainer
+        "WORKING", "IN_PROGRESS", "MEETING", "RUNNING", "HIGH", "APPROVED_PENDING_EXECUTION", "QUEUED" -> MaterialTheme.colorScheme.primary to MaterialTheme.colorScheme.primaryContainer
+        "NEEDS_APPROVAL", "WAITING_FOR_APPROVAL", "WAITING_FOR_DEPENDENCY", "PENDING", "REVIEW", "WAITING", "MEDIUM", "PAUSED", "DRAFT_ONLY", "CHANGES_REQUESTED", "DETERMINISTIC_OFFLINE" -> ext.amber to ext.amberContainer
+        "FAILED", "REJECTED", "REVOKED", "INVALIDATED", "CRITICAL", "CANCELLED", "SUSPENDED", "UNREACHABLE", "AUTH_ERROR", "INVALID_URL", "INTERRUPTED" -> ext.crimson to ext.crimsonContainer
         else -> MaterialTheme.colorScheme.onSurfaceVariant to MaterialTheme.colorScheme.surfaceContainerHigh
     }
     StatusBadge(label = status, color = color, containerColor = bg, modifier = modifier)
+}
+
+@Composable
+fun ExecutionOriginBadge(origin: String, fallbackUsed: Boolean = false, modifier: Modifier = Modifier) {
+    val ext = SardenaTheme.extended
+    val (label, color, bg) = when (origin.uppercase()) {
+        "LLM_GENERATED" -> Triple("LLM GENERATED", ext.emerald, ext.emeraldContainer)
+        "DETERMINISTIC_OFFLINE" -> Triple(
+            if (fallbackUsed) "FALLBACK • OFFLINE" else "DETERMINISTIC OFFLINE",
+            ext.amber,
+            ext.amberContainer
+        )
+        "FAILED" -> Triple("FAILED", ext.crimson, ext.crimsonContainer)
+        else -> Triple("PENDING RUN", MaterialTheme.colorScheme.onSurfaceVariant, MaterialTheme.colorScheme.surfaceContainerHigh)
+    }
+    StatusBadge(label = label, color = color, containerColor = bg, modifier = modifier)
 }
 
 @Composable

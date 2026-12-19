@@ -280,23 +280,33 @@ fun SardenaApp(viewModel: SardenaViewModel) {
                     "projects" -> ProjectsTasksScreen(
                         projects = state.projects,
                         tasks = state.tasks,
+                        dependencies = state.taskDependencies,
+                        approvals = state.approvals,
                         departments = state.departments,
                         employees = state.employees,
                         initialShowTasks = false,
+                        observeExecutions = viewModel::observeExecutions,
                         onCreateProject = viewModel::createProject,
                         onCreateTask = viewModel::createTask,
                         onRunTaskNow = viewModel::runTaskNow,
+                        onRetryTask = viewModel::retryTask,
+                        onCancelTask = viewModel::cancelTask,
                         onMoveTaskStatus = viewModel::moveTaskStatus
                     )
                     "tasks" -> ProjectsTasksScreen(
                         projects = state.projects,
                         tasks = state.tasks,
+                        dependencies = state.taskDependencies,
+                        approvals = state.approvals,
                         departments = state.departments,
                         employees = state.employees,
                         initialShowTasks = true,
+                        observeExecutions = viewModel::observeExecutions,
                         onCreateProject = viewModel::createProject,
                         onCreateTask = viewModel::createTask,
                         onRunTaskNow = viewModel::runTaskNow,
+                        onRetryTask = viewModel::retryTask,
+                        onCancelTask = viewModel::cancelTask,
                         onMoveTaskStatus = viewModel::moveTaskStatus
                     )
                     "messages" -> MessagesScreen(
@@ -314,6 +324,7 @@ fun SardenaApp(viewModel: SardenaViewModel) {
                         state = state,
                         onSubmitDirective = { text -> viewModel.submitDirective(text) },
                         onDecideApproval = viewModel::decideApproval,
+                        onExecuteApproved = viewModel::executeApprovedAction,
                         onEmergencyStop = viewModel::emergencyStop,
                         onResumeOps = viewModel::resumeOps,
                         onEndMeeting = viewModel::endMeeting,
@@ -323,6 +334,7 @@ fun SardenaApp(viewModel: SardenaViewModel) {
                         state = state,
                         onToggleTheme = viewModel::toggleTheme,
                         onSaveProvider = viewModel::saveProviderConfig,
+                        onTestProvider = viewModel::testProviderHealth,
                         onSelectActiveModel = viewModel::selectActiveModel,
                         onAddMemory = viewModel::addCompanyMemory,
                         onArchiveMemory = viewModel::archiveMemory,

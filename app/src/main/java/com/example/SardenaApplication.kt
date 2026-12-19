@@ -8,6 +8,10 @@ import com.example.data.prefs.SecurityPreferences
 import com.example.engine.godot.GodotBridgeContract
 import com.example.engine.godot.UnavailableGodotBridge
 import com.example.engine.orchestrator.OrchestrationEngine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class SardenaApplication : Application() {
     lateinit var database: SardenaDatabase
@@ -36,5 +40,9 @@ class SardenaApplication : Application() {
             files = fileManager,
             godotBridge = godotBridge
         )
+        // Safely recover any tasks left IN_PROGRESS after process death / restart
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching { orchestrator.recoverInterruptedWork() }
+        }
     }
 }

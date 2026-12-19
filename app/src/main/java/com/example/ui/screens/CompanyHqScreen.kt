@@ -40,7 +40,7 @@ fun CompanyHqScreen(
     val isPaused = state.company?.isPaused == true
     val pendingApprovals = state.approvals.filter { it.status == "PENDING" }
     val activeProjects = state.projects.filter { it.status in listOf("ACTIVE", "PLANNING", "REVIEW") }
-    val doneTasks = state.tasks.count { it.status == "DONE" }
+    val doneTasks = state.tasks.count { it.status == "COMPLETED" }
     val failedTasks = state.tasks.count { it.status == "FAILED" }
     val totalBudget = state.departments.sumOf { it.annualBudget }
 
@@ -272,7 +272,7 @@ fun CompanyHqScreen(
 
         items(state.departments.take(5), key = { it.id }) { dept ->
             val staffCount = state.employees.count { it.departmentId == dept.id }
-            val openTasks = state.tasks.count { it.departmentId == dept.id && it.status !in listOf("DONE", "CANCELLED") }
+            val openTasks = state.tasks.count { it.departmentId == dept.id && it.status !in listOf("COMPLETED", "CANCELLED") }
             Surface(
                 modifier = Modifier.fillMaxWidth().clickable { onNavigate("departments") },
                 shape = MaterialTheme.shapes.medium,

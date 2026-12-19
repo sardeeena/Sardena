@@ -56,8 +56,8 @@ fun DepartmentsScreen(
                 val deptStaff = employees.filter { it.departmentId == dept.id }
                 val director = employees.firstOrNull { it.id == dept.directorEmployeeId }
                 val deptTasks = tasks.filter { it.departmentId == dept.id }
-                val openTasks = deptTasks.count { it.status !in listOf("DONE", "CANCELLED") }
-                val doneTasks = deptTasks.count { it.status == "DONE" }
+                val openTasks = deptTasks.count { it.status !in listOf("COMPLETED", "CANCELLED") }
+                val doneTasks = deptTasks.count { it.status == "COMPLETED" }
 
                 Surface(
                     modifier = Modifier.fillMaxWidth(),

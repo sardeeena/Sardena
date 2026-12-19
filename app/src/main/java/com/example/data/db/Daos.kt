@@ -177,6 +177,9 @@ interface AiRegistryDao {
     @Query("DELETE FROM ai_models WHERE id = :id")
     suspend fun deleteModel(id: String)
 
+    @Query("UPDATE ai_providers SET healthStatus = :status, lastCheckedAt = :checkedAt, lastSuccessAt = COALESCE(:successAt, lastSuccessAt), lastError = :error WHERE id = :id")
+    suspend fun updateProviderHealth(id: String, status: String, checkedAt: Long, successAt: Long?, error: String)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun logUsage(usage: ModelUsageEntity)
 
@@ -228,11 +231,20 @@ interface TaskDao {
     @Query("SELECT * FROM tasks WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): TaskEntity?
 
+    @Query("SELECT * FROM tasks WHERE idempotencyKey = :key LIMIT 1")
+    suspend fun getByIdempotencyKey(key: String): TaskEntity?
+
     @Query("SELECT * FROM tasks WHERE projectId = :projectId ORDER BY createdAt ASC")
     suspend fun getByProject(projectId: String): List<TaskEntity>
 
-    @Query("SELECT * FROM tasks WHERE status IN ('TODO', 'IN_PROGRESS', 'WAITING') ORDER BY createdAt ASC")
+    @Query("SELECT * FROM tasks WHERE status IN ('QUEUED', 'WAITING_FOR_DEPENDENCY', 'APPROVED_PENDING_EXECUTION') ORDER BY CASE priority WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 ELSE 3 END, createdAt ASC")
     suspend fun getRunnableTasks(): List<TaskEntity>
+
+    @Query("SELECT * FROM tasks WHERE status = 'IN_PROGRESS'")
+    suspend fun getInProgressTasks(): List<TaskEntity>
+
+    @Query("SELECT * FROM tasks WHERE status = 'IN_PROGRESS' OR status = 'QUEUED' OR status = 'WAITING_FOR_DEPENDENCY'")
+    suspend fun getActiveOrQueuedTasks(): List<TaskEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(task: TaskEntity)
@@ -243,8 +255,11 @@ interface TaskDao {
     @Query("UPDATE tasks SET status = :status, resultSummary = :summary, updatedAt = :updatedAt, completedAt = :completedAt WHERE id = :id")
     suspend fun updateResult(id: String, status: String, summary: String, updatedAt: Long, completedAt: Long?)
 
-    @Query("UPDATE tasks SET status = 'CANCELLED', updatedAt = :updatedAt WHERE status IN ('TODO', 'IN_PROGRESS', 'WAITING')")
-    suspend fun cancelActiveTasks(updatedAt: Long)
+    @Query("UPDATE tasks SET status = 'CANCELLED', lastError = :reason, updatedAt = :updatedAt WHERE status IN ('CREATED', 'QUEUED', 'WAITING_FOR_DEPENDENCY', 'IN_PROGRESS', 'PAUSED')")
+    suspend fun cancelActiveTasks(updatedAt: Long, reason: String = "Cancelled")
+
+    @Query("UPDATE tasks SET status = 'PAUSED', updatedAt = :updatedAt WHERE status IN ('QUEUED', 'IN_PROGRESS', 'WAITING_FOR_DEPENDENCY')")
+    suspend fun pauseActiveTasks(updatedAt: Long)
 
     @Query("DELETE FROM tasks WHERE id = :id")
     suspend fun deleteById(id: String)
@@ -255,8 +270,17 @@ interface TaskDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertDependency(dep: TaskDependencyEntity)
 
+    @Query("SELECT * FROM task_dependencies")
+    fun observeAllDependencies(): Flow<List<TaskDependencyEntity>>
+
+    @Query("SELECT * FROM task_dependencies")
+    suspend fun getAllDependencies(): List<TaskDependencyEntity>
+
     @Query("SELECT * FROM task_dependencies WHERE taskId = :taskId")
     suspend fun getDependencies(taskId: String): List<TaskDependencyEntity>
+
+    @Query("SELECT * FROM task_dependencies WHERE dependsOnTaskId = :taskId")
+    suspend fun getDependents(taskId: String): List<TaskDependencyEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAssignment(assignment: TaskAssignmentEntity)
@@ -264,14 +288,23 @@ interface TaskDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertExecution(execution: TaskExecutionEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertExecutions(executions: List<TaskExecutionEntity>)
+
     @Query("SELECT * FROM task_executions WHERE taskId = :taskId ORDER BY startedAt DESC")
     fun observeExecutionsForTask(taskId: String): Flow<List<TaskExecutionEntity>>
 
-    @Query("SELECT * FROM task_executions ORDER BY startedAt DESC LIMIT 100")
+    @Query("SELECT * FROM task_executions ORDER BY startedAt DESC LIMIT 120")
     fun observeRecentExecutions(): Flow<List<TaskExecutionEntity>>
 
     @Query("SELECT * FROM task_executions ORDER BY startedAt DESC")
     suspend fun getAllExecutions(): List<TaskExecutionEntity>
+
+    @Query("SELECT * FROM task_executions WHERE status = 'RUNNING'")
+    suspend fun getRunningExecutions(): List<TaskExecutionEntity>
+
+    @Query("DELETE FROM task_executions")
+    suspend fun clearExecutions()
 }
 
 @Dao
@@ -398,6 +431,12 @@ interface GovernanceDao {
 
     @Query("SELECT * FROM approvals ORDER BY requestedAt DESC")
     suspend fun getAllApprovals(): List<ApprovalEntity>
+
+    @Query("SELECT * FROM approvals WHERE id = :id LIMIT 1")
+    suspend fun getApprovalById(id: String): ApprovalEntity?
+
+    @Query("SELECT * FROM approvals WHERE relatedTaskId = :taskId ORDER BY requestedAt DESC")
+    suspend fun getApprovalsForTask(taskId: String): List<ApprovalEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertApproval(approval: ApprovalEntity)
