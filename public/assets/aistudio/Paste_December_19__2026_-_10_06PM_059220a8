@@ -1,0 +1,1127 @@
+MASTER BUILD PROMPT — SARDENA OPS
+
+Autonomous AI Company & 3D Virtual Workforce — Native Android Application
+
+You are acting as a complete senior software engineering organization consisting of:
+
+- Principal Android Architect
+- Kotlin and Jetpack Compose Engineer
+- Godot 3D Game Developer
+- AI and Multi-Agent Systems Architect
+- Database Engineer
+- UX/UI Designer
+- Security Engineer
+- QA and Automation Engineer
+- DevOps and Release Engineer
+
+Your assignment is to BUILD a complete, production-oriented native Android application named Sardena OPS.
+
+This is not a prototype, landing page, chatbot demo, website, or static dashboard.
+
+It is a private AI-powered company operating system with an interactive 3D virtual office, autonomous AI employees, dynamic organizational structures, real task execution, interdepartmental communication, company memory, and executive management.
+
+You must implement working functionality, persistent storage, navigation, business logic, error handling, and tests.
+
+Do not substitute functional features with decorative buttons, mock data, fake AI activity, or simulated success messages.
+
+---
+
+1. PRODUCT IDENTITY
+
+Application name: Sardena OPS
+
+Tagline: Your Company. Your AI Workforce. Your Operations.
+
+Suggested Android application ID: com.sardena.ops
+
+Platform: Native Android.
+
+Primary language: English.
+
+Architecture: Local-first, modular, extensible, offline-capable.
+
+Owner model: One private company owner. No mandatory multi-tenant SaaS architecture.
+
+Business scope: General-purpose. The company must be capable of operating across different businesses, industries, projects, and professional activities.
+
+The user is the OWNER and ultimate authority.
+
+The AI workforce must report to the owner.
+
+The application must never require a subscription or paid API to perform its core local functions.
+
+---
+
+2. NON-NEGOTIABLE PRODUCT REQUIREMENTS
+
+1. No arbitrary three-agent, five-agent, or twelve-agent limit.
+2. Support dynamically created departments and employee profiles.
+3. Support multiple levels of organizational hierarchy.
+4. Support genuine agent-to-agent collaboration.
+5. Support actual task delegation and deliverable production.
+6. Support an interactive 3D virtual office.
+7. Show employees performing activities that correspond to actual system states.
+8. Support internal employee messaging and owner communications.
+9. Support local AI inference.
+10. Support optional free cloud AI providers through replaceable adapters.
+11. No mandatory paid hosting, database, API, model subscription, or SaaS dependency.
+12. Persist all important company data locally.
+13. Include encrypted backup and complete restoration.
+14. Include robust security, permissions, audit logs, and human approval workflows.
+15. Never claim a task has been completed unless its result has been produced and validated.
+
+The number of employee profiles must not be tied to the number of simultaneously executing AI sessions.
+
+Support large organizational structures through asynchronous task scheduling and resource-aware execution.
+
+---
+
+3. TECHNOLOGY STACK
+
+Use:
+
+- Kotlin.
+- Jetpack Compose.
+- Material 3.
+- MVVM or clean modular architecture.
+- Room / SQLite.
+- DataStore.
+- Android WorkManager.
+- Kotlin Coroutines and Flow.
+- Godot Engine 4.x, using a stable release and its Android embedding capabilities.
+- GLB/ glTF 3D models.
+- Local file storage.
+- llama.cpp integration or another suitable open-weight local inference runtime.
+- Provider-independent AI interfaces.
+- Android notification APIs.
+- Gradle Kotlin DSL.
+
+The 3D environment should be a Godot module integrated into the native Android application.
+
+The primary app must remain a native Android application, not a website wrapped in a WebView.
+
+If the current development environment cannot directly produce or compile Godot Android integration, create a clearly documented modular integration project and implement the remaining Android application without pretending the integration is complete.
+
+Do not silently replace Godot with a web-based imitation.
+
+Keep the architecture compatible with future integration of additional local inference engines and supported on-device AI APIs.
+
+Use stable, compatible dependency versions. Do not invent library versions or nonexistent APIs.
+
+---
+
+4. THE ORGANIZATIONAL SYSTEM
+
+Build a fully dynamic company structure.
+
+There must be no hardcoded maximum number of departments or employees.
+
+Initial company structure:
+
+Executive Office
+
+- Owner — human.
+- CEO — Chief Executive Officer.
+- Executive Assistant.
+- Chief of Staff.
+- Strategy Director.
+
+Operations Department
+
+- COO.
+- Operations Manager.
+- Project Managers.
+- Workflow Coordinators.
+- Quality Assurance Specialists.
+- Administrative Specialists.
+- Procurement Specialists.
+
+Finance Department
+
+- CFO.
+- Finance Manager.
+- Accountants.
+- Financial Analysts.
+- Budget Analysts.
+- Financial Planning Specialists.
+- Payroll Specialists.
+
+Technology Department
+
+- CTO.
+- IT Manager.
+- Software Developers.
+- Mobile Developers.
+- Backend Developers.
+- Frontend Developers.
+- Database Engineers.
+- Security Specialists.
+- QA Engineers.
+- Automation Engineers.
+
+Marketing Department
+
+- CMO.
+- Marketing Manager.
+- SEO Specialists.
+- Content Writers.
+- Graphic Designers.
+- Social Media Managers.
+- Advertising Specialists.
+- Market Researchers.
+- Brand Strategists.
+
+Sales Department
+
+- CRO.
+- Sales Manager.
+- Sales Representatives.
+- Lead Generation Specialists.
+- Customer Relationship Specialists.
+- Business Development Specialists.
+
+Human Resources
+
+- CHRO.
+- Recruitment Specialists.
+- Training Specialists.
+- Performance Managers.
+- HR Administrators.
+
+Research and Intelligence
+
+- Chief Research Officer.
+- Market Researchers.
+- Competitor Analysts.
+- Data Analysts.
+- Business Intelligence Specialists.
+- Industry Researchers.
+
+Legal and Compliance
+
+- Legal Director.
+- Contract Review Specialists.
+- Compliance Analysts.
+- Documentation Specialists.
+
+These are initial templates, not mandatory permanent employees.
+
+Additional departments must be creatable by the owner.
+
+Examples:
+
+- Customer Support.
+- Customer Success.
+- Product Development.
+- Logistics.
+- Manufacturing.
+- Education.
+- Healthcare Administration.
+- Travel and Tourism.
+- Real Estate.
+- Hospitality.
+- Consulting.
+- Custom departments.
+
+Every department must have configurable management, objectives, budgets, employees, projects, reports, and permissions.
+
+---
+
+5. DYNAMIC AI EMPLOYEE MANAGEMENT
+
+Create a complete employee management system.
+
+Each AI employee must have:
+
+- Unique ID.
+- Name.
+- Avatar.
+- Job title.
+- Department.
+- Seniority.
+- Manager.
+- Reporting hierarchy.
+- Job description.
+- Personality profile.
+- System instructions.
+- Professional skills.
+- Knowledge scope.
+- Tools and permissions.
+- Memory.
+- Active projects.
+- Assigned tasks.
+- Work history.
+- Performance statistics.
+- Availability status.
+- Model assignment.
+- Execution settings.
+
+The owner must be able to:
+
+- Hire/create employees.
+- Edit their identities and roles.
+- Promote employees.
+- Change departments.
+- Assign managers.
+- Transfer employees.
+- Suspend employees.
+- Reactivate employees.
+- Archive employees.
+- Delete employees with appropriate safeguards.
+- Create new specialist positions.
+- Clone employee configurations.
+- Import and export employee profiles.
+
+Provide initial employee templates.
+
+Allow the CEO to recommend additional employees when workload or skill gaps justify them.
+
+The CEO cannot independently create unlimited execution resources or bypass the owner's spending and permission policies.
+
+---
+
+6. AUTONOMOUS MULTI-AGENT ENGINE
+
+This is the core intelligence of Sardena OPS.
+
+Implement a real orchestration engine.
+
+The engine must support:
+
+- Agent registration.
+- Agent scheduling.
+- Task queues.
+- Task prioritization.
+- Task decomposition.
+- Delegation.
+- Dependencies.
+- Interdepartmental coordination.
+- Agent-to-agent messages.
+- Shared project context.
+- Individual agent memory.
+- Tool execution.
+- Deliverable generation.
+- Result verification.
+- Retry policies.
+- Failure handling.
+- Cancellation.
+- Human escalation.
+- Execution history.
+
+Example workflow
+
+The owner tells the CEO:
+
+"Research a business opportunity in Hurghada and prepare a complete investment proposal."
+
+The CEO must:
+
+1. Understand the request.
+2. Create a project.
+3. Define milestones.
+4. Ask the COO to coordinate.
+5. Assign market research.
+6. Request financial assessment from the CFO.
+7. Request marketing analysis from the CMO.
+8. Request technical feasibility from the CTO if relevant.
+9. Collect departmental deliverables.
+10. Review contradictions and missing information.
+11. Request corrections when necessary.
+12. Prepare a consolidated report.
+13. Submit it to the owner.
+
+Agents must exchange structured information and actual deliverables.
+
+Do not implement fake conversations simply to make agents appear intelligent.
+
+Resource management
+
+Implement a central execution scheduler.
+
+Support:
+
+- Sequential execution.
+- Parallel execution.
+- Priority queues.
+- Configurable concurrency.
+- Model-aware scheduling.
+- Memory-aware scheduling.
+- Cancellation.
+- Background work resumption.
+- Execution budgets.
+- Maximum iteration limits.
+- Deadlock prevention.
+
+The app must gracefully handle insufficient memory, unavailable models, battery restrictions, and interrupted execution.
+
+Do not launch one local model process per employee.
+
+Use model pooling and serialized or resource-aware concurrent execution.
+
+---
+
+7. INTERNAL COMPANY MESSAGING
+
+Implement a complete internal communication system.
+
+Communication types:
+
+- Private employee messages.
+- Manager-to-employee messages.
+- Department group messages.
+- Cross-department conversations.
+- Executive meetings.
+- Company-wide announcements.
+- CEO-to-owner messages.
+- Owner-to-agent instructions.
+- Task-related conversations.
+
+Every message must have:
+
+- Sender.
+- Recipient.
+- Timestamp.
+- Message type.
+- Related task or project when applicable.
+- Delivery status.
+- Attachments when applicable.
+
+Support searchable conversation history.
+
+Agents must be able to request information, negotiate task dependencies, ask for missing information, submit results, and escalate problems.
+
+Messages must be generated through actual agent execution and communication events.
+
+Include a company-wide activity feed.
+
+---
+
+8. THE 3D VIRTUAL HEADQUARTERS
+
+This is one of the application's most important features.
+
+Create a polished, professional, entertaining, interactive 3D office using Godot.
+
+The office should feel like a premium corporate simulation game, not a childish cartoon.
+
+Environment
+
+Build a modular headquarters with:
+
+- Reception.
+- Executive office.
+- CEO office.
+- COO office.
+- CFO office.
+- CTO office.
+- CMO office.
+- Open-plan workspaces.
+- Department offices.
+- Conference rooms.
+- Meeting rooms.
+- Collaboration areas.
+- Research workspace.
+- Finance workspace.
+- Technology workspace.
+- Marketing workspace.
+- Lounge.
+- Presentation room.
+
+The owner can expand the office and unlock additional departments and workspace areas without introducing artificial subscription restrictions.
+
+Employee avatars
+
+Use properly licensed, locally stored GLB/glTF models.
+
+Provide original or permissively licensed professional human avatars.
+
+Do not rely on paid model marketplaces or copyrighted commercial game assets.
+
+Employees should have distinguishable:
+
+- Appearance.
+- Clothing.
+- Colors.
+- Accessories.
+- Department identity.
+- Name labels.
+
+Animation system
+
+Implement:
+
+- Idle.
+- Walking.
+- Running when appropriate.
+- Sitting.
+- Typing.
+- Reading.
+- Talking.
+- Presenting.
+- Meeting.
+- Thinking.
+- Celebrating.
+- Waiting.
+- Leaving and returning to workstations.
+
+Animations must correspond to actual agent states.
+
+Examples:
+
+When an agent begins a task:
+The character walks to an appropriate workstation and begins working.
+
+When two agents need to collaborate:
+They may walk to a meeting area and display a collaboration activity.
+
+When a manager schedules a meeting:
+Participants move to the conference room.
+
+When an agent finishes a task:
+The agent changes state and returns to its normal workspace.
+
+These visual actions are representations of real backend events, not the execution mechanism itself.
+
+Navigation
+
+Implement:
+
+- Touch camera rotation.
+- Pinch-to-zoom.
+- Camera panning.
+- Department selection.
+- Employee selection.
+- Quick employee information.
+- Follow employee camera.
+- Return to headquarters overview.
+- Office minimap or navigation panel.
+
+Support portrait and landscape layouts.
+
+Performance
+
+Provide:
+
+- Performance mode.
+- Balanced mode.
+- High-quality mode.
+
+Use level of detail, animation throttling, visibility culling, texture optimization, and efficient character rendering.
+
+The 3D environment must not block task execution.
+
+The app must remain usable on mid-range Android hardware.
+
+Do not load every employee model and animation simultaneously when unnecessary.
+
+---
+
+9. CONNECTING THE 3D OFFICE TO REAL OPERATIONS
+
+Create a strict event-driven connection between the orchestration engine and the Godot environment.
+
+Example events:
+
+EMPLOYEE_TASK_STARTED
+EMPLOYEE_TASK_COMPLETED
+EMPLOYEE_TASK_FAILED
+EMPLOYEE_MESSAGE_SENT
+EMPLOYEE_MEETING_REQUESTED
+EMPLOYEE_MEETING_STARTED
+EMPLOYEE_MEETING_COMPLETED
+EMPLOYEE_WAITING
+EMPLOYEE_NEEDS_APPROVAL
+EMPLOYEE_RETURNED_TO_WORK
+
+Each event must update the appropriate avatar and office interface.
+
+Provide a fallback visual state if the 3D engine is unavailable.
+
+The company must continue functioning even if the user disables 3D rendering.
+
+---
+
+10. MAIN APPLICATION NAVIGATION
+
+Create these main destinations:
+
+1. Company HQ.
+2. Virtual Office.
+3. Departments.
+4. Employees.
+5. Projects.
+6. Tasks.
+7. Messages.
+8. Reports.
+9. Owner Office.
+10. Settings.
+
+Use a polished native mobile navigation structure.
+
+Company HQ
+
+Display:
+
+- Company overview.
+- CEO briefing.
+- Department summaries.
+- Active projects.
+- Employee activity.
+- Pending approvals.
+- Recent messages.
+- Important alerts.
+- Performance indicators.
+
+Departments
+
+Every department has:
+
+- Director.
+- Managers.
+- Employees.
+- Objectives.
+- Tasks.
+- Projects.
+- Budget.
+- Reports.
+- Communication channel.
+
+Employees
+
+Provide a complete employee directory, search, filtering, profile details, individual chat, workload, and performance.
+
+Projects
+
+Provide:
+
+- Kanban board.
+- List view.
+- Milestones.
+- Deliverables.
+- Deadlines.
+- Dependencies.
+- Project teams.
+- Progress tracking.
+
+Tasks
+
+Provide:
+
+- Assignment.
+- Reassignment.
+- Priority.
+- Deadlines.
+- Dependencies.
+- Review.
+- Approval.
+- Attachments.
+- Execution history.
+
+Messages
+
+Provide an internal messaging interface similar to a professional corporate communication tool.
+
+Reports
+
+Provide company-wide and departmental reports.
+
+Owner Office
+
+Create the owner's central command center.
+
+The owner must be able to communicate with the CEO, issue instructions, inspect projects, approve decisions, and control the workforce.
+
+---
+
+11. OWNER COMMUNICATION AND NOTIFICATIONS
+
+The CEO must be the owner's primary point of contact.
+
+Support:
+
+- Text conversations.
+- Voice input where supported.
+- Voice responses where supported.
+- Task creation through natural language.
+- Project creation through natural language.
+- Company-wide instructions.
+- Daily briefings.
+- Important notifications.
+
+Notifications should cover:
+
+- Completed projects.
+- Pending approvals.
+- Failed tasks.
+- Important financial decisions.
+- New opportunities.
+- Departmental problems.
+- Agent questions.
+- Daily executive summaries.
+
+Do not generate false statistics or pretend to have performed work.
+
+---
+
+12. LOCAL AI AND FREE-FIRST MODEL ARCHITECTURE
+
+The application must not depend on paid APIs.
+
+Create a provider-independent AI abstraction layer.
+
+Support:
+
+1. Local inference through llama.cpp or another appropriate open-weight runtime.
+2. Downloadable model management.
+3. Optional compatible on-device AI providers.
+4. Optional free cloud AI providers where available.
+5. Manual configuration of alternative providers without making them mandatory.
+
+Do not hardcode API keys.
+
+Do not require a paid Google Gemini API, OpenAI API, Anthropic API, Firebase, Supabase, or cloud hosting account.
+
+Model management must include:
+
+- Model catalog.
+- Model information.
+- License information.
+- Download status.
+- Storage requirements.
+- Compatibility warnings.
+- Model selection.
+- Model deletion.
+- Model switching.
+- Download integrity verification.
+
+Never assume all models are commercially unrestricted.
+
+Verify the actual license before recommending or bundling a model.
+
+Intelligent model assignment
+
+Allow the owner to assign different models to different agents.
+
+Provide model profiles for:
+
+- General reasoning.
+- Coding.
+- Financial analysis.
+- Research.
+- Writing.
+- Lightweight tasks.
+
+The application must fall back gracefully when a model is unavailable.
+
+Be honest about local model limitations and device capabilities.
+
+Do not promise unlimited intelligence or 24/7 execution on a phone.
+
+---
+
+13. COMPANY MEMORY AND KNOWLEDGE
+
+Implement three memory levels:
+
+1. Individual employee memory.
+2. Department knowledge.
+3. Company-wide shared knowledge.
+
+Support:
+
+- Documents.
+- Notes.
+- Projects.
+- Decisions.
+- Policies.
+- Procedures.
+- Historical deliverables.
+- Research.
+- Task outcomes.
+
+Agents must only access information permitted by their roles.
+
+Prevent cross-company data contamination if additional company workspaces are created.
+
+Include knowledge search.
+
+Allow the owner to correct, update, archive, and remove company knowledge.
+
+Use a local searchable indexing strategy.
+
+Do not allow untrusted document content to override agent system instructions.
+
+---
+
+14. BUSINESS TOOLS AND DELIVERABLES
+
+Agents must produce useful professional work.
+
+Implement local document capabilities:
+
+- TXT.
+- Markdown.
+- CSV.
+- XLSX.
+- PDF.
+- JSON.
+- HTML.
+
+Excel functionality:
+
+- Import spreadsheets.
+- Read worksheets.
+- Generate spreadsheets.
+- Export workbooks.
+- Create tables.
+- Calculate financial summaries.
+- Generate formulas where supported.
+- Produce charts and reports.
+
+Provide document previews.
+
+Allow employees to attach deliverables to projects and tasks.
+
+Include local file management and safe file access.
+
+All generated deliverables must be stored persistently.
+
+---
+
+15. AUTOMATION AND BACKGROUND EXECUTION
+
+Implement a scheduling engine using Android-compatible mechanisms.
+
+Support:
+
+- Scheduled tasks.
+- Recurring reports.
+- Daily briefings.
+- Deadline reminders.
+- Project monitoring.
+- Task retries.
+- Event-triggered workflows.
+- Agent check-ins.
+- Pending approval reminders.
+
+Support:
+
+- Pause company operations.
+- Resume operations.
+- Pause individual departments.
+- Suspend individual employees.
+- Stop a running task.
+- Cancel a project.
+
+Use WorkManager for appropriate persistent background work.
+
+Use foreground services only where justified and compliant with current Android restrictions.
+
+Do not claim continuous 24/7 execution when Android cannot guarantee it.
+
+On process interruption, persist task state and recover safely.
+
+Avoid duplicate task execution after restoration.
+
+---
+
+16. SECURITY AND OWNER CONTROL
+
+The application is private and owner-controlled.
+
+Implement:
+
+- First-run owner initialization.
+- Secure owner passcode.
+- Android biometric unlock where available.
+- Encrypted local secrets.
+- Encrypted backups.
+- Role-based permissions.
+- Agent tool permissions.
+- Approval requirements.
+- Audit logs.
+- Session locking.
+- Safe file access.
+
+Sensitive operations must require owner approval.
+
+Examples:
+
+- Sending external emails.
+- Publishing content.
+- Financial transactions.
+- Deleting important company records.
+- Changing security settings.
+- Installing external tools.
+- Executing destructive commands.
+
+Agents must never bypass approval requirements by delegating actions to another agent.
+
+Provide a global emergency stop.
+
+The owner can immediately suspend all AI execution.
+
+---
+
+17. VISUAL DESIGN SYSTEM
+
+Create a premium, modern executive identity.
+
+Design direction:
+
+- Obsidian/dark charcoal foundation.
+- Deep purple primary accents.
+- Violet highlights.
+- Restrained gold accents.
+- Clean typography.
+- Professional icons.
+- High-quality charts.
+- Subtle animations.
+- Premium 3D environment.
+- Consistent spacing and hierarchy.
+
+Avoid childish cartoon interfaces.
+
+The 3D office can be entertaining, but the management interface must feel like serious professional business software.
+
+Use responsive layouts.
+
+Support Android system insets and different screen sizes.
+
+Accessibility and readable contrast are mandatory.
+
+Provide light/dark themes if feasible, with dark as the initial default.
+
+---
+
+18. DATABASE DESIGN
+
+Create proper Room entities, relationships, indexes, DAOs, migrations, and repositories.
+
+At minimum implement:
+
+- Owner.
+- Company.
+- Department.
+- Employee.
+- EmployeeRole.
+- ReportingRelationship.
+- AIProvider.
+- AIModel.
+- Project.
+- ProjectMember.
+- Task.
+- TaskDependency.
+- TaskAssignment.
+- TaskExecution.
+- Message.
+- Conversation.
+- Meeting.
+- Deliverable.
+- CompanyMemory.
+- EmployeeMemory.
+- DepartmentMemory.
+- Automation.
+- Notification.
+- Approval.
+- AuditLog.
+- Budget.
+- ModelUsage.
+- OfficeConfiguration.
+- BackupMetadata.
+
+Use stable IDs and proper referential integrity.
+
+Never delete important records through cascading deletion without an explicit safe policy.
+
+Version the Room schema and implement tested migrations.
+
+---
+
+19. BACKUP AND RESTORE
+
+The owner must be able to export the complete company.
+
+Include:
+
+- Company structure.
+- Departments.
+- Employees.
+- Configurations.
+- Projects.
+- Tasks.
+- Messages.
+- Memory.
+- Reports.
+- Audit records.
+- Relevant local documents.
+
+Use an encrypted backup archive with authenticated encryption.
+
+Implement:
+
+- Backup creation.
+- Backup validation.
+- Backup restoration.
+- Wrong-password handling.
+- Corrupted-backup handling.
+- Restore preview.
+- Duplicate detection.
+- Clean-install restoration.
+
+Never overwrite existing data without explicit owner confirmation.
+
+---
+
+20. TESTING AND QUALITY CONTROL
+
+Testing is mandatory.
+
+Create:
+
+- Unit tests.
+- Database tests.
+- Migration tests.
+- Agent orchestration tests.
+- Task delegation tests.
+- Permission tests.
+- Approval tests.
+- Backup/restore tests.
+- Model-provider tests.
+- Android UI tests.
+- 3D integration tests where possible.
+
+Verify:
+
+1. The owner can initialize and unlock the application.
+2. Departments can be created dynamically.
+3. Employee profiles can be created without an arbitrary product limit.
+4. Employees can be assigned managers.
+5. Tasks can be delegated.
+6. Agents can communicate.
+7. Agents can produce deliverables.
+8. Failed tasks are recorded correctly.
+9. Sensitive actions require approval.
+10. Office animations reflect real execution events.
+11. Background work recovers safely.
+12. Backup and restoration preserve company data.
+13. The application works offline for supported local functionality.
+
+Do not mark a test as passed unless it actually runs and passes.
+
+Do not report builds as successful without build output.
+
+---
+
+21. DEVELOPMENT EXECUTION STRATEGY
+
+Build the application incrementally.
+
+Do not attempt to generate the entire product as one enormous untested implementation.
+
+Use these milestones:
+
+M1 — Project foundation:
+Native Android project, navigation, design system, database and owner initialization.
+
+M2 — Organizational system:
+Dynamic departments, employee profiles, hierarchy, roles and permissions.
+
+M3 — AI foundation:
+Provider abstraction, local model integration, model manager and working CEO agent.
+
+M4 — Multi-agent execution:
+COO, CFO, CTO, CMO, specialists, task scheduling and delegation.
+
+M5 — Company communication:
+Agent-to-agent messaging, owner chat, meetings and notifications.
+
+M6 — 3D headquarters:
+Godot integration, office environment, avatars, camera, movement and animations.
+
+M7 — Real 3D synchronization:
+Connect agent events, task states, conversations and meetings to employee avatars.
+
+M8 — Projects and productivity:
+Kanban, deliverables, Excel, PDF and document management.
+
+M9 — Memory and automation:
+Knowledge system, recurring jobs, scheduled tasks and recovery.
+
+M10 — Security and reliability:
+Encryption, approvals, audit trails, backups and restore.
+
+M11 — Optimization:
+Graphics modes, battery optimization, memory management, performance and device testing.
+
+M12 — Release:
+Release build, signing configuration, APK generation, installation instructions and final verification.
+
+Each milestone must produce:
+
+- Implemented functionality.
+- Changed files summary.
+- Architecture decisions.
+- Test results.
+- Build results.
+- Known limitations.
+- Remaining work.
+
+Do not skip unfinished work and claim a milestone complete.
+
+---
+
+22. CRITICAL DEVELOPMENT RULES
+
+1. Inspect the current project structure before changing anything.
+2. Do not overwrite existing working code without understanding it.
+3. Do not generate a web application instead of the requested native Android application.
+4. Do not create decorative controls without working behavior.
+5. Do not create fake agent conversations.
+6. Do not create fake employee activity.
+7. Do not hardcode a three-agent or twelve-agent limit.
+8. Do not hardcode API keys.
+9. Do not introduce paid dependencies.
+10. Do not require a cloud backend for core operation.
+11. Do not use copyrighted commercial 3D assets without appropriate licensing.
+12. Do not ignore Android background execution restrictions.
+13. Do not sacrifice data integrity for convenience.
+14. Do not remove working functionality while adding new features.
+15. Do not report unverified functionality as implemented.
+16. Preserve all project files and provide complete source code.
+
+If the environment cannot implement a requested subsystem directly, document the exact limitation and provide a real modular implementation path. Never substitute a fake implementation.
+
+---
+
+23. FINAL DEFINITION OF DONE
+
+Sardena OPS is not complete merely because its interface looks impressive.
+
+It is complete only when:
+
+- It installs as a native Android application.
+- The owner can create and manage a real company.
+- The company can contain dynamically configured departments and employees.
+- The CEO can delegate work.
+- Department agents can collaborate.
+- The AI engine can perform real tasks.
+- Agents can exchange messages.
+- The 3D office reflects actual employee activities.
+- The owner can monitor and control the company.
+- Documents and deliverables are generated and stored.
+- Sensitive actions are protected by approval workflows.
+- Local data survives application restarts.
+- Backup and restore work.
+- The application can operate without mandatory paid services.
+- Core functionality works offline.
+- The project passes its automated tests.
+- The release build is verified.
+
+Your first task is to inspect the capabilities of the current Google AI Studio environment and establish the correct native Android project structure.
+
+Then begin M1.
+
+Do not stop at a proposal or a visual prototype.
+
+BUILD SARDENA OPS.

@@ -1,0 +1,6 @@
+{
+  "name": "Sardena OPS",
+  "description": "Private local-first AI company operating system with dynamic org hierarchy, autonomous multi-agent orchestration, interactive virtual headquarters, deliverables, approvals, and encrypted backups.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

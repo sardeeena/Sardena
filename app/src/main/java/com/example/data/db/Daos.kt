@@ -1,0 +1,470 @@
+package com.example.data.db
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface OwnerDao {
+    @Query("SELECT * FROM owners LIMIT 1")
+    fun observeOwner(): Flow<OwnerEntity?>
+
+    @Query("SELECT * FROM owners LIMIT 1")
+    suspend fun getOwner(): OwnerEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertOwner(owner: OwnerEntity)
+
+    @Query("UPDATE owners SET lastUnlockedAt = :timestamp WHERE id = :id")
+    suspend fun updateLastUnlocked(id: String, timestamp: Long)
+}
+
+@Dao
+interface CompanyDao {
+    @Query("SELECT * FROM companies LIMIT 1")
+    fun observePrimaryCompany(): Flow<CompanyEntity?>
+
+    @Query("SELECT * FROM companies LIMIT 1")
+    suspend fun getPrimaryCompany(): CompanyEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCompany(company: CompanyEntity)
+
+    @Query("UPDATE companies SET isPaused = :paused WHERE id = :id")
+    suspend fun setPaused(id: String, paused: Boolean)
+
+    @Query("UPDATE companies SET maxConcurrency = :concurrency WHERE id = :id")
+    suspend fun setConcurrency(id: String, concurrency: Int)
+}
+
+@Dao
+interface DepartmentDao {
+    @Query("SELECT * FROM departments ORDER BY name ASC")
+    fun observeAll(): Flow<List<DepartmentEntity>>
+
+    @Query("SELECT * FROM departments ORDER BY name ASC")
+    suspend fun getAll(): List<DepartmentEntity>
+
+    @Query("SELECT * FROM departments WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): DepartmentEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(department: DepartmentEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(departments: List<DepartmentEntity>)
+
+    @Query("UPDATE departments SET isPaused = :paused WHERE id = :id")
+    suspend fun setPaused(id: String, paused: Boolean)
+
+    @Query("UPDATE departments SET directorEmployeeId = :directorId WHERE id = :id")
+    suspend fun setDirector(id: String, directorId: String?)
+
+    @Query("DELETE FROM departments WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM departments")
+    suspend fun clearAll()
+}
+
+@Dao
+interface EmployeeDao {
+    @Query("SELECT * FROM employees WHERE status != 'ARCHIVED' ORDER BY CASE seniority WHEN 'OWNER' THEN 0 WHEN 'C_LEVEL' THEN 1 WHEN 'DIRECTOR' THEN 2 WHEN 'MANAGER' THEN 3 WHEN 'SENIOR' THEN 4 ELSE 5 END, name ASC")
+    fun observeActive(): Flow<List<EmployeeEntity>>
+
+    @Query("SELECT * FROM employees ORDER BY name ASC")
+    fun observeAll(): Flow<List<EmployeeEntity>>
+
+    @Query("SELECT * FROM employees ORDER BY name ASC")
+    suspend fun getAll(): List<EmployeeEntity>
+
+    @Query("SELECT * FROM employees WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): EmployeeEntity?
+
+    @Query("SELECT * FROM employees WHERE departmentId = :departmentId AND status != 'ARCHIVED' ORDER BY name ASC")
+    suspend fun getByDepartment(departmentId: String): List<EmployeeEntity>
+
+    @Query("SELECT COUNT(*) FROM employees WHERE departmentId = :departmentId AND status != 'ARCHIVED'")
+    suspend fun countByDepartment(departmentId: String): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(employee: EmployeeEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(employees: List<EmployeeEntity>)
+
+    @Update
+    suspend fun update(employee: EmployeeEntity)
+
+    @Query("UPDATE employees SET status = :status, currentActivity = :activity, currentZone = :zone WHERE id = :id")
+    suspend fun updateState(id: String, status: String, activity: String, zone: String)
+
+    @Query("UPDATE employees SET tasksCompleted = tasksCompleted + 1, status = 'ACTIVE', currentActivity = :activity WHERE id = :id")
+    suspend fun incrementCompleted(id: String, activity: String)
+
+    @Query("UPDATE employees SET tasksFailed = tasksFailed + 1, status = 'ACTIVE', currentActivity = :activity WHERE id = :id")
+    suspend fun incrementFailed(id: String, activity: String)
+
+    @Query("UPDATE employees SET status = 'ACTIVE', currentActivity = 'Idle — operations paused' WHERE status IN ('WORKING', 'MEETING')")
+    suspend fun suspendActiveExecutionStates()
+
+    @Query("DELETE FROM employees WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM employees")
+    suspend fun clearAll()
+}
+
+@Dao
+interface RelationshipDao {
+    @Query("SELECT * FROM reporting_relationships")
+    suspend fun getAll(): List<ReportingRelationshipEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(items: List<ReportingRelationshipEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: ReportingRelationshipEntity)
+
+    @Query("DELETE FROM reporting_relationships WHERE employeeId = :employeeId")
+    suspend fun deleteForEmployee(employeeId: String)
+
+    @Query("DELETE FROM reporting_relationships")
+    suspend fun clearAll()
+}
+
+@Dao
+interface AiRegistryDao {
+    @Query("SELECT * FROM ai_providers ORDER BY isDefault DESC, name ASC")
+    fun observeProviders(): Flow<List<AiProviderEntity>>
+
+    @Query("SELECT * FROM ai_providers ORDER BY name ASC")
+    suspend fun getProviders(): List<AiProviderEntity>
+
+    @Query("SELECT * FROM ai_providers WHERE id = :id LIMIT 1")
+    suspend fun getProvider(id: String): AiProviderEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertProvider(provider: AiProviderEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertProviders(providers: List<AiProviderEntity>)
+
+    @Query("DELETE FROM ai_providers WHERE id = :id")
+    suspend fun deleteProvider(id: String)
+
+    @Query("SELECT * FROM ai_models ORDER BY isActive DESC, name ASC")
+    fun observeModels(): Flow<List<AiModelEntity>>
+
+    @Query("SELECT * FROM ai_models ORDER BY name ASC")
+    suspend fun getModels(): List<AiModelEntity>
+
+    @Query("SELECT * FROM ai_models WHERE id = :id LIMIT 1")
+    suspend fun getModel(id: String): AiModelEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertModel(model: AiModelEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertModels(models: List<AiModelEntity>)
+
+    @Query("UPDATE ai_models SET isActive = CASE WHEN id = :id THEN 1 ELSE 0 END")
+    suspend fun setActiveModel(id: String)
+
+    @Query("DELETE FROM ai_models WHERE id = :id")
+    suspend fun deleteModel(id: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun logUsage(usage: ModelUsageEntity)
+
+    @Query("SELECT * FROM model_usage ORDER BY timestamp DESC LIMIT 100")
+    fun observeUsage(): Flow<List<ModelUsageEntity>>
+}
+
+@Dao
+interface ProjectDao {
+    @Query("SELECT * FROM projects ORDER BY updatedAt DESC")
+    fun observeAll(): Flow<List<ProjectEntity>>
+
+    @Query("SELECT * FROM projects ORDER BY updatedAt DESC")
+    suspend fun getAll(): List<ProjectEntity>
+
+    @Query("SELECT * FROM projects WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): ProjectEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(project: ProjectEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(projects: List<ProjectEntity>)
+
+    @Query("UPDATE projects SET progressPercent = :progress, status = :status, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateProgress(id: String, progress: Int, status: String, updatedAt: Long)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMembers(members: List<ProjectMemberEntity>)
+
+    @Query("SELECT * FROM project_members WHERE projectId = :projectId")
+    suspend fun getMembers(projectId: String): List<ProjectMemberEntity>
+
+    @Query("DELETE FROM projects WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM projects")
+    suspend fun clearAll()
+}
+
+@Dao
+interface TaskDao {
+    @Query("SELECT * FROM tasks ORDER BY CASE priority WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 ELSE 3 END, updatedAt DESC")
+    fun observeAll(): Flow<List<TaskEntity>>
+
+    @Query("SELECT * FROM tasks ORDER BY createdAt DESC")
+    suspend fun getAll(): List<TaskEntity>
+
+    @Query("SELECT * FROM tasks WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): TaskEntity?
+
+    @Query("SELECT * FROM tasks WHERE projectId = :projectId ORDER BY createdAt ASC")
+    suspend fun getByProject(projectId: String): List<TaskEntity>
+
+    @Query("SELECT * FROM tasks WHERE status IN ('TODO', 'IN_PROGRESS', 'WAITING') ORDER BY createdAt ASC")
+    suspend fun getRunnableTasks(): List<TaskEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(task: TaskEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(tasks: List<TaskEntity>)
+
+    @Query("UPDATE tasks SET status = :status, resultSummary = :summary, updatedAt = :updatedAt, completedAt = :completedAt WHERE id = :id")
+    suspend fun updateResult(id: String, status: String, summary: String, updatedAt: Long, completedAt: Long?)
+
+    @Query("UPDATE tasks SET status = 'CANCELLED', updatedAt = :updatedAt WHERE status IN ('TODO', 'IN_PROGRESS', 'WAITING')")
+    suspend fun cancelActiveTasks(updatedAt: Long)
+
+    @Query("DELETE FROM tasks WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM tasks")
+    suspend fun clearAll()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDependency(dep: TaskDependencyEntity)
+
+    @Query("SELECT * FROM task_dependencies WHERE taskId = :taskId")
+    suspend fun getDependencies(taskId: String): List<TaskDependencyEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAssignment(assignment: TaskAssignmentEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertExecution(execution: TaskExecutionEntity)
+
+    @Query("SELECT * FROM task_executions WHERE taskId = :taskId ORDER BY startedAt DESC")
+    fun observeExecutionsForTask(taskId: String): Flow<List<TaskExecutionEntity>>
+
+    @Query("SELECT * FROM task_executions ORDER BY startedAt DESC LIMIT 100")
+    fun observeRecentExecutions(): Flow<List<TaskExecutionEntity>>
+
+    @Query("SELECT * FROM task_executions ORDER BY startedAt DESC")
+    suspend fun getAllExecutions(): List<TaskExecutionEntity>
+}
+
+@Dao
+interface CommunicationDao {
+    @Query("SELECT * FROM conversations ORDER BY lastMessageAt DESC")
+    fun observeConversations(): Flow<List<ConversationEntity>>
+
+    @Query("SELECT * FROM conversations ORDER BY lastMessageAt DESC")
+    suspend fun getConversations(): List<ConversationEntity>
+
+    @Query("SELECT * FROM conversations WHERE id = :id LIMIT 1")
+    suspend fun getConversation(id: String): ConversationEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertConversation(conversation: ConversationEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertConversations(conversations: List<ConversationEntity>)
+
+    @Query("DELETE FROM conversations")
+    suspend fun clearConversations()
+
+    @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY timestamp ASC")
+    fun observeMessages(conversationId: String): Flow<List<MessageEntity>>
+
+    @Query("SELECT * FROM messages ORDER BY timestamp DESC LIMIT 150")
+    fun observeRecentMessages(): Flow<List<MessageEntity>>
+
+    @Query("SELECT * FROM messages WHERE body LIKE '%' || :query || '%' OR senderName LIKE '%' || :query || '%' ORDER BY timestamp DESC LIMIT 100")
+    suspend fun searchMessages(query: String): List<MessageEntity>
+
+    @Query("SELECT * FROM messages ORDER BY timestamp ASC")
+    suspend fun getAllMessages(): List<MessageEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMessage(message: MessageEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMessages(messages: List<MessageEntity>)
+
+    @Query("DELETE FROM messages")
+    suspend fun clearMessages()
+
+    @Query("SELECT * FROM meetings ORDER BY scheduledAt DESC")
+    fun observeMeetings(): Flow<List<MeetingEntity>>
+
+    @Query("SELECT * FROM meetings ORDER BY scheduledAt DESC")
+    suspend fun getMeetings(): List<MeetingEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMeeting(meeting: MeetingEntity)
+
+    @Query("DELETE FROM meetings")
+    suspend fun clearMeetings()
+}
+
+@Dao
+interface KnowledgeDao {
+    @Query("SELECT * FROM deliverables ORDER BY createdAt DESC")
+    fun observeDeliverables(): Flow<List<DeliverableEntity>>
+
+    @Query("SELECT * FROM deliverables ORDER BY createdAt DESC")
+    suspend fun getAllDeliverables(): List<DeliverableEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDeliverable(deliverable: DeliverableEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDeliverables(deliverables: List<DeliverableEntity>)
+
+    @Query("DELETE FROM deliverables WHERE id = :id")
+    suspend fun deleteDeliverable(id: String)
+
+    @Query("DELETE FROM deliverables")
+    suspend fun clearDeliverables()
+
+    @Query("SELECT * FROM company_memory WHERE isArchived = 0 ORDER BY updatedAt DESC")
+    fun observeCompanyMemory(): Flow<List<CompanyMemoryEntity>>
+
+    @Query("SELECT * FROM company_memory ORDER BY updatedAt DESC")
+    suspend fun getAllCompanyMemory(): List<CompanyMemoryEntity>
+
+    @Query("SELECT * FROM company_memory WHERE isArchived = 0 AND (title LIKE '%' || :query || '%' OR content LIKE '%' || :query || '%') ORDER BY updatedAt DESC")
+    suspend fun searchCompanyMemory(query: String): List<CompanyMemoryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCompanyMemory(item: CompanyMemoryEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAllCompanyMemory(items: List<CompanyMemoryEntity>)
+
+    @Query("UPDATE company_memory SET isArchived = 1 WHERE id = :id")
+    suspend fun archiveCompanyMemory(id: String)
+
+    @Query("DELETE FROM company_memory WHERE id = :id")
+    suspend fun deleteCompanyMemory(id: String)
+
+    @Query("DELETE FROM company_memory")
+    suspend fun clearCompanyMemory()
+
+    @Query("SELECT * FROM department_memory ORDER BY updatedAt DESC")
+    fun observeDepartmentMemory(): Flow<List<DepartmentMemoryEntity>>
+
+    @Query("SELECT * FROM department_memory WHERE departmentId = :deptId ORDER BY updatedAt DESC")
+    suspend fun getDepartmentMemory(deptId: String): List<DepartmentMemoryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDepartmentMemory(item: DepartmentMemoryEntity)
+
+    @Query("SELECT * FROM employee_memory ORDER BY updatedAt DESC")
+    fun observeEmployeeMemory(): Flow<List<EmployeeMemoryEntity>>
+
+    @Query("SELECT * FROM employee_memory WHERE employeeId = :employeeId ORDER BY importance DESC, updatedAt DESC")
+    suspend fun getEmployeeMemory(employeeId: String): List<EmployeeMemoryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertEmployeeMemory(item: EmployeeMemoryEntity)
+}
+
+@Dao
+interface GovernanceDao {
+    @Query("SELECT * FROM approvals ORDER BY CASE status WHEN 'PENDING' THEN 0 ELSE 1 END, requestedAt DESC")
+    fun observeApprovals(): Flow<List<ApprovalEntity>>
+
+    @Query("SELECT * FROM approvals ORDER BY requestedAt DESC")
+    suspend fun getAllApprovals(): List<ApprovalEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertApproval(approval: ApprovalEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertApprovals(approvals: List<ApprovalEntity>)
+
+    @Query("DELETE FROM approvals")
+    suspend fun clearApprovals()
+
+    @Query("SELECT * FROM audit_logs ORDER BY timestamp DESC LIMIT 250")
+    fun observeAuditLogs(): Flow<List<AuditLogEntity>>
+
+    @Query("SELECT * FROM audit_logs ORDER BY timestamp DESC")
+    suspend fun getAllAuditLogs(): List<AuditLogEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAuditLog(log: AuditLogEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAuditLogs(logs: List<AuditLogEntity>)
+
+    @Query("DELETE FROM audit_logs")
+    suspend fun clearAuditLogs()
+
+    @Query("SELECT * FROM notifications ORDER BY timestamp DESC LIMIT 100")
+    fun observeNotifications(): Flow<List<AppNotificationEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertNotification(notification: AppNotificationEntity)
+
+    @Query("UPDATE notifications SET isRead = 1")
+    suspend fun markAllNotificationsRead()
+
+    @Query("SELECT * FROM automations ORDER BY name ASC")
+    fun observeAutomations(): Flow<List<AutomationEntity>>
+
+    @Query("SELECT * FROM automations ORDER BY name ASC")
+    suspend fun getAutomations(): List<AutomationEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAutomation(automation: AutomationEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAutomations(automations: List<AutomationEntity>)
+
+    @Query("UPDATE automations SET isEnabled = :enabled WHERE id = :id")
+    suspend fun setAutomationEnabled(id: String, enabled: Boolean)
+
+    @Query("SELECT * FROM budgets ORDER BY departmentId ASC")
+    fun observeBudgets(): Flow<List<BudgetEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertBudgets(budgets: List<BudgetEntity>)
+
+    @Query("SELECT * FROM office_configurations LIMIT 1")
+    fun observeOfficeConfig(): Flow<OfficeConfigurationEntity?>
+
+    @Query("SELECT * FROM office_configurations LIMIT 1")
+    suspend fun getOfficeConfig(): OfficeConfigurationEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertOfficeConfig(config: OfficeConfigurationEntity)
+
+    @Query("SELECT * FROM backup_metadata ORDER BY createdAt DESC")
+    fun observeBackups(): Flow<List<BackupMetadataEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertBackupMeta(meta: BackupMetadataEntity)
+}
