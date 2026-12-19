@@ -252,10 +252,65 @@ interface TaskDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(tasks: List<TaskEntity>)
 
-    @Query("UPDATE tasks SET status = :status, resultSummary = :summary, updatedAt = :updatedAt, completedAt = :completedAt WHERE id = :id")
+    @Query("UPDATE tasks SET status = :status, resultSummary = :summary, updatedAt = :updatedAt, completedAt = :completedAt WHERE id = :id AND status NOT IN ('COMPLETED', 'CANCELLED')")
     suspend fun updateResult(id: String, status: String, summary: String, updatedAt: Long, completedAt: Long?)
 
-    @Query("UPDATE tasks SET status = 'CANCELLED', lastError = :reason, updatedAt = :updatedAt WHERE status IN ('CREATED', 'QUEUED', 'WAITING_FOR_DEPENDENCY', 'IN_PROGRESS', 'PAUSED')")
+    /**
+     * Atomic execution claim: transitions QUEUED/CREATED/PAUSED/FAILED -> IN_PROGRESS
+     * ONLY if the row is still in an eligible source state. Returns 1 if claimed, 0 if lost race.
+     */
+    @Query("UPDATE tasks SET status = 'IN_PROGRESS', startedAt = :now, executionCount = executionCount + 1, updatedAt = :now WHERE id = :id AND status = 'QUEUED'")
+    suspend fun claimQueuedTaskForExecution(id: String, now: Long): Int
+
+    /**
+     * Atomic claim for an approved task: transitions APPROVED_PENDING_EXECUTION -> IN_PROGRESS.
+     * Approval alone NEVER writes COMPLETED directly.
+     */
+    @Query("UPDATE tasks SET status = 'IN_PROGRESS', startedAt = :now, executionCount = executionCount + 1, updatedAt = :now WHERE id = :id AND status = 'APPROVED_PENDING_EXECUTION'")
+    suspend fun claimApprovedTaskForExecution(id: String, now: Long): Int
+
+    /**
+     * Atomic completion guard: only IN_PROGRESS tasks may transition to COMPLETED.
+     */
+    @Query("UPDATE tasks SET status = 'COMPLETED', executionOrigin = :origin, fallbackUsed = :fallbackUsed, fallbackReason = :fallbackReason, resultSummary = :summary, completedAt = :completedAt, updatedAt = :completedAt WHERE id = :id AND status = 'IN_PROGRESS'")
+    suspend fun completeTaskFromInProgress(
+        id: String,
+        summary: String,
+        origin: String,
+        fallbackUsed: Boolean,
+        fallbackReason: String,
+        completedAt: Long
+    ): Int
+
+    /**
+     * Atomic guarded status update preventing stale snapshot overwrites.
+     */
+    @Query("UPDATE tasks SET status = :toStatus, resultSummary = :summary, lastError = :lastError, executionOrigin = :origin, updatedAt = :now WHERE id = :id AND status = :expectedStatus")
+    suspend fun transitionIfStatus(
+        id: String,
+        expectedStatus: String,
+        toStatus: String,
+        summary: String,
+        lastError: String,
+        origin: String,
+        now: Long
+    ): Int
+
+    /**
+     * Guarded direct DB status transition that never touches terminal COMPLETED/CANCELLED rows
+     * and never lets non-IN_PROGRESS rows jump straight to COMPLETED.
+     */
+    @Query("UPDATE tasks SET status = :toStatus, resultSummary = :summary, lastError = :lastError, updatedAt = :now WHERE id = :id AND status IN (:allowedFrom) AND (:toStatus != 'COMPLETED' OR status = 'IN_PROGRESS')")
+    suspend fun transitionFromAllowed(
+        id: String,
+        allowedFrom: List<String>,
+        toStatus: String,
+        summary: String,
+        lastError: String,
+        now: Long
+    ): Int
+
+    @Query("UPDATE tasks SET status = 'CANCELLED', lastError = :reason, updatedAt = :updatedAt WHERE status IN ('CREATED', 'QUEUED', 'WAITING_FOR_DEPENDENCY', 'IN_PROGRESS', 'PAUSED', 'WAITING_FOR_APPROVAL', 'APPROVED_PENDING_EXECUTION')")
     suspend fun cancelActiveTasks(updatedAt: Long, reason: String = "Cancelled")
 
     @Query("UPDATE tasks SET status = 'PAUSED', updatedAt = :updatedAt WHERE status IN ('QUEUED', 'IN_PROGRESS', 'WAITING_FOR_DEPENDENCY')")

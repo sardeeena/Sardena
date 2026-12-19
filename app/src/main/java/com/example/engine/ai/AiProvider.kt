@@ -7,17 +7,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.Call
-import okhttp3.Callback
+import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
 import java.net.URI
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 
@@ -69,16 +69,49 @@ interface AiProvider {
 }
 
 /**
- * Validates AI provider URLs to prevent credential leakage, unsafe schemes,
- * and SSRF against cloud metadata endpoints.
+ * Hardened URL, DNS, IP-range, port, user-info, and redirect validator.
+ *
+ * Defends against:
+ * - User-info authority tricks (`https://trusted.com@169.254.169.254/...`)
+ * - Malformed paths (`..`, query strings, fragments, control characters)
+ * - Privileged internal ports (< 1024 except 80/443)
+ * - Cloud metadata & link-local addresses (`169.254.0.0/16`, `fe80::/10`, `metadata.google.internal`)
+ * - Private/RFC1918/ULA/reserved/multicast/CGNAT ranges for remote endpoints
+ * - IPv4-mapped IPv6 addresses (`::ffff:127.0.0.1`, `::ffff:169.254.169.254`, etc.)
+ * - DNS resolution pointing to prohibited addresses
+ * - Credentials sent over plain HTTP (never allowed, even on loopback)
+ * - Cross-origin or downgrade redirects
+ *
+ * Preserves legitimate explicitly configured local AI servers (Ollama/llama.cpp on
+ * `http://127.0.0.1:11434/v1`, `http://localhost:8080/v1`, `http://10.0.2.2:11434/v1`).
+ *
+ * Honest Android Limitation:
+ * Pre-flight DNS validation + custom OkHttp `Dns` drastically reduces SSRF/DNS-rebinding
+ * exposure, but standard Android sockets cannot fully eliminate kernel-level TOCTOU DNS
+ * rebinding without pinning resolved IPs with custom SNI/TLS hostname verification.
  */
 object ProviderUrlValidator {
-    private val LOOPBACK_HOSTS = setOf("127.0.0.1", "localhost", "10.0.2.2", "::1")
-    private val BLOCKED_HOSTS = setOf("169.254.169.254", "metadata.google.internal", "0.0.0.0")
+    private val LOOPBACK_HOSTS = setOf("127.0.0.1", "localhost", "10.0.2.2", "::1", "[::1]")
+    private val BLOCKED_HOSTNAMES = setOf(
+        "metadata.google.internal",
+        "metadata.goog",
+        "instance-data",
+        "169.254.169.254",
+        "0.0.0.0"
+    )
 
-    fun validate(rawUrl: String, hasApiKey: Boolean): Result<URI> {
+    fun validate(
+        rawUrl: String,
+        hasApiKey: Boolean,
+        resolveDns: Boolean = false,
+        allowPrivateLan: Boolean = false,
+        dnsResolver: (String) -> List<InetAddress> = { host -> InetAddress.getAllByName(host).toList() }
+    ): Result<URI> {
         val trimmed = rawUrl.trim().trimEnd('/')
         if (trimmed.isBlank()) return Result.failure(IllegalArgumentException("Base URL is empty."))
+        if (trimmed.any { it.code < 0x20 || it.isWhitespace() }) {
+            return Result.failure(IllegalArgumentException("URL contains invalid control characters or whitespace."))
+        }
         val uri = runCatching { URI(trimmed) }.getOrElse {
             return Result.failure(IllegalArgumentException("Invalid URL syntax."))
         }
@@ -86,27 +119,216 @@ object ProviderUrlValidator {
         if (scheme != "http" && scheme != "https") {
             return Result.failure(IllegalArgumentException("Only http:// or https:// URLs are permitted."))
         }
-        val host = uri.host?.lowercase().orEmpty()
-        if (host.isBlank()) return Result.failure(IllegalArgumentException("URL host is missing."))
-        if (host in BLOCKED_HOSTS) {
+        if (uri.userInfo != null || uri.rawAuthority?.contains("@") == true) {
+            return Result.failure(IllegalArgumentException("URL user-info (@) is prohibited for security."))
+        }
+        if (!uri.rawQuery.isNullOrEmpty() || !uri.rawFragment.isNullOrEmpty()) {
+            return Result.failure(IllegalArgumentException("Base URL must not include query parameters or fragments."))
+        }
+        val rawPath = uri.rawPath.orEmpty()
+        if (rawPath.contains("..") || rawPath.contains("\\") || rawPath.contains("//")) {
+            return Result.failure(IllegalArgumentException("Malformed endpoint path rejected."))
+        }
+        val rawHost = uri.host?.lowercase()?.trim('[', ']').orEmpty()
+        if (rawHost.isBlank()) return Result.failure(IllegalArgumentException("URL host is missing."))
+        if (rawHost in BLOCKED_HOSTNAMES || rawHost.endsWith(".internal")) {
             return Result.failure(IllegalArgumentException("Unsafe destination host blocked by security policy."))
         }
-        if (scheme == "http" && host !in LOOPBACK_HOSTS) {
-            return Result.failure(IllegalArgumentException("Plain HTTP is only allowed for loopback local servers (127.0.0.1 / localhost). Use HTTPS for remote endpoints."))
+
+        val port = uri.port
+        if (port != -1) {
+            if (port !in 1..65535) {
+                return Result.failure(IllegalArgumentException("Invalid port number."))
+            }
+            if (port < 1024 && port != 80 && port != 443) {
+                return Result.failure(IllegalArgumentException("Privileged port $port is blocked for AI endpoints."))
+            }
         }
+
+        val isDeclaredLoopback = rawHost in LOOPBACK_HOSTS || rawHost == "10.0.2.2"
         if (hasApiKey && scheme == "http") {
             return Result.failure(IllegalArgumentException("Refusing to send API key over unencrypted HTTP. Use HTTPS."))
         }
+        if (scheme == "http" && !isDeclaredLoopback && !(allowPrivateLan && isLiteralPrivateIpv4(rawHost))) {
+            return Result.failure(IllegalArgumentException("Plain HTTP is only allowed for loopback local servers (127.0.0.1 / localhost / 10.0.2.2). Use HTTPS for remote endpoints."))
+        }
+
+        // Check literal IP immediately (including IPv4-mapped IPv6!)
+        val literalAddr = parseLiteralIpOrNull(rawHost)
+        if (literalAddr != null) {
+            val ipCheck = validateResolvedAddress(literalAddr, isDeclaredLoopback, allowPrivateLan)
+            if (ipCheck.isFailure) return Result.failure(ipCheck.exceptionOrNull()!!)
+        } else if (resolveDns && !isDeclaredLoopback) {
+            val resolved = runCatching { dnsResolver(rawHost) }.getOrElse {
+                return Result.failure(IllegalArgumentException("DNS resolution failed for host: $rawHost"))
+            }
+            if (resolved.isEmpty()) {
+                return Result.failure(IllegalArgumentException("DNS returned no addresses for host: $rawHost"))
+            }
+            for (addr in resolved) {
+                val ipCheck = validateResolvedAddress(addr, allowLoopback = false, allowPrivateLan = allowPrivateLan)
+                if (ipCheck.isFailure) return Result.failure(ipCheck.exceptionOrNull()!!)
+            }
+        }
+
         return Result.success(uri)
+    }
+
+    /**
+     * Validates an HTTP redirect response target so credentials never leak cross-origin
+     * and redirects cannot jump into private/link-local/metadata/loopback destinations.
+     */
+    fun validateRedirect(
+        originalUri: URI,
+        locationHeader: String?,
+        hasApiKey: Boolean,
+        resolveDns: Boolean = false,
+        dnsResolver: (String) -> List<InetAddress> = { host -> InetAddress.getAllByName(host).toList() }
+    ): Result<URI> {
+        if (locationHeader.isNullOrBlank()) {
+            return Result.failure(SecurityException("Redirect missing Location header."))
+        }
+        val target = runCatching { originalUri.resolve(locationHeader.trim()) }.getOrElse {
+            return Result.failure(SecurityException("Malformed redirect target URL."))
+        }
+        if (originalUri.scheme.equals("https", true) && target.scheme.equals("http", true)) {
+            return Result.failure(SecurityException("Blocked HTTPS-to-HTTP redirect downgrade."))
+        }
+        val origOrigin = "${originalUri.scheme?.lowercase()}://${originalUri.host?.lowercase()}:${effectivePort(originalUri)}"
+        val targetOrigin = "${target.scheme?.lowercase()}://${target.host?.lowercase()}:${effectivePort(target)}"
+        if (hasApiKey && origOrigin != targetOrigin) {
+            return Result.failure(SecurityException("Blocked cross-origin redirect that could leak API credentials."))
+        }
+        val origHost = originalUri.host?.lowercase()?.trim('[', ']').orEmpty()
+        val targetHost = target.host?.lowercase()?.trim('[', ']').orEmpty()
+        val origIsLoopback = origHost in LOOPBACK_HOSTS || origHost == "10.0.2.2"
+        val targetIsLoopback = targetHost in LOOPBACK_HOSTS || targetHost == "10.0.2.2"
+        if (!origIsLoopback && targetIsLoopback) {
+            return Result.failure(SecurityException("Blocked redirect from remote origin to loopback destination."))
+        }
+        val targetLiteral = parseLiteralIpOrNull(targetHost)
+        if (!origIsLoopback && targetLiteral != null) {
+            val ipCheck = validateResolvedAddress(targetLiteral, allowLoopback = false, allowPrivateLan = false)
+            if (ipCheck.isFailure) return Result.failure(ipCheck.exceptionOrNull()!!)
+        }
+        return validate(
+            rawUrl = target.toString(),
+            hasApiKey = hasApiKey,
+            resolveDns = resolveDns,
+            allowPrivateLan = false,
+            dnsResolver = dnsResolver
+        )
+    }
+
+    private fun effectivePort(uri: URI): Int = when {
+        uri.port != -1 -> uri.port
+        uri.scheme.equals("https", true) -> 443
+        else -> 80
+    }
+
+    private fun isLiteralPrivateIpv4(host: String): Boolean {
+        val addr = parseLiteralIpOrNull(host) as? Inet4Address ?: return false
+        val b = addr.address.map { it.toInt() and 0xFF }
+        return b[0] == 10 || (b[0] == 172 && b[1] in 16..31) || (b[0] == 192 && b[1] == 168)
+    }
+
+    fun parseLiteralIpOrNull(host: String): InetAddress? {
+        val clean = host.trim('[', ']')
+        val looksLikeIpv4 = clean.matches(Regex("^\\d{1,3}(\\.\\d{1,3}){3}$"))
+        val looksLikeIpv6 = clean.contains(':')
+        if (!looksLikeIpv4 && !looksLikeIpv6) return null
+        return runCatching { InetAddress.getByName(clean) }.getOrNull()
+    }
+
+    fun validateResolvedAddress(
+        addr: InetAddress,
+        allowLoopback: Boolean,
+        allowPrivateLan: Boolean
+    ): Result<Unit> {
+        // Unwrap IPv4-mapped IPv6 addresses (::ffff:a.b.c.d) to prevent bypasses
+        val effective: InetAddress = if (addr is Inet6Address) {
+            val raw = addr.address
+            val isV4Mapped = (0 until 10).all { raw[it].toInt() == 0 } &&
+                (raw[10].toInt() and 0xFF == 0xFF) &&
+                (raw[11].toInt() and 0xFF == 0xFF)
+            if (isV4Mapped) {
+                InetAddress.getByAddress(raw.copyOfRange(12, 16))
+            } else {
+                addr
+            }
+        } else {
+            addr
+        }
+
+        if (effective is Inet4Address) {
+            val b = effective.address.map { it.toInt() and 0xFF }
+            val a = b[0]
+            val c = b[1]
+            // Unspecified 0.0.0.0/8
+            if (a == 0) return Result.failure(SecurityException("Blocked unspecified/reserved IPv4 address."))
+            // Link-local 169.254.0.0/16 (cloud metadata!)
+            if (a == 169 && c == 254) return Result.failure(SecurityException("Blocked link-local/metadata IPv4 address."))
+            // Emulator host loopback alias 10.0.2.2 allowed only when loopback is explicitly allowed
+            val isEmulatorLoopback = (a == 10 && c == 0 && b[2] == 2 && b[3] == 2)
+            // Loopback 127.0.0.0/8
+            if (a == 127) {
+                return if (allowLoopback) Result.success(Unit)
+                else Result.failure(SecurityException("Blocked loopback IPv4 address for remote endpoint."))
+            }
+            if (isEmulatorLoopback && allowLoopback) return Result.success(Unit)
+            // Private RFC1918
+            val isPrivate = (a == 10) || (a == 172 && c in 16..31) || (a == 192 && c == 168)
+            if (isPrivate && !allowPrivateLan) {
+                return Result.failure(SecurityException("Blocked private network IPv4 address (${effective.hostAddress})."))
+            }
+            // CGNAT 100.64.0.0/10
+            if (a == 100 && c in 64..127) return Result.failure(SecurityException("Blocked shared/CGNAT IPv4 address."))
+            // Benchmarking 198.18.0.0/15, Documentation, Multicast, Reserved
+            if (a == 198 && c in 18..19) return Result.failure(SecurityException("Blocked reserved benchmark IPv4 address."))
+            if (a >= 224) return Result.failure(SecurityException("Blocked multicast/reserved IPv4 address."))
+            if (a == 192 && c == 0 && b[2] == 2) return Result.failure(SecurityException("Blocked documentation IPv4 address."))
+            return Result.success(Unit)
+        }
+
+        if (effective is Inet6Address) {
+            val raw = effective.address.map { it.toInt() and 0xFF }
+            if (effective.isAnyLocalAddress) return Result.failure(SecurityException("Blocked unspecified IPv6 address (::)."))
+            if (effective.isLinkLocalAddress) return Result.failure(SecurityException("Blocked link-local IPv6 address."))
+            if (effective.isMulticastAddress) return Result.failure(SecurityException("Blocked multicast IPv6 address."))
+            if (effective.isLoopbackAddress) {
+                return if (allowLoopback) Result.success(Unit)
+                else Result.failure(SecurityException("Blocked loopback IPv6 address for remote endpoint."))
+            }
+            // ULA fc00::/7
+            if ((raw[0] and 0xFE) == 0xFC && !allowPrivateLan) {
+                return Result.failure(SecurityException("Blocked private IPv6 ULA address."))
+            }
+        }
+        return Result.success(Unit)
+    }
+
+    /**
+     * OkHttp Dns implementation that enforces IP-range validation at socket lookup time,
+     * reducing DNS-rebinding risk for remote endpoints.
+     */
+    fun safeDns(allowLoopback: Boolean, allowPrivateLan: Boolean = false): Dns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val addrs = Dns.SYSTEM.lookup(hostname)
+            for (addr in addrs) {
+                val res = validateResolvedAddress(addr, allowLoopback = allowLoopback, allowPrivateLan = allowPrivateLan)
+                if (res.isFailure) {
+                    throw UnknownHostException(res.exceptionOrNull()?.message ?: "Blocked host address")
+                }
+            }
+            return addrs
+        }
     }
 }
 
 /**
- * Real OpenAI-compatible HTTP provider supporting:
- * - Loopback Ollama (`http://127.0.0.1:11434/v1`)
- * - Loopback llama.cpp server (`http://127.0.0.1:8080/v1`)
- * - HTTPS endpoints (OpenRouter, Groq, self-hosted vLLM behind TLS)
- * Zero hardcoded keys, strict URL validation, cancellable sockets, and no header logging.
+ * Real OpenAI-compatible HTTP provider with shared OkHttp ConnectionPool/Dispatcher reuse
+ * (zero per-employee HTTP client proliferation), strict SSRF/DNS checks, disabled auto-redirects,
+ * cancellable sockets, and redacted error reporting.
  */
 class OpenAiCompatibleProvider(
     private val provider: AiProviderEntity,
@@ -115,20 +337,35 @@ class OpenAiCompatibleProvider(
 
     companion object {
         const val MAX_REQUEST_CHARS = 32_000
+        const val MAX_SAFE_REDIRECTS = 2
+
+        private val sharedConnectionPool = ConnectionPool(6, 5, TimeUnit.MINUTES)
+        private val sharedClient: OkHttpClient = OkHttpClient.Builder()
+            .connectionPool(sharedConnectionPool)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
     }
 
     override val providerId: String = provider.id
     override val providerLabel: String = provider.name
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(20, TimeUnit.SECONDS)
-        .build()
+    private fun clientFor(uri: URI): OkHttpClient {
+        val host = uri.host?.lowercase()?.trim('[', ']').orEmpty()
+        val allowLoopback = host in setOf("127.0.0.1", "localhost", "10.0.2.2", "::1")
+        return sharedClient.newBuilder()
+            .dns(ProviderUrlValidator.safeDns(allowLoopback = allowLoopback, allowPrivateLan = false))
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
 
     suspend fun testConnection(expectedModelId: String? = null): ProviderHealthResult =
         withContext(Dispatchers.IO) {
-            val validation = ProviderUrlValidator.validate(provider.baseUrl, apiKey.isNotBlank())
+            val validation = ProviderUrlValidator.validate(provider.baseUrl, apiKey.isNotBlank(), resolveDns = true)
             if (validation.isFailure) {
                 return@withContext ProviderHealthResult(
                     status = "INVALID_URL",
@@ -148,12 +385,13 @@ class OpenAiCompatibleProvider(
             }.build()
 
             val result = withTimeoutOrNull(12_000L) {
-                executeCancellable(req)
+                executeCancellable(clientFor(validation.getOrThrow()), req)
             } ?: return@withContext ProviderHealthResult("UNREACHABLE", "Connection timed out after 12s.")
 
             result.fold(
-                onSuccess = { (code, body) ->
+                onSuccess = { (code, body, _) ->
                     when {
+                        code in 300..399 -> ProviderHealthResult("INVALID_URL", "Redirect (HTTP $code) refused by security policy.")
                         code == 401 || code == 403 -> ProviderHealthResult("AUTH_ERROR", "Authentication failed (HTTP $code). Verify API key.")
                         code !in 200..299 -> ProviderHealthResult("UNREACHABLE", "Endpoint responded HTTP $code.")
                         else -> {
@@ -174,7 +412,7 @@ class OpenAiCompatibleProvider(
 
     override suspend fun generate(request: AiRequest, model: AiModelEntity): AiResponse =
         withContext(Dispatchers.IO) {
-            val validation = ProviderUrlValidator.validate(provider.baseUrl, apiKey.isNotBlank())
+            val validation = ProviderUrlValidator.validate(provider.baseUrl, apiKey.isNotBlank(), resolveDns = true)
             if (validation.isFailure) {
                 return@withContext AiResponse.Failure(
                     message = validation.exceptionOrNull()?.message ?: "Provider URL blocked.",
@@ -218,20 +456,27 @@ class OpenAiCompatibleProvider(
 
             val base = provider.baseUrl.trim().trimEnd('/')
             val url = if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
+            val initialUri = validation.getOrThrow()
+            val bodyBytes = payload.toString().toByteArray(Charsets.UTF_8)
+            val httpClient = clientFor(initialUri)
+
             val reqBuilder = Request.Builder()
                 .url(url)
-                .post(payload.toString().toByteArray(Charsets.UTF_8).toRequestBody("application/json".toMediaType()))
+                .post(bodyBytes.toRequestBody("application/json".toMediaType()))
                 .addHeader("Content-Type", "application/json")
             if (apiKey.isNotBlank()) {
                 reqBuilder.addHeader("Authorization", "Bearer $apiKey")
             }
 
             val callResult = withTimeoutOrNull(request.timeoutMs.coerceIn(5_000L, 120_000L)) {
-                executeCancellable(reqBuilder.build())
+                executeWithSafeRedirects(httpClient, reqBuilder.build(), initialUri)
             } ?: return@withContext AiResponse.Failure("Request timed out after ${request.timeoutMs / 1000}s.", recoverable = true)
 
             callResult.fold(
-                onSuccess = { (code, body) ->
+                onSuccess = { (code, body, _) ->
+                    if (code in 300..399) {
+                        return@withContext AiResponse.Failure("Redirect (HTTP $code) refused by security policy.", httpCode = code, recoverable = false)
+                    }
                     if (code == 401 || code == 403) {
                         return@withContext AiResponse.Failure("Authentication rejected by ${provider.name} (HTTP $code).", httpCode = code, recoverable = false, isAuthError = true)
                     }
@@ -273,7 +518,41 @@ class OpenAiCompatibleProvider(
             )
         }
 
-    private suspend fun executeCancellable(request: Request): Result<Pair<Int, String>> =
+    private suspend fun executeWithSafeRedirects(
+        client: OkHttpClient,
+        initialRequest: Request,
+        originalUri: URI
+    ): Result<Triple<Int, String, String?>> {
+        var currentReq = initialRequest
+        var currentUri = originalUri
+        var redirects = 0
+        while (redirects <= MAX_SAFE_REDIRECTS) {
+            val res = executeCancellable(client, currentReq)
+            if (res.isFailure) return res
+            val (code, body, location) = res.getOrThrow()
+            if (code !in 300..399) return res
+            // Only validate & follow strictly same-origin non-downgrade redirects
+            val check = ProviderUrlValidator.validateRedirect(
+                originalUri = currentUri,
+                locationHeader = location,
+                hasApiKey = apiKey.isNotBlank(),
+                resolveDns = true
+            )
+            if (check.isFailure) {
+                return Result.failure(SecurityException(check.exceptionOrNull()?.message ?: "Unsafe redirect blocked."))
+            }
+            val nextUri = check.getOrThrow()
+            currentReq = currentReq.newBuilder().url(nextUri.toString()).build()
+            currentUri = nextUri
+            redirects++
+        }
+        return Result.failure(SecurityException("Too many redirects blocked."))
+    }
+
+    private suspend fun executeCancellable(
+        client: OkHttpClient,
+        request: Request
+    ): Result<Triple<Int, String, String?>> =
         suspendCancellableCoroutine { cont ->
             val call = client.newCall(request)
             cont.invokeOnCancellation { call.cancel() }
@@ -285,7 +564,8 @@ class OpenAiCompatibleProvider(
                 override fun onResponse(call: Call, response: Response) {
                     response.use { r ->
                         val body = runCatching { r.body?.string().orEmpty() }.getOrDefault("")
-                        if (cont.isActive) cont.resume(Result.success(r.code to body))
+                        val location = r.header("Location")
+                        if (cont.isActive) cont.resume(Result.success(Triple(r.code, body, location)))
                     }
                 }
             })

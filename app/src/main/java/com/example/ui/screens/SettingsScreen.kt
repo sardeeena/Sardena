@@ -37,6 +37,7 @@ fun SettingsScreen(
     onAddMemory: (title: String, category: String, content: String, accessLevel: String) -> Unit,
     onArchiveMemory: (String) -> Unit,
     onToggleAutomation: (AutomationEntity) -> Unit,
+    onUpdateMaxConcurrency: (Int) -> Unit = {},
     onCreateBackupBytes: suspend (String) -> ByteArray,
     onInspectBackup: (ByteArray, String, (String) -> Unit) -> Unit,
     onConfirmRestore: () -> Unit,
@@ -189,8 +190,37 @@ fun SettingsScreen(
                 }
                 2 -> {
                     item {
+                        val currentMax = state.company?.maxConcurrency ?: 2
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Dynamic Worker Concurrency", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "Configured max: $currentMax parallel task(s). Automatically capped by device CPU cores and available RAM with department-fair scheduling.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedButton(
+                                        onClick = { if (currentMax > 1) onUpdateMaxConcurrency(currentMax - 1) },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) { Text("−") }
+                                    Text("$currentMax max", style = MaterialTheme.typography.titleLarge, color = SardenaTheme.extended.gold)
+                                    OutlinedButton(
+                                        onClick = { if (currentMax < 16) onUpdateMaxConcurrency(currentMax + 1) },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) { Text("+") }
+                                }
+                            }
+                        }
+                    }
+                    item {
                         Text(
-                            "Android enforces battery & background limits; schedules execute cooperatively when the OS permits. No false 24/7 claim.",
+                            "Background jobs use AndroidX WorkManager with unique work IDs and atomic DB claims. Android enforces battery/Doze limits and a 15-minute minimum periodic interval — no false 24/7 guarantee.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

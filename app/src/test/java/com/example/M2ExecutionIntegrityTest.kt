@@ -113,9 +113,11 @@ class M2ExecutionIntegrityTest {
         assertTrue(TaskStateMachine.canTransition(TaskStatus.QUEUED, TaskStatus.IN_PROGRESS))
         assertTrue(TaskStateMachine.canTransition(TaskStatus.IN_PROGRESS, TaskStatus.WAITING_FOR_APPROVAL))
         assertTrue(TaskStateMachine.canTransition(TaskStatus.WAITING_FOR_APPROVAL, TaskStatus.APPROVED_PENDING_EXECUTION))
-        assertTrue(TaskStateMachine.canTransition(TaskStatus.APPROVED_PENDING_EXECUTION, TaskStatus.COMPLETED))
+        assertTrue(TaskStateMachine.canTransition(TaskStatus.APPROVED_PENDING_EXECUTION, TaskStatus.IN_PROGRESS))
+        assertTrue(TaskStateMachine.canTransition(TaskStatus.IN_PROGRESS, TaskStatus.COMPLETED))
 
         // Critical forbidden shortcuts
+        assertFalse(TaskStateMachine.canTransition(TaskStatus.APPROVED_PENDING_EXECUTION, TaskStatus.COMPLETED))
         assertFalse(TaskStateMachine.canTransition(TaskStatus.WAITING_FOR_APPROVAL, TaskStatus.COMPLETED))
         assertFalse(TaskStateMachine.canTransition(TaskStatus.COMPLETED, TaskStatus.IN_PROGRESS))
         assertFalse(TaskStateMachine.canTransition(TaskStatus.CANCELLED, TaskStatus.COMPLETED))
@@ -287,7 +289,7 @@ class M2ExecutionIntegrityTest {
     fun decideApproval_approved_setsPendingExecution_neverCompleted() = runTest {
         seedCompany()
         val payload = """{"amount":500,"target":"VendorA"}"""
-        val hash = ApprovalIntegrity.computePayloadHash("LOCAL_POLICY_CHANGE", payload, 1)
+        val hash = ApprovalIntegrity.computePayloadHash("LOCAL_POLICY_CHANGE", payload, 1, taskId = "t-appr", companyId = CompanySeeder.DEFAULT_COMPANY_ID)
         val task = seedTask(
             id = "t-appr",
             status = TaskStatus.WAITING_FOR_APPROVAL.name,
@@ -336,7 +338,7 @@ class M2ExecutionIntegrityTest {
         seedCompany()
         val origPayload = """{"recipient":"a@example.com"}"""
         val tamperedPayload = """{"recipient":"attacker@evil.com"}"""
-        val hash = ApprovalIntegrity.computePayloadHash("LOCAL_POLICY_CHANGE", origPayload, 1)
+        val hash = ApprovalIntegrity.computePayloadHash("LOCAL_POLICY_CHANGE", origPayload, 1, taskId = "t-tamper", companyId = CompanySeeder.DEFAULT_COMPANY_ID)
         val task = seedTask(
             id = "t-tamper",
             status = TaskStatus.APPROVED_PENDING_EXECUTION.name,
@@ -373,7 +375,7 @@ class M2ExecutionIntegrityTest {
     fun rejectedApproval_cancelsTaskAndBlocksExecution() = runTest {
         seedCompany()
         val payload = """{"action":"test"}"""
-        val hash = ApprovalIntegrity.computePayloadHash("LOCAL_POLICY_CHANGE", payload, 1)
+        val hash = ApprovalIntegrity.computePayloadHash("LOCAL_POLICY_CHANGE", payload, 1, taskId = "t-rej", companyId = CompanySeeder.DEFAULT_COMPANY_ID)
         val task = seedTask("t-rej", TaskStatus.WAITING_FOR_APPROVAL.name, true, "LOCAL_POLICY_CHANGE", payload, hash)
         val appr = ApprovalEntity(
             id = "appr-rej",
@@ -400,7 +402,7 @@ class M2ExecutionIntegrityTest {
     fun revokedApproval_blocksExecution() = runTest {
         seedCompany()
         val payload = """{"action":"revoke-me"}"""
-        val hash = ApprovalIntegrity.computePayloadHash("LOCAL_POLICY_CHANGE", payload, 1)
+        val hash = ApprovalIntegrity.computePayloadHash("LOCAL_POLICY_CHANGE", payload, 1, taskId = "t-rev", companyId = CompanySeeder.DEFAULT_COMPANY_ID)
         val task = seedTask("t-rev", TaskStatus.WAITING_FOR_APPROVAL.name, true, "LOCAL_POLICY_CHANGE", payload, hash)
         val appr = ApprovalEntity(
             id = "appr-rev",
@@ -428,7 +430,7 @@ class M2ExecutionIntegrityTest {
     fun externalUnimplementedAction_remainsDraftOnlyAfterApproval() = runTest {
         seedCompany()
         val payload = """{"to":"partner@external.org"}"""
-        val hash = ApprovalIntegrity.computePayloadHash("EXTERNAL_EMAIL", payload, 1)
+        val hash = ApprovalIntegrity.computePayloadHash("EXTERNAL_EMAIL", payload, 1, taskId = "t-email", companyId = CompanySeeder.DEFAULT_COMPANY_ID)
         val task = seedTask("t-email", TaskStatus.WAITING_FOR_APPROVAL.name, true, "EXTERNAL_EMAIL", payload, hash)
         val appr = ApprovalEntity(
             id = "appr-email",

@@ -339,6 +339,7 @@ fun SardenaApp(viewModel: SardenaViewModel) {
                         onAddMemory = viewModel::addCompanyMemory,
                         onArchiveMemory = viewModel::archiveMemory,
                         onToggleAutomation = viewModel::toggleAutomation,
+                        onUpdateMaxConcurrency = viewModel::updateMaxConcurrency,
                         onCreateBackupBytes = viewModel::createBackupBytes,
                         onInspectBackup = viewModel::inspectBackupArchive,
                         onConfirmRestore = viewModel::confirmRestoreBackup,

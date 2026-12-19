@@ -360,7 +360,10 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
                 )
             )
             audit("TASK_CREATED", "TASK", id, "Created task \"$title\".")
-            _snackbar.value = "Task queued."
+            if (app.database.companyDao().getPrimaryCompany()?.isPaused != true) {
+                app.workScheduler.enqueueTask(id)
+            }
+            _snackbar.value = "Task queued (WorkManager scheduled)."
         }
     }
 
@@ -496,7 +499,26 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun toggleAutomation(auto: AutomationEntity) { viewModelScope.launch { db.governanceDao().setAutomationEnabled(auto.id, !auto.isEnabled) } }
+    fun toggleAutomation(auto: AutomationEntity) {
+        viewModelScope.launch {
+            val next = !auto.isEnabled
+            db.governanceDao().setAutomationEnabled(auto.id, next)
+            if (next) {
+                app.workScheduler.scheduleAutomation(auto.copy(isEnabled = true))
+            } else {
+                app.workScheduler.cancelAutomation(auto.id)
+            }
+        }
+    }
+
+    fun updateMaxConcurrency(newMax: Int) {
+        viewModelScope.launch {
+            val effective = orchestrator.setMaxConcurrency(newMax)
+            audit("CONCURRENCY_UPDATED", "COMPANY", _uiState.value.company?.id ?: CompanySeeder.DEFAULT_COMPANY_ID, "Set maxConcurrency=$newMax (effective device limit=$effective).")
+            _snackbar.value = "Max concurrency set to $newMax (effective: $effective on this device)."
+        }
+    }
+
     fun markNotificationsRead() { viewModelScope.launch { db.governanceDao().markAllNotificationsRead() } }
 
     suspend fun createBackupBytes(password: String): ByteArray {

@@ -7,7 +7,10 @@ import com.example.data.files.DeliverableFileManager
 import com.example.data.prefs.SecurityPreferences
 import com.example.engine.godot.GodotBridgeContract
 import com.example.engine.godot.UnavailableGodotBridge
+import com.example.engine.orchestrator.DynamicConcurrencyController
 import com.example.engine.orchestrator.OrchestrationEngine
+import com.example.engine.work.SardenaWorkScheduler
+import com.example.engine.work.WorkScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,6 +27,10 @@ class SardenaApplication : Application() {
         private set
     lateinit var godotBridge: GodotBridgeContract
         private set
+    lateinit var workScheduler: WorkScheduler
+        private set
+    lateinit var concurrencyController: DynamicConcurrencyController
+        private set
     lateinit var orchestrator: OrchestrationEngine
         private set
 
@@ -34,15 +41,26 @@ class SardenaApplication : Application() {
         fileManager = DeliverableFileManager(this)
         backupManager = BackupManager(database)
         godotBridge = UnavailableGodotBridge()
+        workScheduler = SardenaWorkScheduler(this)
+        concurrencyController = DynamicConcurrencyController(context = this, initialConfiguredMax = 2)
         orchestrator = OrchestrationEngine(
             db = database,
             prefs = securityPrefs,
             files = fileManager,
-            godotBridge = godotBridge
+            godotBridge = godotBridge,
+            concurrencyController = concurrencyController,
+            workScheduler = workScheduler
         )
-        // Safely recover any tasks left IN_PROGRESS after process death / restart
+        // Startup recovery & background sync coordinated safely via atomic DB claims + WorkManager unique work
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            runCatching { orchestrator.recoverInterruptedWork() }
+            runCatching {
+                orchestrator.syncConfiguredConcurrency()
+                orchestrator.recoverInterruptedWork()
+                workScheduler.enqueueRecovery()
+                database.governanceDao().getAutomations().forEach { auto ->
+                    if (auto.isEnabled) workScheduler.scheduleAutomation(auto)
+                }
+            }
         }
     }
 }
