@@ -355,7 +355,12 @@ data class MessageEntity(
     val timestamp: Long = System.currentTimeMillis(),
     // M3 structured inter-agent thread metadata
     val senderRole: String = "",
-    val threadType: String = "CHAT" // CHAT, CLARIFICATION, DELEGATION, HANDOFF, ESCALATION, REVIEW, BRIEFING
+    val threadType: String = "CHAT", // CHAT, CLARIFICATION, DELEGATION, HANDOFF, ESCALATION, REVIEW, BRIEFING
+    val replyToMessageId: String? = null,
+    val editedAt: Long? = null,
+    val deletedAt: Long? = null,
+    val isPinned: Boolean = false,
+    val mentionedParticipantIdsCsv: String = ""
 )
 
 @Entity(
