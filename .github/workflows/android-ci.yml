@@ -176,6 +176,9 @@ jobs:
           ANDROID_I_WANT_MY_TCG: "yes"
         run: |
           set -euo pipefail
+          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?ANDROID_HOME is not set}}"
+          export PATH="$SDK_DIR/emulator:$SDK_DIR/platform-tools:$SDK_DIR/cmdline-tools/latest/bin:$PATH"
+          test -x "$SDK_DIR/emulator/emulator"
           emulator -version
           emulator -avd sardena-ci -port 5554 -no-window -gpu swiftshader_indirect \
             -no-snapshot -noaudio -no-boot-anim -accel off > "$RUNNER_TEMP/sardena-emulator.log" 2>&1 &
