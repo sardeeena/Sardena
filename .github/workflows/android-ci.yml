@@ -169,8 +169,8 @@ jobs:
           export PATH="$SDK_DIR/emulator:$SDK_DIR/platform-tools:$SDK_DIR/cmdline-tools/latest/bin:$PATH"
           export ANDROID_AVD_HOME="$RUNNER_TEMP/android-avd"
           mkdir -p "$ANDROID_AVD_HOME"
-          sdkmanager --install "emulator" "system-images;android-35;google_apis;x86_64"
-          echo "no" | avdmanager create avd --force --name sardena-ci --path "$ANDROID_AVD_HOME/sardena-ci.avd" --package "system-images;android-35;google_apis;x86_64"
+          sdkmanager --install "emulator" "system-images;android-35;default;x86_64"
+          echo "no" | avdmanager create avd --force --name sardena-ci --path "$ANDROID_AVD_HOME/sardena-ci.avd" --package "system-images;android-35;default;x86_64"
           test -f "$ANDROID_AVD_HOME/sardena-ci.ini"
           emulator -list-avds
 
@@ -278,9 +278,14 @@ jobs:
           adb -s emulator-5554 shell pm path "$APP_ID"
           adb -s emulator-5554 shell pm path "$TEST_ID"
           echo "Starting AndroidJUnitRunner directly."
-          if ! timeout 900s adb -s emulator-5554 shell am instrument -w -r "$TEST_ID/$RUNNER"; then
+          INSTRUMENTATION_LOG="$RUNNER_TEMP/sardena-instrumentation.log"
+          set +e
+          timeout 900s adb -s emulator-5554 shell am instrument -w -r "$TEST_ID/$RUNNER" 2>&1 | tee "$INSTRUMENTATION_LOG"
+          instrumentation_status=${PIPESTATUS[0]}
+          set -e
+          if [ "$instrumentation_status" -ne 0 ] || ! grep -q "INSTRUMENTATION_CODE: 0" "$INSTRUMENTATION_LOG" || grep -Eq "FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_CODE: -1" "$INSTRUMENTATION_LOG"; then
             diagnostics
-            echo "AndroidJUnitRunner instrumentation failed."
+            echo "AndroidJUnitRunner instrumentation failed or reported test failures."
             exit 1
           fi
 
