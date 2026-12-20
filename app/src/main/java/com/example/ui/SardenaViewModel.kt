@@ -635,11 +635,11 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     // --- Messaging & Meetings ---
-    fun sendChatMessage(conversation: ConversationEntity, body: String) {
+    fun sendChatMessage(conversation: ConversationEntity, body: String, replyToMessageId: String? = null) {
         viewModelScope.launch {
             if (conversation.conversationType == "GROUP" || conversation.conversationType == "DEPARTMENT" ||
                 conversation.conversationType == "PROJECT" || conversation.conversationType == "TASK") {
-                val posted = runCatching { communicationManager.sendOwnerMessage(conversation.id, body) }
+                val posted = runCatching { communicationManager.sendOwnerMessage(conversation.id, body, replyToMessageId = replyToMessageId) }
                     .getOrElse {
                         _snackbar.value = it.message ?: "Could not send group message."
                         return@launch
@@ -704,6 +704,27 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             runCatching { communicationManager.react(messageId, CompanySeeder.OWNER_ID, reaction) }
                 .onFailure { _snackbar.value = it.message ?: "Could not add reaction." }
+        }
+    }
+
+    fun editChatMessage(messageId: String, body: String) {
+        viewModelScope.launch {
+            runCatching { communicationManager.editOwnMessage(messageId, CompanySeeder.OWNER_ID, body) }
+                .onFailure { _snackbar.value = it.message ?: "Could not edit message." }
+        }
+    }
+
+    fun deleteChatMessage(messageId: String) {
+        viewModelScope.launch {
+            runCatching { communicationManager.deleteOwnMessage(messageId, CompanySeeder.OWNER_ID) }
+                .onFailure { _snackbar.value = it.message ?: "Could not delete message." }
+        }
+    }
+
+    fun pinChatMessage(messageId: String, pinned: Boolean) {
+        viewModelScope.launch {
+            runCatching { communicationManager.setPinned(messageId, CompanySeeder.OWNER_ID, pinned) }
+                .onFailure { _snackbar.value = it.message ?: "Could not update pin." }
         }
     }
 
