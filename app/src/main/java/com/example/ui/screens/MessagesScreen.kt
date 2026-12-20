@@ -55,6 +55,7 @@ fun MessagesScreen(
     onAttachFile: (ConversationEntity, Uri) -> Unit = { _, _ -> },
     onOpenAttachment: (String) -> Unit = {},
     onRequestNotificationPermission: () -> Unit = {},
+    onRequestAgentCollaboration: (String, String, String, String) -> Unit = { _, _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var activeConvId by remember(initialConversationId) { mutableStateOf(initialConversationId) }
@@ -82,6 +83,12 @@ fun MessagesScreen(
         var showMembers by remember { mutableStateOf(false) }
         var showAddMemberMenu by remember { mutableStateOf(false) }
         var renameDraft by remember(activeConv.id) { mutableStateOf(activeConv.title) }
+        var showCollaborate by remember { mutableStateOf(false) }
+        var collaborationSenderId by remember(activeConv.id) { mutableStateOf("") }
+        var collaborationRecipientId by remember(activeConv.id) { mutableStateOf("") }
+        var collaborationObjective by remember(activeConv.id) { mutableStateOf("") }
+        var senderMenuOpen by remember { mutableStateOf(false) }
+        var recipientMenuOpen by remember { mutableStateOf(false) }
         val members by observeMembers(activeConv.id).collectAsStateWithLifecycle(initialValue = emptyList())
 
         Column(modifier = modifier.fillMaxSize()) {
@@ -102,6 +109,15 @@ fun MessagesScreen(
                     }
                     if (activeConv.conversationType in setOf("GROUP", "DEPARTMENT", "PROJECT", "TASK", "MEETING")) {
                         TextButton(onClick = { showMembers = true }) { Text("Members") }
+                        TextButton(
+                            onClick = {
+                                val eligible = members.filter { it.participantType == "EMPLOYEE" && it.membershipStatus == "ACTIVE" }
+                                    .mapNotNull { member -> employees.firstOrNull { it.id == member.participantId && it.status == "ACTIVE" && it.toolsCsv.split(",").map(String::trim).contains("MSG_SEND") } }
+                                collaborationSenderId = eligible.firstOrNull()?.id.orEmpty()
+                                collaborationRecipientId = eligible.getOrNull(1)?.id.orEmpty()
+                                showCollaborate = true
+                            }
+                        ) { Text("Collaborate") }
                     }
                     TextButton(onClick = onRequestNotificationPermission) { Text("Enable alerts") }
                 }
@@ -242,23 +258,83 @@ fun MessagesScreen(
                     }
                 }
             }
+            if (showCollaborate) {
+                val eligibleCollaborators = members.filter { it.participantType == "EMPLOYEE" && it.membershipStatus == "ACTIVE" }
+                    .mapNotNull { member -> employees.firstOrNull { it.id == member.participantId && it.status == "ACTIVE" && it.toolsCsv.split(",").map(String::trim).contains("MSG_SEND") } }
+                AlertDialog(
+                    onDismissRequest = { showCollaborate = false },
+                    title = { Text("AI employee collaboration") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("Both employees will generate their own response through their configured AI providers. This does not authorize external actions.")
+                            Box {
+                                OutlinedButton(onClick = { senderMenuOpen = true }, modifier = Modifier.fillMaxWidth()) {
+                                    Text("From: ${eligibleCollaborators.firstOrNull { it.id == collaborationSenderId }?.name ?: "Choose employee"}")
+                                }
+                                DropdownMenu(expanded = senderMenuOpen, onDismissRequest = { senderMenuOpen = false }) {
+                                    eligibleCollaborators.forEach { employee ->
+                                        DropdownMenuItem(text = { Text(employee.name) }, onClick = {
+                                            collaborationSenderId = employee.id
+                                            if (collaborationRecipientId == employee.id) collaborationRecipientId = eligibleCollaborators.firstOrNull { it.id != employee.id }?.id.orEmpty()
+                                            senderMenuOpen = false
+                                        })
+                                    }
+                                }
+                            }
+                            Box {
+                                OutlinedButton(onClick = { recipientMenuOpen = true }, modifier = Modifier.fillMaxWidth()) {
+                                    Text("To: ${eligibleCollaborators.firstOrNull { it.id == collaborationRecipientId }?.name ?: "Choose colleague"}")
+                                }
+                                DropdownMenu(expanded = recipientMenuOpen, onDismissRequest = { recipientMenuOpen = false }) {
+                                    eligibleCollaborators.filter { it.id != collaborationSenderId }.forEach { employee ->
+                                        DropdownMenuItem(text = { Text(employee.name) }, onClick = {
+                                            collaborationRecipientId = employee.id
+                                            recipientMenuOpen = false
+                                        })
+                                    }
+                                }
+                            }
+                            OutlinedTextField(
+                                value = collaborationObjective,
+                                onValueChange = { collaborationObjective = it.take(4_000) },
+                                label = { Text("What should they collaborate on?") },
+                                minLines = 3,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(
+                            enabled = collaborationSenderId.isNotBlank() && collaborationRecipientId.isNotBlank() &&
+                                collaborationSenderId != collaborationRecipientId && collaborationObjective.isNotBlank(),
+                            onClick = {
+                                onRequestAgentCollaboration(activeConv.id, collaborationSenderId, collaborationRecipientId, collaborationObjective)
+                                showCollaborate = false
+                            }
+                        ) { Text("Start handoff") }
+                    },
+                    dismissButton = { TextButton(onClick = { showCollaborate = false }) { Text("Cancel") } }
+                )
+            }
             if (showMembers) {
                 AlertDialog(
                     onDismissRequest = { showMembers = false },
                     title = { Text("${activeConv.title} · Members") },
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedTextField(
-                                value = renameDraft,
-                                onValueChange = { renameDraft = it },
-                                label = { Text("Conversation name") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            TextButton(
-                                onClick = { onRenameConversation(activeConv.id, renameDraft) },
-                                enabled = renameDraft.isNotBlank() && renameDraft != activeConv.title
-                            ) { Text("Save name") }
+                            if (activeConv.conversationType in setOf("GROUP", "DEPARTMENT", "PROJECT", "TASK")) {
+                                OutlinedTextField(
+                                    value = renameDraft,
+                                    onValueChange = { renameDraft = it },
+                                    label = { Text("Conversation name") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                TextButton(
+                                    onClick = { onRenameConversation(activeConv.id, renameDraft) },
+                                    enabled = renameDraft.isNotBlank() && renameDraft != activeConv.title
+                                ) { Text("Save name") }
+                            }
                             members.filter { it.membershipStatus == "ACTIVE" }.forEach { member ->
                                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                     Column(modifier = Modifier.weight(1f)) {
@@ -268,24 +344,26 @@ fun MessagesScreen(
                                         )
                                         Text(member.memberRole, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                    if (member.participantId != CompanySeeder.OWNER_ID) {
+                                    if (member.participantId != CompanySeeder.OWNER_ID && activeConv.conversationType != "MEETING") {
                                         TextButton(onClick = { onRemoveMember(activeConv.id, member.participantId) }) { Text("Remove") }
                                     }
                                 }
                             }
-                            Box {
-                                TextButton(onClick = { showAddMemberMenu = true }) { Text("Add employee") }
-                                DropdownMenu(expanded = showAddMemberMenu, onDismissRequest = { showAddMemberMenu = false }) {
-                                    employees.filter { employee ->
-                                        employee.status == "ACTIVE" && members.none { it.participantId == employee.id && it.membershipStatus == "ACTIVE" }
-                                    }.forEach { employee ->
-                                        DropdownMenuItem(
-                                            text = { Text(employee.name) },
-                                            onClick = {
-                                                onAddMember(activeConv.id, employee.id)
-                                                showAddMemberMenu = false
-                                            }
-                                        )
+                            if (activeConv.conversationType != "MEETING") {
+                                Box {
+                                    TextButton(onClick = { showAddMemberMenu = true }) { Text("Add employee") }
+                                    DropdownMenu(expanded = showAddMemberMenu, onDismissRequest = { showAddMemberMenu = false }) {
+                                        employees.filter { employee ->
+                                            employee.status == "ACTIVE" && members.none { it.participantId == employee.id && it.membershipStatus == "ACTIVE" }
+                                        }.forEach { employee ->
+                                            DropdownMenuItem(
+                                                text = { Text(employee.name) },
+                                                onClick = {
+                                                    onAddMember(activeConv.id, employee.id)
+                                                    showAddMemberMenu = false
+                                                }
+                                            )
+                                        }
                                     }
                                 }
                             }
