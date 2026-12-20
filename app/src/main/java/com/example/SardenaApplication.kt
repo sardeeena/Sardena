@@ -51,7 +51,7 @@ class SardenaApplication : Application() {
             if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
             val openConversation = Intent(this, MainActivity::class.java).apply {
                 putExtra(MainActivity.EXTRA_CONVERSATION_ID, conversationId)
-                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             }
             val pendingIntent = PendingIntent.getActivity(
                 this, conversationId.hashCode(), openConversation,
