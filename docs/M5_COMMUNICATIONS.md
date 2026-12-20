@@ -37,12 +37,15 @@
 - The Godot bridge remains read-only with respect to Room and execution state.
 - Emergency Stop is re-checked before and after provider-backed QA and between collaboration calls.
 
-## Remaining validation
+## Verification and remaining device validation
 
-- Latest code changes require a fresh CI run against the final PR head; previous passing CI runs do not validate subsequent commits.
-- Run the generated APK on a physical Android device, including Android 13+ notification permission, deep links, SAF providers, external attachment viewers and encrypted backup/restore.
-- Exercise QA with real configured providers: unanimous PASS, one reviewer FAIL, missing verdict, provider timeout, Emergency Stop during review, fewer than two eligible reviewers, and offline-only configuration (which must pause rather than fabricate a pass).
-- Expand large-attachment and interrupted-restore fixtures before claiming complete recovery coverage.
-- Review provider cost/latency with representative task volumes: each automatic QA currently uses a two-agent, two-round collaboration.
+Automated coverage now includes:
+- Room migration and encrypted schema-v6 backup/restore, including conversation membership, reactions and attachment bytes.
+- Attachment MIME/signature allowlisting, unsupported types, invalid signatures and the 20 MB per-file limit.
+- Muted-conversation notification suppression and conversation state persistence.
+- Strict verdict parsing, unanimous acceptance, explicit reviewer FAIL, missing verdict, provider timeout, Emergency Stop during review, offline-only reviewer rejection, and successful QA audit/completion.
+- CI unit, migration and Robolectric Compose tests, Android Lint and Debug APK build (see the latest PR-head Actions run).
 
-The PR remains unmerged pending final CI and device validation.
+A physical Android device is still needed to verify OS-controlled behavior that Robolectric cannot prove: Android 13+ notification permission delivery, actual notification taps/deep-link navigation, third-party SAF document providers, external attachment viewers, and a clean-install encrypted backup restore. These are release/device acceptance checks, not missing source-code implementations.
+
+Before production use, run provider-backed acceptance tests against the intended real model endpoints and measure latency/token cost under representative workloads. Automatic QA currently performs two independent reviewers over two collaboration rounds (four provider responses).
