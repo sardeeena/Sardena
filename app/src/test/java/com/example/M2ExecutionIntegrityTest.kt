@@ -57,7 +57,7 @@ class M2ExecutionIntegrityTest {
                     override suspend fun generate(request: AiRequest, model: AiModelEntity): AiResponse {
                         if (request.userPrompt.contains("AUTOMATIC INDEPENDENT QA ACCEPTANCE GATE", ignoreCase = true)) {
                             return AiResponse.Success(
-                                content = "VERDICT: PASS\\nIndependent test fixture confirms the supplied deliverable meets the seeded acceptance criteria.",
+                                content = "VERDICT: PASS",
                                 modelUsed = model.modelIdentifier,
                                 providerId = entity.id,
                                 providerLabel = entity.name,
