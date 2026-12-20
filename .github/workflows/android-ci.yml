@@ -165,8 +165,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?ANDROID_HOME is not set}}"
+          export PATH="$SDK_DIR/emulator:$SDK_DIR/platform-tools:$SDK_DIR/cmdline-tools/latest/bin:$PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/android-avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           sdkmanager --install "emulator" "system-images;android-35;google_apis;x86_64"
-          echo "no" | avdmanager create avd --force --name sardena-ci --package "system-images;android-35;google_apis;x86_64"
+          echo "no" | avdmanager create avd --force --name sardena-ci --path "$ANDROID_AVD_HOME/sardena-ci.avd" --package "system-images;android-35;google_apis;x86_64"
+          test -f "$ANDROID_AVD_HOME/sardena-ci.ini"
+          emulator -list-avds
 
       - name: Install emulator runtime libraries
         shell: bash
@@ -185,6 +191,8 @@ jobs:
           set -euo pipefail
           SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?ANDROID_HOME is not set}}"
           export PATH="$SDK_DIR/emulator:$SDK_DIR/platform-tools:$SDK_DIR/cmdline-tools/latest/bin:$PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/android-avd"
+          test -f "$ANDROID_AVD_HOME/sardena-ci.ini"
           test -x "$SDK_DIR/emulator/emulator"
           emulator -version
           emulator -avd sardena-ci -port 5554 -no-window -gpu swiftshader_indirect \\
