@@ -19,6 +19,7 @@ class GodotHQActivity : GodotActivity() {
         const val EXTRA_INITIAL_SNAPSHOT = "com.example.godot.INITIAL_SNAPSHOT"
         const val ACTION_SYNC_SNAPSHOT = "com.example.godot.SYNC_SNAPSHOT"
         const val ACTION_SYNC_EVENT = "com.example.godot.SYNC_EVENT"
+        const val ACTION_GODOT_INTENT = "com.example.godot.GODOT_INTENT"
         const val EXTRA_SYNC_PAYLOAD = "com.example.godot.SYNC_PAYLOAD"
     }
 
