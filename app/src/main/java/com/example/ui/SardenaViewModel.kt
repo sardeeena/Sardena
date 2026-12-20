@@ -721,11 +721,15 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
             }.onSuccess {
                 val latest = db.communicationDao().getRecentMessagesInConversation(conversationId, 1).firstOrNull()
                 if (latest != null && latest.senderId != CompanySeeder.OWNER_ID) {
-                    notifyOwnerOfEmployeeReply(conversationId, _uiState.value.employees.firstOrNull { it.id == latest.senderId }
-                        ?: return@onSuccess)
+                    val replyingEmployee = _uiState.value.employees.firstOrNull { it.id == latest.senderId }
+                    if (replyingEmployee != null) notifyOwnerOfEmployeeReply(conversationId, replyingEmployee)
                 }
-                audit("AGENT_COLLABORATION_COMPLETED", "CONVERSATION", conversationId, "Completed an internal handoff between $initiatingEmployeeId and $recipientEmployeeId.")
-                _snackbar.value = "Employee handoff completed. Both agent responses are in the conversation."
+                audit("AGENT_COLLABORATION_COMPLETED", "CONVERSATION", conversationId, "Ran an internal handoff between $initiatingEmployeeId and $recipientEmployeeId.")
+                _snackbar.value = if (latest?.body?.startsWith("[FAILED]") == true) {
+                    "Handoff was sent, but the receiving employee's AI provider failed. Check the conversation."
+                } else {
+                    "Employee handoff completed. Both agent responses are in the conversation."
+                }
             }.onFailure { _snackbar.value = it.message ?: "Agent collaboration failed." }
         }
     }
