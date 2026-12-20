@@ -2041,6 +2041,94 @@ class OrchestrationEngine(
     }
 
     /**
+     * Independent post-completion peer review. This does not change task status:
+     * a human/Owner or the existing validator remains responsible for acceptance.
+     * Reviewers must be active channel members with MSG_SEND and cannot be the
+     * original assignee, preventing self-review from being treated as verification.
+     */
+    suspend fun requestTaskPeerVerification(
+        taskId: String,
+        reviewerEmployeeIds: List<String>
+    ): List<MessageEntity> {
+        val company = db.companyDao().getPrimaryCompany()
+            ?: throw IllegalStateException("Company is not initialized.")
+        require(!company.isPaused) { "Peer verification is paused by Emergency Stop." }
+        val task = db.taskDao().getById(taskId)
+            ?: throw IllegalArgumentException("Task not found.")
+        require(task.companyId == company.id) { "Task belongs to another company." }
+        require(TaskStatus.fromLegacy(task.status) == TaskStatus.COMPLETED) {
+            "Only completed tasks can enter independent peer verification."
+        }
+        val conversation = db.communicationDao().getConversations()
+            .firstOrNull { it.taskId == task.id && it.companyId == company.id }
+            ?: throw IllegalStateException("This task has no discussion channel. Add reviewers to its task channel first.")
+        val reviewers = reviewerEmployeeIds.distinct()
+        require(reviewers.size in 2..24) { "Select between 2 and 24 independent reviewers." }
+        require(task.assigneeId !in reviewers) {
+            "The task assignee cannot independently verify their own work."
+        }
+        val deliverables = db.knowledgeDao().getDeliverablesForTask(task.id)
+        val evidence = deliverables.joinToString("\n") {
+            "- ${it.title} (${it.format}, ${it.sizeBytes} bytes, SHA-256: ${it.sha256}, validation: ${it.validationStatus})"
+        }.ifBlank { "No attached deliverables were recorded." }
+        val objective = """
+            INDEPENDENT TASK ACCEPTANCE REVIEW — Task: ${task.title}
+            Description: ${task.description}
+            Assignee: ${task.assigneeId}
+            Recorded result: ${task.resultSummary}
+            Execution origin: ${task.executionOrigin}
+            Deliverable evidence:
+            $evidence
+
+            Each reviewer must independently decide whether the recorded evidence supports
+            completion. Identify missing artifacts, unsupported claims, risks, reproducibility
+            checks and concrete acceptance tests. Do not infer that a file was opened or a test
+            was executed merely because metadata says so. Explicitly return PASS, FAIL or
+            INSUFFICIENT_EVIDENCE with reasons. Disagreement must remain visible.
+            This review is advisory: do not change task status, approve external actions,
+            or claim that Sardena has verified anything outside the supplied evidence.
+        """.trimIndent()
+        val owner = db.ownerDao().getOwner()
+        return try {
+            val responses = requestTeamCollaboration(conversation.id, reviewers, objective)
+            val passCount = responses.count { it.body.contains("PASS", ignoreCase = true) }
+            val failCount = responses.count { it.body.contains("FAIL", ignoreCase = true) }
+            db.governanceDao().insertAuditLog(
+                AuditLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    companyId = company.id,
+                    actorId = CompanySeeder.OWNER_ID,
+                    actorName = owner?.displayName ?: "Owner",
+                    action = "TASK_PEER_REVIEW_RECORDED",
+                    targetType = "TASK",
+                    targetId = task.id,
+                    details = "Advisory peer review completed by ${reviewers.size} independent reviewers; responses=${responses.size}, PASS mentions=$passCount, FAIL mentions=$failCount. Task status unchanged.",
+                    severity = if (failCount > 0) "WARN" else "INFO",
+                    timestamp = System.currentTimeMillis()
+                )
+            )
+            responses
+        } catch (error: Throwable) {
+            if (error is CancellationException) throw error
+            db.governanceDao().insertAuditLog(
+                AuditLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    companyId = company.id,
+                    actorId = CompanySeeder.OWNER_ID,
+                    actorName = owner?.displayName ?: "Owner",
+                    action = "TASK_PEER_REVIEW_FAILED",
+                    targetType = "TASK",
+                    targetId = task.id,
+                    details = "Independent peer review failed: ${error.message ?: error::class.java.simpleName}. Task status unchanged.",
+                    severity = "ERROR",
+                    timestamp = System.currentTimeMillis()
+                )
+            )
+            throw error
+        }
+    }
+
+    /**
      * Owner-initiated, two-agent consultation inside a shared conversation.
      * Both agents generate their own messages through their configured providers;
      * no external action, task execution, or approval is bypassed.
