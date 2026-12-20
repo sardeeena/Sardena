@@ -2241,7 +2241,7 @@ class OrchestrationEngine(
         val company = db.companyDao().getPrimaryCompany() ?: return false
         if (company.isPaused) return false
         val now = System.currentTimeMillis()
-        try {
+        return try {
             val membership = ConversationMembershipManager(db)
             val channel = membership.createTaskDiscussion(task.id, CompanySeeder.OWNER_ID)
             val possibleAgents = listOf(task.assigneeId, prerequisite.assigneeId)
