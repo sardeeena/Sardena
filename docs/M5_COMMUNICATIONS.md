@@ -10,7 +10,7 @@
 - Messages support reply references, edit timestamps, soft-delete timestamps, pin state and mentioned participant IDs.
 - Owner can create group conversations and scoped department, project and task discussion channels through `ConversationMembershipManager`.
 - Owner can rename managed conversations, add/remove participants, and inspect membership through the Messages participant dialog.
-- Owner can add/remove participants, mark a conversation read, mute it, react, edit/delete their own messages and pin/unpin messages.
+- Owner can add/remove participants, mark a conversation read, mute/unmute and archive/unarchive channels, react, edit/delete their own messages and pin/unpin messages.
 - Direct employee conversations receive normalized Owner/employee membership without resetting existing member preferences.
 - Group delivery is explicit: only active members named using `@Employee Name` or `@employee-id` are routed to the existing agent response pipeline, and only when the employee has `MSG_SEND`.
 - Group message persistence and membership changes use Room transactions.
@@ -34,7 +34,6 @@
 
 ## Remaining validation and polish
 
-- Conversation archive/unarchive and mute preference controls need a complete owner-facing UI.
 - Rich reaction summaries and full-history search need more UI polish.
 - Meeting scheduling remains initiated by the existing meeting command flow; a dedicated calendar/planning interface is outside this M5 slice.
 - Expand migration/backup fixtures for large attachment sets and interrupted restore recovery.
