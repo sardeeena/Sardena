@@ -193,6 +193,9 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
     fun observeMessages(conversationId: String): Flow<List<MessageEntity>> =
         db.communicationDao().observeMessages(conversationId)
 
+    fun observeConversationUnreadCount(conversationId: String): Flow<Int> =
+        db.communicationDao().observeConversationUnreadCount(conversationId, CompanySeeder.OWNER_ID)
+
     fun observeExecutions(taskId: String): Flow<List<TaskExecutionEntity>> =
         db.taskDao().observeExecutionsForTask(taskId)
 
