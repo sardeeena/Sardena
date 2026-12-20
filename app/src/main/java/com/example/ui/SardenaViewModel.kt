@@ -1,6 +1,8 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Intent
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.SardenaApplication
@@ -705,6 +707,40 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
                 _snackbar.value = "Group conversation created."
                 onCreated(conversation.id)
             }.onFailure { _snackbar.value = it.message ?: "Could not create group conversation." }
+        }
+    }
+
+    fun attachFileToConversation(conversation: ConversationEntity, uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                val attachment = fileManager.importConversationAttachment(uri, CompanySeeder.OWNER_ID, conversation.id)
+                db.knowledgeDao().upsertDeliverable(attachment)
+                communicationManager.sendOwnerMessage(
+                    conversation.id,
+                    "Attachment: ${attachment.title}",
+                    attachmentDeliverableId = attachment.id
+                )
+                audit("MESSAGE_ATTACHMENT_ADDED", "CONVERSATION", conversation.id, "Attached ${attachment.fileName} (${attachment.sizeBytes} bytes).")
+            }.onSuccess { _snackbar.value = "Attachment sent." }
+                .onFailure { _snackbar.value = it.message ?: "Could not attach file." }
+        }
+    }
+
+    fun openConversationAttachment(deliverableId: String) {
+        viewModelScope.launch {
+            runCatching {
+                val attachment = db.knowledgeDao().getDeliverable(deliverableId)
+                    ?: throw IllegalArgumentException("Attachment not found.")
+                require(attachment.format == "ATTACHMENT") { "This message does not contain an attachment." }
+                fileManager.readStoredBytes(attachment)
+                val uri = fileManager.getShareUri(attachment)
+                val mime = attachment.validationNotes.substringAfter("MIME:", "application/octet-stream").substringBefore(";")
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, mime)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                app.startActivity(intent)
+            }.onFailure { _snackbar.value = it.message ?: "Could not open attachment." }
         }
     }
 
