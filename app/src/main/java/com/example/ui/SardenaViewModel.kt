@@ -830,10 +830,11 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun endMeeting(meeting: MeetingEntity) {
+    fun endMeeting(meeting: MeetingEntity, ownerSummary: String = meeting.summary) {
         viewModelScope.launch {
-            orchestrator.completeMeeting(meeting)
-            _snackbar.value = "Meeting concluded."
+            runCatching { orchestrator.completeMeeting(meeting, ownerSummary) }
+                .onSuccess { _snackbar.value = "Meeting concluded. Invitation channel updated with the summary." }
+                .onFailure { _snackbar.value = it.message ?: "Could not conclude meeting." }
         }
     }
 
