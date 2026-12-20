@@ -38,6 +38,12 @@ class SardenaGodotPlugin(
         while (pendingEvents.isNotEmpty()) {
             emitSignal("sardena_event", pendingEvents.removeFirst())
         }
+        getActivity()?.let { activity ->
+            activity.sendBroadcast(
+                android.content.Intent(GodotHQActivity.ACTION_GODOT_READY)
+                    .setPackage(activity.packageName)
+            )
+        }
     }
 
     @UsedByGodot
