@@ -27,6 +27,7 @@ var _ambient_walk := false
 var _waypoints: Array[Vector3] = []
 var _seated_pose := false
 var _bubble_revision := 0
+var _is_speaking := false
 var _crowd_positions: Array[Vector3] = []
 
 func configure(avatar: Dictionary, world_pos: Vector3, show_labels: bool) -> void:
@@ -104,10 +105,13 @@ func show_conversation_bubble(sender_name: String, message_body: String, duratio
 	var revision := _bubble_revision
 	var clean_sender := sender_name.strip_edges().left(28)
 	var clean_body := message_body.strip_edges().replace("\n", " ").replace("\r", " ").left(120)
+	_is_speaking = true
 	set_activity_bubble(clean_sender + ": " + clean_body)
 	await get_tree().create_timer(maxf(2.0, duration_seconds)).timeout
-	if is_inside_tree() and revision == _bubble_revision and _activity_bubble != null:
-		_activity_bubble.visible = false
+	if is_inside_tree() and revision == _bubble_revision:
+		_is_speaking = false
+		if _activity_bubble != null:
+			_activity_bubble.visible = false
 
 func face_world_point(target: Vector3) -> void:
 	var direction := target - global_position
@@ -405,7 +409,7 @@ func _process(delta: float) -> void:
 	_skeleton.position.y = 0.0
 
 	if _mouth != null:
-		_mouth.scale.y = 1.0
+		_mouth.scale.y = 0.75 + abs(sin(_anim_time * 8.0)) * 1.8 if _is_speaking else 1.0
 
 	var gait := sin(_anim_time * 7.0) * 0.42
 	if not _waypoints.is_empty() or animation_state == "WALKING":
