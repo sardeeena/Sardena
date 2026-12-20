@@ -433,6 +433,24 @@ interface CommunicationDao {
     @Query("DELETE FROM messages")
     suspend fun clearMessages()
 
+    @Query("SELECT * FROM conversation_members")
+    suspend fun getAllConversationMembers(): List<ConversationMemberEntity>
+
+    @Query("DELETE FROM conversation_members")
+    suspend fun clearConversationMembers()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAllConversationMembers(members: List<ConversationMemberEntity>)
+
+    @Query("SELECT * FROM message_reactions")
+    suspend fun getAllReactions(): List<MessageReactionEntity>
+
+    @Query("DELETE FROM message_reactions")
+    suspend fun clearReactions()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertReactions(reactions: List<MessageReactionEntity>)
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertConversationMembers(members: List<ConversationMemberEntity>)
 
