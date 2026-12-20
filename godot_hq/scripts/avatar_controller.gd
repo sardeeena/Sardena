@@ -17,6 +17,7 @@ var _right_arm: MeshInstance3D = null
 var _aura_ring: MeshInstance3D = null
 var _label: Label3D = null
 var _throttle_accum: float = 0.0
+var _ambient_walk: bool = false
 
 func configure(avatar: Dictionary, world_pos: Vector3, show_labels: bool) -> void:
 	employee_id = str(avatar.get("employeeId", ""))
@@ -32,11 +33,26 @@ func configure(avatar: Dictionary, world_pos: Vector3, show_labels: bool) -> voi
 		_update_visual_state(avatar, show_labels)
 
 func set_target(world_pos: Vector3, new_state: String, new_lod: String) -> void:
+	_ambient_walk = false
 	_target_pos = world_pos
 	animation_state = new_state
 	lod_tier = new_lod
 	_apply_aura_color()
 	_apply_lod_visibility()
+
+## Ambient movement is visual-only and is used exclusively while the domain state is idle.
+## It never changes tasks, employee status, or any persisted Sardena data.
+func set_ambient_target(world_pos: Vector3) -> void:
+	_ambient_walk = true
+	_target_pos = world_pos
+	animation_state = "WALKING"
+	_apply_aura_color()
+
+func finish_ambient_walk() -> void:
+	if _ambient_walk:
+		_ambient_walk = false
+		animation_state = "IDLE"
+		_apply_aura_color()
 
 func _build_mesh(avatar: Dictionary, show_labels: bool) -> void:
 	var accent := Color.from_string(str(avatar.get("avatarColorHex", "#8B6CFF")), Color(0.545, 0.424, 1.0))
@@ -182,7 +198,10 @@ func _process(delta: float) -> void:
 	# Smooth movement when transferring departments or entering meetings
 	var dist := position.distance_to(_target_pos)
 	if dist > 0.05:
-		position = position.lerp(_target_pos, min(1.0, delta * 3.8))
+		position = position.lerp(_target_pos, min(1.0, delta * 2.8))
+		var direction := _target_pos - position
+		if direction.length_squared() > 0.01:
+			rotation.y = lerp_angle(rotation.y, atan2(direction.x, direction.z), min(1.0, delta * 5.0))
 	else:
 		position = _target_pos
 
