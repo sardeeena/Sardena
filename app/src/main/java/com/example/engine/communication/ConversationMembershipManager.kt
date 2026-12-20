@@ -98,6 +98,32 @@ class ConversationMembershipManager(private val db: SardenaDatabase) {
             db.communicationDao().updateMembershipStatus(conversationId, participantId, "REMOVED")
         }
 
+    suspend fun sendOwnerMessage(conversationId: String, body: String, now: Long = System.currentTimeMillis()): MessageEntity =
+        db.withTransaction {
+            require(body.isNotBlank()) { "Message cannot be empty." }
+            require(body.length <= 20_000) { "Message is too long." }
+            val conversation = db.communicationDao().getConversation(conversationId)
+                ?: throw IllegalArgumentException("Conversation not found.")
+            requireActiveMember(conversationId, CompanySeeder.OWNER_ID)
+            val message = MessageEntity(
+                id = "msg-${UUID.randomUUID()}",
+                conversationId = conversationId,
+                senderId = CompanySeeder.OWNER_ID,
+                senderName = db.ownerDao().getOwner()?.displayName ?: "Owner",
+                recipientId = if (conversation.conversationType == "PRIVATE" || conversation.conversationType == "OWNER_CEO")
+                    conversation.participantIdsCsv.split(",").firstOrNull { it != CompanySeeder.OWNER_ID }.orEmpty()
+                else "ALL",
+                messageType = "TEXT",
+                body = body.trim(),
+                timestamp = now,
+                senderRole = "OWNER",
+                threadType = "CHAT"
+            )
+            db.communicationDao().insertMessage(message)
+            db.communicationDao().updateConversationPreview(conversationId, body.trim().take(180), now)
+            message
+        }
+
     suspend fun markRead(conversationId: String, participantId: String, now: Long = System.currentTimeMillis()) =
         db.withTransaction {
             requireActiveMember(conversationId, participantId)
