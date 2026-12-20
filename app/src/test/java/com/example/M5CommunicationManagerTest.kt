@@ -333,7 +333,7 @@ class M5CommunicationManagerTest {
     fun ownerInitiatedCollaborationRunsBothAgentsAndPersistsHandoffThread() = runBlocking {
         val collaborators = db.employeeDao().getAll().filter { employee ->
             employee.status == "ACTIVE" && employee.seniority != "OWNER" &&
-                employee.toolsCsv.split(",").map(String::trim).contains("MSG_SEND")
+                employee.toolsCsv.split(",").map { it.trim() }.contains("MSG_SEND")
         }.take(2)
         assertEquals(2, collaborators.size)
         val channel = manager.createGroup(
