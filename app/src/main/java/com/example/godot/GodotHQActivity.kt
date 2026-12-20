@@ -1,21 +1,64 @@
 package com.example.godot
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Bundle
+import androidx.core.content.ContextCompat
 import org.godotengine.godot.Godot
 import org.godotengine.godot.GodotActivity
 import org.godotengine.godot.plugin.GodotPlugin
 
 /**
- * Dedicated immersive HQ host. Kept in its own Android process so the Godot engine's
- * one-instance-per-process constraint cannot conflict with the Compose application UI.
+ * Dedicated immersive HQ host. Isolated in its own Android process to respect Godot's
+ * one-engine-instance-per-process rule. Receives read-only snapshot/event broadcasts.
  */
 class GodotHQActivity : GodotActivity() {
     companion object {
         const val EXTRA_INITIAL_SNAPSHOT = "com.example.godot.INITIAL_SNAPSHOT"
+        const val ACTION_SYNC_SNAPSHOT = "com.example.godot.SYNC_SNAPSHOT"
+        const val ACTION_SYNC_EVENT = "com.example.godot.SYNC_EVENT"
+        const val EXTRA_SYNC_PAYLOAD = "com.example.godot.SYNC_PAYLOAD"
+    }
+
+    private var godotPlugin: SardenaGodotPlugin? = null
+    private var receiverRegistered = false
+
+    private val officeSyncReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val payload = intent?.getStringExtra(EXTRA_SYNC_PAYLOAD).orEmpty()
+            if (payload.isBlank()) return
+            when (intent?.action) {
+                ACTION_SYNC_SNAPSHOT -> godotPlugin?.dispatchFullSyncJson(payload)
+                ACTION_SYNC_EVENT -> godotPlugin?.dispatchEventJson(payload)
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val filter = IntentFilter().apply {
+            addAction(ACTION_SYNC_SNAPSHOT)
+            addAction(ACTION_SYNC_EVENT)
+        }
+        ContextCompat.registerReceiver(this, officeSyncReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        receiverRegistered = true
     }
 
     override fun getHostPlugins(engine: Godot): Set<GodotPlugin> {
         val snapshot = intent.getStringExtra(EXTRA_INITIAL_SNAPSHOT).orEmpty().ifBlank { "{}" }
-        return setOf(SardenaGodotPlugin(engine, snapshot))
+        val plugin = SardenaGodotPlugin(engine, snapshot)
+        godotPlugin = plugin
+        return setOf(plugin)
+    }
+
+    override fun onDestroy() {
+        if (receiverRegistered) {
+            unregisterReceiver(officeSyncReceiver)
+            receiverRegistered = false
+        }
+        godotPlugin = null
+        super.onDestroy()
     }
 }
