@@ -28,6 +28,7 @@ import com.example.ui.components.StatusBadge
 import com.example.ui.components.formatTimeShort
 import com.example.ui.theme.SardenaTheme
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 @Composable
 fun MessagesScreen(
@@ -38,6 +39,7 @@ fun MessagesScreen(
     employees: List<EmployeeEntity> = emptyList(),
     onCreateGroup: (String, List<String>, (String) -> Unit) -> Unit = { _, _, _ -> },
     onMarkRead: (String) -> Unit = {},
+    observeUnreadCount: (String) -> Flow<Int> = { flowOf(0) },
     onEditMessage: (String, String) -> Unit = { _, _ -> },
     onDeleteMessage: (String) -> Unit = {},
     onPinMessage: (String, Boolean) -> Unit = { _, _ -> },
@@ -236,6 +238,7 @@ fun MessagesScreen(
                 }
             }
             items(filtered, key = { it.id }) { conv ->
+                val unreadCount by observeUnreadCount(conv.id).collectAsStateWithLifecycle(initialValue = 0)
                 Surface(
                     modifier = Modifier.fillMaxWidth().clickable { activeConvId = conv.id },
                     shape = MaterialTheme.shapes.medium,
@@ -245,7 +248,12 @@ fun MessagesScreen(
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(conv.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            StatusBadge(conv.conversationType, SardenaTheme.extended.gold)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                StatusBadge(conv.conversationType, SardenaTheme.extended.gold)
+                                if (unreadCount > 0) {
+                                    Badge { Text(unreadCount.coerceAtMost(99).toString()) }
+                                }
+                            }
                         }
                         Text(conv.lastMessagePreview.ifBlank { "No messages yet" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(formatTimeShort(conv.lastMessageAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
