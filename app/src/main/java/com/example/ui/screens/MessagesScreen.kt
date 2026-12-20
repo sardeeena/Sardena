@@ -61,6 +61,7 @@ fun MessagesScreen(
         var editingMessage by remember { mutableStateOf<MessageEntity?>(null) }
         var editDraft by remember { mutableStateOf("") }
         var deletingMessage by remember { mutableStateOf<MessageEntity?>(null) }
+        var showMentionMenu by remember { mutableStateOf(false) }
 
         Column(modifier = modifier.fillMaxSize()) {
             Surface(
@@ -161,6 +162,23 @@ fun MessagesScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (activeConv.conversationType in setOf("GROUP", "DEPARTMENT", "PROJECT", "TASK")) {
+                        Box {
+                            TextButton(onClick = { showMentionMenu = true }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("@") }
+                            DropdownMenu(expanded = showMentionMenu, onDismissRequest = { showMentionMenu = false }) {
+                                employees.filter { it.status == "ACTIVE" }.forEach { employee ->
+                                    DropdownMenuItem(
+                                        text = { Text(employee.name) },
+                                        onClick = {
+                                            val prefix = if (draft.isBlank() || draft.last().isWhitespace()) "" else " "
+                                            draft += prefix + "@${employee.name} "
+                                            showMentionMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
                     OutlinedTextField(
                         value = draft,
                         onValueChange = { draft = it },
