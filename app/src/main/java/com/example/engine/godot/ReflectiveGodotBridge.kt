@@ -32,7 +32,7 @@ class ReflectiveGodotBridge(
 
     init {
         godotClassPresent = runCatching {
-            Class.forName("org.godotengine.godot.Godot")
+            Class.forName("org.godotengine.godot.Godot", false, context.classLoader)
             true
         }.getOrDefault(false)
 
