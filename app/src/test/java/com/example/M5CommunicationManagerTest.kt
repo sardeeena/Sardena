@@ -186,6 +186,22 @@ class M5CommunicationManagerTest {
     }
 
     @Test
+    fun ownerCanRenameManagedGroupButCannotRenameSystemConversation() = runBlocking {
+        val employee = db.employeeDao().getAll().first { it.seniority != "OWNER" }
+        val group = manager.createGroup(
+            CompanySeeder.DEFAULT_COMPANY_ID,
+            "Original Group",
+            CompanySeeder.OWNER_ID,
+            listOf(employee.id)
+        )
+        manager.renameConversation(group.id, CompanySeeder.OWNER_ID, "Renamed Group")
+        assertEquals("Renamed Group", db.communicationDao().getConversation(group.id)?.title)
+        assertTrue(runCatching {
+            manager.renameConversation("conv-owner-ceo", CompanySeeder.OWNER_ID, "Override CEO")
+        }.isFailure)
+    }
+
+    @Test
     fun ownerCanEditPinAndSoftDeleteOwnMessage() = runBlocking {
         val employee = db.employeeDao().getAll().first { it.seniority != "OWNER" }
         val group = manager.createGroup(
