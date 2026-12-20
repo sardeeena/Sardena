@@ -26,6 +26,7 @@ var _ambient_walk := false
 var _waypoints: Array[Vector3] = []
 var _seated_pose := false
 var _bubble_revision := 0
+var _crowd_positions: Array[Vector3] = []
 
 func configure(avatar: Dictionary, world_pos: Vector3, show_labels: bool) -> void:
 	employee_id = str(avatar.get("employeeId", ""))
@@ -58,6 +59,10 @@ func set_path(points: Array[Vector3], new_state: String, new_lod: String) -> voi
 	_seated_pose = false
 	_apply_aura_color()
 	_apply_lod_visibility()
+
+func set_crowd_positions(positions: Array[Vector3]) -> void:
+	_crowd_positions = positions
+
 
 func set_ambient_target(world_pos: Vector3) -> void:
 	_ambient_walk = true
@@ -345,6 +350,17 @@ func _process(delta: float) -> void:
 	var next_target := _target_pos
 	if not _waypoints.is_empty():
 		next_target = _waypoints[0]
+	# Small local separation steering prevents walking agents from occupying the
+	# same corridor point. The routed AStar path remains the primary movement constraint.
+	if animation_state == "WALKING" and not _crowd_positions.is_empty():
+		var separation := Vector3.ZERO
+		for peer_position in _crowd_positions:
+			var away := position - peer_position
+			var peer_distance := away.length()
+			if peer_distance > 0.01 and peer_distance < 0.95:
+				separation += away.normalized() * (0.95 - peer_distance)
+		if separation.length_squared() > 0.001:
+			next_target += separation.limit_length(0.18)
 	var distance := position.distance_to(next_target)
 	if distance > 0.10:
 		var direction := next_target - position
