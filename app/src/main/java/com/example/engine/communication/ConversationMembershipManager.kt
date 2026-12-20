@@ -129,13 +129,26 @@ class ConversationMembershipManager(private val db: SardenaDatabase) {
             db.communicationDao().updateMembershipStatus(conversationId, participantId, "REMOVED")
         }
 
-    suspend fun sendOwnerMessage(conversationId: String, body: String, now: Long = System.currentTimeMillis()): MessageEntity =
+    suspend fun sendOwnerMessage(
+        conversationId: String,
+        body: String,
+        replyToMessageId: String? = null,
+        mentionedParticipantIds: List<String> = emptyList(),
+        now: Long = System.currentTimeMillis()
+    ): MessageEntity =
         db.withTransaction {
             require(body.isNotBlank()) { "Message cannot be empty." }
             require(body.length <= 20_000) { "Message is too long." }
             val conversation = db.communicationDao().getConversation(conversationId)
                 ?: throw IllegalArgumentException("Conversation not found.")
             requireActiveMember(conversationId, CompanySeeder.OWNER_ID)
+            if (replyToMessageId != null) {
+                val parent = db.communicationDao().getMessage(replyToMessageId)
+                    ?: throw IllegalArgumentException("Reply target not found.")
+                require(parent.conversationId == conversationId) { "Reply target belongs to another conversation." }
+            }
+            val validMentions = mentionedParticipantIds.distinct()
+            validMentions.forEach { requireActiveMember(conversationId, it) }
             val message = MessageEntity(
                 id = "msg-${UUID.randomUUID()}",
                 conversationId = conversationId,
@@ -148,11 +161,46 @@ class ConversationMembershipManager(private val db: SardenaDatabase) {
                 body = body.trim(),
                 timestamp = now,
                 senderRole = "OWNER",
-                threadType = "CHAT"
+                threadType = "CHAT",
+                replyToMessageId = replyToMessageId,
+                mentionedParticipantIdsCsv = validMentions.joinToString(",")
             )
             db.communicationDao().insertMessage(message)
             db.communicationDao().updateConversationPreview(conversationId, body.trim().take(180), now)
             message
+        }
+
+    suspend fun editOwnMessage(messageId: String, actorId: String, newBody: String, now: Long = System.currentTimeMillis()) =
+        db.withTransaction {
+            require(newBody.isNotBlank() && newBody.length <= 20_000) { "Edited message must contain 1–20,000 characters." }
+            val message = db.communicationDao().getMessage(messageId)
+                ?: throw IllegalArgumentException("Message not found.")
+            requireActiveMember(message.conversationId, actorId)
+            require(message.senderId == actorId && message.deletedAt == null) { "Only the message author can edit it." }
+            val changed = db.communicationDao().editMessage(messageId, actorId, newBody.trim(), now)
+            require(changed == 1) { "Message could not be edited." }
+        }
+
+    suspend fun deleteOwnMessage(messageId: String, actorId: String, now: Long = System.currentTimeMillis()) =
+        db.withTransaction {
+            val message = db.communicationDao().getMessage(messageId)
+                ?: throw IllegalArgumentException("Message not found.")
+            requireActiveMember(message.conversationId, actorId)
+            require(message.senderId == actorId) { "Only the message author can delete it." }
+            val changed = db.communicationDao().softDeleteMessage(messageId, actorId, now)
+            require(changed == 1) { "Message could not be deleted." }
+        }
+
+    suspend fun setPinned(messageId: String, actorId: String, pinned: Boolean) =
+        db.withTransaction {
+            val message = db.communicationDao().getMessage(messageId)
+                ?: throw IllegalArgumentException("Message not found.")
+            requireActiveMember(message.conversationId, actorId)
+            require(actorId == CompanySeeder.OWNER_ID || message.senderId == actorId) {
+                "Only the Owner or message author can pin/unpin this message."
+            }
+            require(message.deletedAt == null) { "Deleted messages cannot be pinned." }
+            db.communicationDao().setMessagePinned(messageId, pinned)
         }
 
     suspend fun markRead(conversationId: String, participantId: String, now: Long = System.currentTimeMillis()) =
