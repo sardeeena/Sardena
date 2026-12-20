@@ -115,6 +115,8 @@ class ConversationMembershipManager(private val db: SardenaDatabase) {
                 lastReadAt = now
             )
         )
+        val participants = (conversation.participantIdsCsv.split(",") + employeeId).map { it.trim() }.filter { it.isNotBlank() && it != "ALL" }.distinct()
+        db.communicationDao().upsertConversation(conversation.copy(participantIdsCsv = participants.joinToString(",")))
     }
 
     suspend fun removeParticipant(conversationId: String, actorId: String, participantId: String) =
@@ -124,9 +126,11 @@ class ConversationMembershipManager(private val db: SardenaDatabase) {
             val conversation = db.communicationDao().getConversation(conversationId)
                 ?: throw IllegalArgumentException("Conversation not found.")
             require(conversation.conversationType != "OWNER_CEO") { "The Owner–CEO line is protected." }
-            val member = db.communicationDao().getMember(conversationId, participantId)
+            db.communicationDao().getMember(conversationId, participantId)
                 ?: throw IllegalArgumentException("Participant is not a member.")
             db.communicationDao().updateMembershipStatus(conversationId, participantId, "REMOVED")
+            val remaining = conversation.participantIdsCsv.split(",").map { it.trim() }.filter { it.isNotBlank() && it != participantId }
+            db.communicationDao().upsertConversation(conversation.copy(participantIdsCsv = remaining.joinToString(",")))
         }
 
     suspend fun sendOwnerMessage(
