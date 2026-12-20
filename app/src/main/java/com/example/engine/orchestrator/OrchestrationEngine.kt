@@ -975,7 +975,7 @@ class OrchestrationEngine(
                     ModelUsageEntity(UUID.randomUUID().toString(), task.companyId, model.id, emp.id, response.promptTokensEst, response.completionTokensEst, response.durationMs, true)
                 )
 
-                val peerQa = runAutomaticTaskPeerQa(task, emp, deliv, finalOutput)
+                val peerQa = runAutomaticTaskPeerQa(claimedTask.copy(executionOrigin = origin.name, fallbackUsed = fallbackUsed, fallbackReason = fallbackReason), emp, deliv, finalOutput)
                 if (peerQa.isFailure) {
                     return Result.failure(peerQa.exceptionOrNull() ?: IllegalStateException("Independent QA did not pass."))
                 }
@@ -2172,8 +2172,7 @@ class OrchestrationEngine(
             }
             val finalRound = responses.takeLast(eligible.size)
             val verdicts = finalRound.map { response ->
-                val verdict = Regex("(?im)^\\s*VERDICT\\s*:\\s*(PASS|FAIL|INSUFFICIENT_EVIDENCE)\\b")
-                    .findAll(response.body).lastOrNull()?.groupValues?.get(1)?.uppercase()
+                val verdict = PeerQaVerdictParser.parse(response.body)
                 "${response.senderName}: ${verdict ?: "MISSING_VERDICT"}"
             }
             if (finalRound.size != eligible.size || verdicts.any { !it.endsWith(": PASS") }) {
