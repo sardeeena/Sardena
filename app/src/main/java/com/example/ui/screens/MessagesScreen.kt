@@ -48,6 +48,7 @@ fun MessagesScreen(
 
     val activeConv = conversations.firstOrNull { it.id == activeConvId }
     if (activeConv != null) {
+        LaunchedEffect(activeConv.id) { onMarkRead(activeConv.id) }
         val messages by observeMessages(activeConv.id).collectAsStateWithLifecycle(initialValue = emptyList())
         var draft by remember { mutableStateOf("") }
 
