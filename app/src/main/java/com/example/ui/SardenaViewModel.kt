@@ -707,6 +707,30 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun openDepartmentChannel(departmentId: String, onCreated: (String) -> Unit) {
+        viewModelScope.launch {
+            runCatching { communicationManager.createDepartmentChannel(departmentId, CompanySeeder.OWNER_ID) }
+                .onSuccess { onCreated(it.id) }
+                .onFailure { _snackbar.value = it.message ?: "Could not open department channel." }
+        }
+    }
+
+    fun openProjectChannel(projectId: String, onCreated: (String) -> Unit) {
+        viewModelScope.launch {
+            runCatching { communicationManager.createProjectChannel(projectId, CompanySeeder.OWNER_ID) }
+                .onSuccess { onCreated(it.id) }
+                .onFailure { _snackbar.value = it.message ?: "Could not open project channel." }
+        }
+    }
+
+    fun openTaskDiscussion(taskId: String, onCreated: (String) -> Unit) {
+        viewModelScope.launch {
+            runCatching { communicationManager.createTaskDiscussion(taskId, CompanySeeder.OWNER_ID) }
+                .onSuccess { onCreated(it.id) }
+                .onFailure { _snackbar.value = it.message ?: "Could not open task discussion." }
+        }
+    }
+
     fun createGroupConversation(title: String, participantIds: List<String>, onCreated: (String) -> Unit) {
         viewModelScope.launch {
             runCatching {
