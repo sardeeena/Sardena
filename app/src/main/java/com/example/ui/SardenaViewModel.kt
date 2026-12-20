@@ -642,7 +642,7 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
     // --- Messaging & Meetings ---
     private suspend fun notifyOwnerOfEmployeeReply(conversationId: String, employee: EmployeeEntity) {
         val ownerMembership = db.communicationDao().getMember(conversationId, CompanySeeder.OWNER_ID)
-        if (ownerMembership?.isMuted == true || ownerMembership?.membershipStatus != "ACTIVE") return
+        if (ownerMembership?.isMuted == true || ownerMembership?.isArchived == true || ownerMembership?.membershipStatus != "ACTIVE") return
         val reply = db.communicationDao().getRecentMessagesInConversation(conversationId, 1).firstOrNull()
             ?.takeIf { it.senderId == employee.id } ?: return
         app.showConversationNotification("${employee.name} replied", reply.body, conversationId)
