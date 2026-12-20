@@ -173,6 +173,28 @@ func get_random_walk_point(zone_id: String) -> Vector3:
 	var half_d := float(zone.get_meta("zone_depth", 4.0)) * 0.30
 	return zone.position + Vector3(randf_range(-half_w, half_w), 0.04, randf_range(-half_d, half_d))
 
+func get_workstation_capacity(zone_id: String) -> int:
+	if not _zone_nodes.has(zone_id):
+		return 0
+	var zone: Node3D = _zone_nodes[zone_id]
+	var width := float(zone.get_meta("zone_width", 4.0))
+	return clampi(int(width / 3.0), 1, 5)
+
+
+func get_workstation_world_position(zone_id: String, seat_index: int) -> Vector3:
+	if not _zone_nodes.has(zone_id):
+		return Vector3.ZERO
+	var zone: Node3D = _zone_nodes[zone_id]
+	var width := float(zone.get_meta("zone_width", 4.0))
+	var depth := float(zone.get_meta("zone_depth", 4.0))
+	var count := get_workstation_capacity(zone_id)
+	var spacing := width / float(count + 1)
+	var slot := clampi(seat_index, 0, count - 1)
+	var x := (float(slot) - float(count - 1) * 0.5) * spacing
+	# Chair is positioned in front of the desk, facing the monitor wall.
+	return zone.position + Vector3(x, 0.05, -depth * 0.12 + 1.02)
+
+
 func _make_box(parent: Node3D, size: Vector3, at: Vector3, color: Color, metallic: float = 0.0, emission: bool = false) -> MeshInstance3D:
 	var item := MeshInstance3D.new()
 	var mesh := BoxMesh.new()
