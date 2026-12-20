@@ -1,0 +1,155 @@
+package com.example.engine.communication
+
+import androidx.room.withTransaction
+import com.example.data.db.*
+import java.util.UUID
+
+/**
+ * Transactional membership and group-conversation operations for M5.
+ *
+ * This component deliberately does not execute AI work. The existing
+ * OrchestrationEngine remains the only path for CEO planning and agent execution.
+ */
+class ConversationMembershipManager(private val db: SardenaDatabase) {
+
+    suspend fun createGroup(
+        companyId: String,
+        title: String,
+        ownerId: String,
+        participantIds: List<String>,
+        now: Long = System.currentTimeMillis()
+    ): ConversationEntity = db.withTransaction {
+        require(title.isNotBlank()) { "Conversation title is required." }
+        require(ownerId == CompanySeeder.OWNER_ID) { "Only the Owner can create company group conversations." }
+        val company = db.companyDao().getPrimaryCompany()
+            ?: throw IllegalStateException("Company is not initialized.")
+        require(company.id == companyId) { "Conversation company does not match the active company." }
+
+        val uniqueIds = (participantIds + ownerId).map(String::trim).filter(String::isNotEmpty).distinct()
+        uniqueIds.filter { it != ownerId }.forEach { id ->
+            val employee = db.employeeDao().getById(id)
+                ?: throw IllegalArgumentException("Unknown employee participant: $id")
+            require(employee.companyId == companyId && employee.status == "ACTIVE") {
+                "Employee $id is not an active member of this company."
+            }
+        }
+
+        val conversation = ConversationEntity(
+            id = "conv-group-${UUID.randomUUID()}",
+            companyId = companyId,
+            title = title.trim(),
+            conversationType = "GROUP",
+            participantIdsCsv = uniqueIds.joinToString(","),
+            lastMessagePreview = "Group created",
+            lastMessageAt = now
+        )
+        db.communicationDao().upsertConversation(conversation)
+        db.communicationDao().insertConversationMembers(uniqueIds.map { id ->
+            ConversationMemberEntity(
+                conversationId = conversation.id,
+                participantId = id,
+                participantType = if (id == ownerId) "OWNER" else "EMPLOYEE",
+                memberRole = if (id == ownerId) "OWNER" else "MEMBER",
+                joinedAt = now,
+                lastReadAt = now
+            )
+        })
+        conversation
+    }
+
+    suspend fun addEmployee(
+        conversationId: String,
+        actorId: String,
+        employeeId: String,
+        now: Long = System.currentTimeMillis()
+    ) = db.withTransaction {
+        requireOwner(actorId)
+        val conversation = db.communicationDao().getConversation(conversationId)
+            ?: throw IllegalArgumentException("Conversation not found.")
+        require(conversation.conversationType in setOf("GROUP", "DEPARTMENT", "PROJECT", "TASK")) {
+            "Participants cannot be added to this protected conversation type."
+        }
+        val employee = db.employeeDao().getById(employeeId)
+            ?: throw IllegalArgumentException("Employee not found.")
+        require(employee.companyId == conversation.companyId && employee.status == "ACTIVE") {
+            "Only active employees from this company can join."
+        }
+        db.communicationDao().upsertConversationMember(
+            ConversationMemberEntity(
+                conversationId = conversationId,
+                participantId = employeeId,
+                participantType = "EMPLOYEE",
+                memberRole = "MEMBER",
+                joinedAt = now,
+                lastReadAt = now
+            )
+        )
+    }
+
+    suspend fun removeParticipant(conversationId: String, actorId: String, participantId: String) =
+        db.withTransaction {
+            requireOwner(actorId)
+            require(participantId != CompanySeeder.OWNER_ID) { "The Owner cannot be removed." }
+            val conversation = db.communicationDao().getConversation(conversationId)
+                ?: throw IllegalArgumentException("Conversation not found.")
+            require(conversation.conversationType != "OWNER_CEO") { "The Owner–CEO line is protected." }
+            val member = db.communicationDao().getMember(conversationId, participantId)
+                ?: throw IllegalArgumentException("Participant is not a member.")
+            db.communicationDao().updateMembershipStatus(conversationId, participantId, "REMOVED")
+        }
+
+    suspend fun markRead(conversationId: String, participantId: String, now: Long = System.currentTimeMillis()) =
+        db.withTransaction {
+            requireActiveMember(conversationId, participantId)
+            db.communicationDao().markConversationRead(conversationId, participantId, now)
+        }
+
+    suspend fun setMuted(conversationId: String, participantId: String, muted: Boolean) =
+        db.withTransaction {
+            requireActiveMember(conversationId, participantId)
+            db.communicationDao().setConversationMuted(conversationId, participantId, muted)
+        }
+
+    suspend fun react(messageId: String, participantId: String, reaction: String, now: Long = System.currentTimeMillis()) =
+        db.withTransaction {
+            require(reaction in ALLOWED_REACTIONS) { "Unsupported reaction." }
+            val message = db.communicationDao().getMessage(messageId)
+                ?: throw IllegalArgumentException("Message not found.")
+            requireActiveMember(message.conversationId, participantId)
+            db.communicationDao().insertReaction(MessageReactionEntity(messageId, participantId, reaction, now))
+        }
+
+    suspend fun removeReaction(messageId: String, participantId: String, reaction: String) =
+        db.withTransaction {
+            val message = db.communicationDao().getMessage(messageId)
+                ?: throw IllegalArgumentException("Message not found.")
+            requireActiveMember(message.conversationId, participantId)
+            db.communicationDao().removeReaction(messageId, participantId, reaction)
+        }
+
+    suspend fun unreadCount(conversationId: String, participantId: String): Int {
+        requireActiveMember(conversationId, participantId)
+        return db.communicationDao().getUnreadCount(conversationId, participantId)
+    }
+
+    private suspend fun requireActiveMember(conversationId: String, participantId: String) {
+        val conversation = db.communicationDao().getConversation(conversationId)
+            ?: throw IllegalArgumentException("Conversation not found.")
+        val member = db.communicationDao().getMember(conversationId, participantId)
+        require(member?.membershipStatus == "ACTIVE") { "Participant is not an active conversation member." }
+        if (participantId != CompanySeeder.OWNER_ID) {
+            val employee = db.employeeDao().getById(participantId)
+            require(employee != null && employee.companyId == conversation.companyId && employee.status == "ACTIVE") {
+                "Employee is not active in this company."
+            }
+        }
+    }
+
+    private fun requireOwner(actorId: String) {
+        require(actorId == CompanySeeder.OWNER_ID) { "Owner authorization is required." }
+    }
+
+    companion object {
+        val ALLOWED_REACTIONS = setOf("👍", "❤️", "😂", "🎉", "👀", "🙏")
+    }
+}
