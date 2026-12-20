@@ -7,6 +7,8 @@ import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.UUID
+import android.util.Base64
+import com.example.data.files.DeliverableFileManager
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
@@ -45,7 +47,7 @@ sealed class RestoreResult {
  * Explicitly NEVER exports API keys, Keystore material, or passcodes.
  * Fully backward-compatible with v1 and v2 .sardena backups.
  */
-class BackupManager(private val db: SardenaDatabase) {
+class BackupManager(private val db: SardenaDatabase, private val fileManager: DeliverableFileManager? = null) {
 
     companion object {
         private val MAGIC = "SRDN1".toByteArray(Charsets.US_ASCII)
@@ -270,6 +272,12 @@ class BackupManager(private val db: SardenaDatabase) {
                         put("summary", dl.summary); put("sha256", dl.sha256); put("createdAt", dl.createdAt)
                         put("executionOrigin", dl.executionOrigin); put("validationStatus", dl.validationStatus)
                         put("validationNotes", dl.validationNotes); put("currentVersion", dl.currentVersion)
+                        if (dl.format == "ATTACHMENT") {
+                            val manager = fileManager ?: error("Attachment-aware backup requires the private file manager.")
+                            val mime = dl.validationNotes.substringAfter("MIME:", "application/octet-stream").substringBefore(";")
+                            put("attachmentMimeType", mime)
+                            put("attachmentBytesBase64", Base64.encodeToString(manager.readStoredBytes(dl), Base64.NO_WRAP))
+                        }
                     })
                 }
             })
@@ -783,11 +791,25 @@ class BackupManager(private val db: SardenaDatabase) {
         json.optJSONArray("deliverables")?.let { arr ->
             db.knowledgeDao().upsertDeliverables((0 until arr.length()).map { i ->
                 val o = arr.getJSONObject(i)
-                DeliverableEntity(
+                val format = o.optString("format", "MD")
+                if (format == "ATTACHMENT") {
+                    val manager = fileManager ?: error("Attachment restore requires the private file manager.")
+                    manager.restoreConversationAttachment(
+                        id = o.getString("id"),
+                        title = o.getString("title"),
+                        fileName = o.optString("fileName", "attachment"),
+                        mimeType = o.optString("attachmentMimeType", "application/octet-stream"),
+                        bytes = Base64.decode(o.getString("attachmentBytesBase64"), Base64.DEFAULT),
+                        createdByEmployeeId = o.optString("createdByEmployeeId"),
+                        companyId = o.optString("companyId", companyId),
+                        createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                        expectedSha256 = o.optString("sha256")
+                    )
+                } else DeliverableEntity(
                     id = o.getString("id"),
                     companyId = o.optString("companyId", companyId),
                     title = o.getString("title"),
-                    format = o.optString("format", "MD"),
+                    format = format,
                     fileName = o.optString("fileName"),
                     filePath = o.optString("filePath"),
                     sizeBytes = o.optLong("sizeBytes", 0L),
