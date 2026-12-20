@@ -1831,7 +1831,7 @@ class OrchestrationEngine(
         persistOwnerMessage: Boolean = true,
         replyToMessageId: String? = null,
         senderThreadType: String = "CHAT"
-    ) {
+    ): MessageEntity? {
         require(body.isNotBlank() && body.length <= 20_000) { "Message must contain 1–20,000 characters." }
         if (replyToMessageId != null) {
             val parent = db.communicationDao().getMessage(replyToMessageId)
@@ -1895,15 +1895,14 @@ class OrchestrationEngine(
                 is AiResponse.Failure -> "[FAILED] Provider unreachable (${resp.message}). No silent fallback applied in direct chat."
             }
             val responseAt = System.currentTimeMillis()
-            db.communicationDao().insertMessage(
-                MessageEntity(
-                    UUID.randomUUID().toString(), conversationId, replyByEmployee.id, replyByEmployee.name,
-                    senderId, "TEXT", replyText, timestamp = responseAt,
-                    senderRole = "AI_EMPLOYEE",
-                    threadType = if (senderId == CompanySeeder.OWNER_ID) "CHAT" else "HANDOFF",
-                    replyToMessageId = outboundMessageId ?: replyToMessageId
-                )
+            val responseMessage = MessageEntity(
+                UUID.randomUUID().toString(), conversationId, replyByEmployee.id, replyByEmployee.name,
+                senderId, "TEXT", replyText, timestamp = responseAt,
+                senderRole = "AI_EMPLOYEE",
+                threadType = if (senderId == CompanySeeder.OWNER_ID) "CHAT" else "HANDOFF",
+                replyToMessageId = outboundMessageId ?: replyToMessageId
             )
+            db.communicationDao().insertMessage(responseMessage)
             db.communicationDao().updateConversationPreview(conversationId, replyText.take(90), responseAt)
             val ownerMembership = db.communicationDao().getMember(conversationId, CompanySeeder.OWNER_ID)
             if (ownerMembership?.isMuted != true && ownerMembership?.isArchived != true) {
@@ -1923,7 +1922,9 @@ class OrchestrationEngine(
                 }
             }
             emitOfficeEvent(OfficeEventType.EMPLOYEE_MESSAGE_SENT, replyByEmployee.id, dept?.floorZone ?: "OPEN_PLAN", "Replied in chat", senderId)
+            return responseMessage
         }
+        return null
     }
 
     /**
@@ -1971,7 +1972,7 @@ class OrchestrationEngine(
             Collaboration objective:
             $objective
         """.trimIndent()
-        sendDirectMessage(
+        val handoff = sendDirectMessage(
             conversationId = conversationId,
             senderId = CompanySeeder.OWNER_ID,
             senderName = owner?.displayName ?: "Owner",
@@ -1979,10 +1980,7 @@ class OrchestrationEngine(
             replyByEmployee = initiator,
             persistOwnerMessage = true,
             senderThreadType = "DELEGATION"
-        )
-        val handoff = db.communicationDao().getRecentMessagesInConversation(conversationId, 1).firstOrNull()
-            ?.takeIf { it.senderId == initiator.id }
-            ?: throw IllegalStateException("${initiator.name} did not produce a handoff.")
+        ) ?: throw IllegalStateException("${initiator.name} did not produce a handoff.")
         require(!handoff.body.startsWith("[FAILED]")) {
             "${initiator.name}'s provider failed; no handoff was sent to ${recipient.name}."
         }
