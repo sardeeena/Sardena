@@ -42,7 +42,7 @@ class SardenaApplication : Application() {
         database = SardenaDatabase.getInstance(this)
         securityPrefs = SecurityPreferences(this)
         fileManager = DeliverableFileManager(this)
-        backupManager = BackupManager(database)
+        backupManager = BackupManager(database, fileManager)
         godotBridge = ReflectiveGodotBridge(this)
         godotSyncManager = GodotBridgeSyncManager(godotBridge)
         workScheduler = SardenaWorkScheduler(this)
