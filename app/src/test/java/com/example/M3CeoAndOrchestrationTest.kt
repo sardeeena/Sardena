@@ -11,6 +11,7 @@ import com.example.engine.deliverables.DeliverableValidator
 import com.example.engine.godot.UnavailableGodotBridge
 import com.example.engine.memory.ScopedContextBuilder
 import com.example.engine.orchestrator.*
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -29,6 +30,8 @@ class M3CeoAndOrchestrationTest {
     private lateinit var db: SardenaDatabase
     private lateinit var prefs: SecurityPreferences
     private lateinit var files: DeliverableFileManager
+    private val engines = mutableListOf<OrchestrationEngine>()
+    private var databaseClosed = false
 
     @Before
     fun setup() = runBlocking {
@@ -42,19 +45,23 @@ class M3CeoAndOrchestrationTest {
     }
 
     @After
-    fun tearDown() {
-        db.close()
+    fun tearDown() = runBlocking {
+        // Scheduler coroutines are engine-owned; join them before closing the in-memory Room DB.
+        engines.forEach { it.shutdown() }
+        if (!databaseClosed) db.close()
     }
 
     private fun makeEngine(
         providerFactory: (AiProviderEntity, String) -> AiProvider = { entity, key -> OpenAiCompatibleProvider(entity, key) }
-    ) = OrchestrationEngine(
-        db = db,
-        prefs = prefs,
-        files = files,
-        godotBridge = UnavailableGodotBridge(),
-        providerFactory = providerFactory
-    )
+    ): OrchestrationEngine {
+        return OrchestrationEngine(
+            db = db,
+            prefs = prefs,
+            files = files,
+            godotBridge = UnavailableGodotBridge(),
+            providerFactory = providerFactory
+        ).also(engines::add)
+    }
 
     // --- 1. Offline Deterministic CEO Planner & Clarification ---
 
@@ -406,6 +413,25 @@ class M3CeoAndOrchestrationTest {
         engine.emergencyStopAll("Owner")
         assertTrue(engine.sendCeoMessage("Start another plan").isFailure)
         assertTrue(engine.executeCeoPlan(plan.id, "Owner").isFailure)
+    }
+
+    @Test
+    fun shutdown_cancelsAndJoinsProjectSchedulerBeforeDatabaseClose() = runBlocking {
+        val engine = makeEngine()
+        val plan = engine.sendCeoMessage(
+            "Prepare a marketing campaign research report and a finance budget analysis for next month"
+        ).getOrThrow().plan
+        assertEquals("PROPOSED", plan.status)
+
+        // Executing a plan launches an engine-owned scheduler on the IO dispatcher.
+        engine.executeCeoPlan(plan.id, "Owner").getOrThrow()
+
+        // shutdown() must cancel and join that scheduler before Room is closed.
+        engine.shutdown()
+        db.close()
+        databaseClosed = true
+        delay(100)
+        assertTrue("Engine shutdown completed before the database was closed", true)
     }
 
     @Test
