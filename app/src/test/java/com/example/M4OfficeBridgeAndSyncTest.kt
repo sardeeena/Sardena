@@ -366,4 +366,25 @@ class M4OfficeBridgeAndSyncTest {
         assertTrue(snapshot.avatars.all { it.animationState == AvatarAnimationState.COLLABORATING })
         assertEquals(1, snapshot.collaborationLinks.size)
     }
+
+    @Test
+    fun dynamicOfficeLayoutExpandsRowsForLargeDepartmentHeadcount() {
+        val departments = listOf(
+            dept("d1", "A", "Alpha"),
+            dept("d2", "B", "Beta"),
+            dept("d3", "C", "Gamma"),
+            dept("d4", "D", "Delta")
+        )
+        val employees = (1..10).map { emp("a-$it", "d1") }
+        val snapshot = OfficeStateMapper.buildSnapshot(
+            company = baseCompany(),
+            departments = departments,
+            employees = employees,
+            tasks = emptyList(),
+            meetings = emptyList()
+        )
+        val firstRow = snapshot.zones.first { it.id == "DEPT_D1" }
+        val secondRow = snapshot.zones.first { it.id == "DEPT_D4" }
+        assertTrue(secondRow.gy >= firstRow.gy + firstRow.gh + 0.30f)
+    }
 }
