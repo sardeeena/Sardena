@@ -312,6 +312,34 @@ class M5CommunicationManagerTest {
     }
 
     @Test
+    fun ownerInitiatedCollaborationRunsBothAgentsAndPersistsHandoffThread() = runBlocking {
+        val collaborators = db.employeeDao().getAll().filter { employee ->
+            employee.status == "ACTIVE" && employee.seniority != "OWNER" &&
+                employee.toolsCsv.split(",").map(String::trim).contains("MSG_SEND")
+        }.take(2)
+        assertEquals(2, collaborators.size)
+        val channel = manager.createGroup(
+            CompanySeeder.DEFAULT_COMPANY_ID,
+            "Cross-team Review",
+            CompanySeeder.OWNER_ID,
+            collaborators.map { it.id }
+        )
+        val engine = OrchestrationEngine(
+            db = db, prefs = prefs, files = files, godotBridge = UnavailableGodotBridge()
+        ).also(engines::add)
+        engine.requestAgentCollaboration(
+            channel.id, collaborators[0].id, collaborators[1].id,
+            "Review the launch risks and identify missing evidence."
+        )
+        val messages = db.communicationDao().getRecentMessagesInConversation(channel.id, 20)
+        assertTrue(messages.any { it.senderId == collaborators[0].id && it.threadType == "CHAT" })
+        val handoff = messages.first { it.senderId == collaborators[0].id && it.threadType == "HANDOFF" }
+        val recipientReply = messages.first { it.senderId == collaborators[1].id }
+        assertEquals(handoff.id, recipientReply.replyToMessageId)
+        assertTrue(messages.any { it.senderId == CompanySeeder.OWNER_ID && it.threadType == "DELEGATION" })
+    }
+
+    @Test
     fun nonMemberCannotReactOrMarkConversationRead() = runBlocking {
         val employees = db.employeeDao().getAll().filter { it.seniority != "OWNER" }
         val group = manager.createGroup(
