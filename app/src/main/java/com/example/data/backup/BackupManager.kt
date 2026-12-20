@@ -707,21 +707,24 @@ class BackupManager(private val db: SardenaDatabase) {
 
         if (json.optJSONArray("conversationMembers") == null) {
             // Legacy v1-v4 archives only carried participantIdsCsv.
+            val allEmployees = db.employeeDao().getAll()
             val legacyMembers = db.communicationDao().getConversations().flatMap { conversation ->
-                conversation.participantIdsCsv.split(",")
-                    .map { it.trim() }
-                    .filter { it.isNotBlank() && it != "ALL" }
-                    .distinct()
-                    .map { participantId ->
-                        ConversationMemberEntity(
-                            conversationId = conversation.id,
-                            participantId = participantId,
-                            participantType = if (participantId == CompanySeeder.OWNER_ID) "OWNER" else "EMPLOYEE",
-                            memberRole = if (participantId == CompanySeeder.OWNER_ID) "OWNER" else "MEMBER",
-                            joinedAt = conversation.lastMessageAt,
-                            lastReadAt = 0L
-                        )
-                    }
+                val tokens = conversation.participantIdsCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }.distinct()
+                val participantIds = if ("ALL" in tokens) {
+                    listOf(CompanySeeder.OWNER_ID) + allEmployees
+                        .filter { it.companyId == conversation.companyId && it.status == "ACTIVE" }
+                        .map { it.id }
+                } else tokens
+                participantIds.distinct().map { participantId ->
+                    ConversationMemberEntity(
+                        conversationId = conversation.id,
+                        participantId = participantId,
+                        participantType = if (participantId == CompanySeeder.OWNER_ID) "OWNER" else "EMPLOYEE",
+                        memberRole = if (participantId == CompanySeeder.OWNER_ID) "OWNER" else "MEMBER",
+                        joinedAt = conversation.lastMessageAt,
+                        lastReadAt = 0L
+                    )
+                }
             }
             db.communicationDao().upsertAllConversationMembers(legacyMembers)
         }
