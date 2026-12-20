@@ -20,6 +20,9 @@ var _label: Label3D
 var _throttle_accum := 0.0
 var _ambient_walk := false
 var _base_body_y := 0.0
+var _waypoints: Array[Vector3] = []
+var _activity_bubble: Label3D = null
+var _seated_pose := false
 
 func configure(avatar: Dictionary, world_pos: Vector3, show_labels: bool) -> void:
 	employee_id = str(avatar.get("employeeId", ""))
@@ -33,11 +36,49 @@ func configure(avatar: Dictionary, world_pos: Vector3, show_labels: bool) -> voi
 
 func set_target(world_pos: Vector3, new_state: String, new_lod: String) -> void:
 	_ambient_walk = false
+	_waypoints.clear()
 	_target_pos = world_pos
 	animation_state = new_state
 	lod_tier = new_lod
 	_apply_aura_color()
 	_apply_lod_visibility()
+
+func set_path(points: Array[Vector3], new_state: String, new_lod: String) -> void:
+	_ambient_walk = false
+	_waypoints.clear()
+	for point in points:
+		_waypoints.append(point)
+	_target_pos = points.back() if not points.is_empty() else position
+	animation_state = new_state
+	lod_tier = new_lod
+	_seated_pose = false
+	_apply_aura_color()
+	_apply_lod_visibility()
+
+func set_meeting_pose(activity_text: String, is_presenter: bool) -> void:
+	_seated_pose = not is_presenter
+	animation_state = "PRESENTING" if is_presenter else "ATTENDING_MEETING"
+	set_activity_bubble(activity_text)
+	_apply_aura_color()
+
+func set_activity_bubble(activity_text: String) -> void:
+	if _activity_bubble == null:
+		_activity_bubble = Label3D.new()
+		_activity_bubble.name = "LiveActivityBubble"
+		_activity_bubble.position = Vector3(0.0, 2.38, 0.0)
+		_activity_bubble.font_size = 22
+		_activity_bubble.pixel_size = 0.006
+		_activity_bubble.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		_activity_bubble.outline_size = 8
+		_activity_bubble.modulate = Color(0.96, 0.92, 1.0)
+		add_child(_activity_bubble)
+	_activity_bubble.text = activity_text.left(72)
+	_activity_bubble.visible = lod_tier != "MARKER" and not activity_text.is_empty()
+
+func face_world_point(target: Vector3) -> void:
+	var direction := target - global_position
+	if direction.length_squared() > 0.01:
+		rotation.y = atan2(direction.x, direction.z)
 
 func set_ambient_target(world_pos: Vector3) -> void:
 	_ambient_walk = true
@@ -225,13 +266,19 @@ func _apply_aura_color() -> void:
 	_aura_ring.material_override = mat
 
 func _process(delta: float) -> void:
-	var dist := position.distance_to(_target_pos)
-	if dist > 0.05:
-		var direction := _target_pos - position
-		var speed := 2.2 if animation_state == "WALKING" else 3.2
-		position = position.move_toward(_target_pos, delta * speed)
+	var next_target := _target_pos
+	if not _waypoints.is_empty():
+		next_target = _waypoints[0]
+	var dist := position.distance_to(next_target)
+	if dist > 0.10:
+		var direction := next_target - position
+		var speed := 2.2 if animation_state == "WALKING" else 3.0
+		position = position.move_toward(next_target, delta * speed)
 		if direction.length_squared() > 0.01:
 			rotation.y = lerp_angle(rotation.y, atan2(direction.x, direction.z), minf(1.0, delta * 5.0))
+	elif not _waypoints.is_empty():
+		position = next_target
+		_waypoints.pop_front()
 	else:
 		position = _target_pos
 
@@ -266,10 +313,16 @@ func _process(delta: float) -> void:
 		"THINKING":
 			_head.rotation.y = sin(_anim_time) * 0.25
 			_right_arm.rotation.x = -1.0
-		"TALKING", "COLLABORATING", "ATTENDING_MEETING":
+		"TALKING", "COLLABORATING":
 			_body.position.y = sin(_anim_time * 2.8) * 0.015
 			_left_arm.rotation.x = -0.30 + sin(_anim_time * 4.0) * 0.22
 			_right_arm.rotation.x = -0.30 - sin(_anim_time * 4.0) * 0.22
+		"ATTENDING_MEETING", "SITTING":
+			_body.position.y = -0.16
+			_left_leg.rotation.x = -0.72
+			_right_leg.rotation.x = -0.72
+			_left_arm.rotation.x = -0.48 + sin(_anim_time * 2.4) * 0.10
+			_right_arm.rotation.x = -0.48 - sin(_anim_time * 2.4) * 0.10
 		"PRESENTING":
 			_right_arm.rotation.x = -1.45 + sin(_anim_time * 2.8) * 0.18
 			_left_arm.rotation.x = -0.25
