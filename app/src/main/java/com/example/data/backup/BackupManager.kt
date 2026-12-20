@@ -66,6 +66,8 @@ class BackupManager(private val db: SardenaDatabase) {
         val executions = db.taskDao().getAllExecutions()
         val convs = db.communicationDao().getConversations()
         val msgs = db.communicationDao().getAllMessages()
+        val conversationMembers = db.communicationDao().getAllConversationMembers()
+        val messageReactions = db.communicationDao().getAllReactions()
         val deliverables = db.knowledgeDao().getAllDeliverables()
         val companyMem = db.knowledgeDao().getAllCompanyMemory()
         val deptMem = db.knowledgeDao().getAllDepartmentMemory()
@@ -78,7 +80,7 @@ class BackupManager(private val db: SardenaDatabase) {
         val perfRecords = db.ceoDao().getAllPerformanceRecords()
 
         val root = JSONObject().apply {
-            put("schemaVersion", 4)
+            put("schemaVersion", 5)
             put("exportedAt", System.currentTimeMillis())
             put("company", JSONObject().apply {
                 put("id", company.id); put("name", company.name); put("tagline", company.tagline)
@@ -195,6 +197,31 @@ class BackupManager(private val db: SardenaDatabase) {
                         put("relatedProjectId", m.relatedProjectId ?: JSONObject.NULL)
                         put("attachmentDeliverableId", m.attachmentDeliverableId ?: JSONObject.NULL)
                         put("senderRole", m.senderRole); put("threadType", m.threadType)
+                    })
+                }
+            })
+            put("conversationMembers", JSONArray().apply {
+                conversationMembers.forEach { member ->
+                    put(JSONObject().apply {
+                        put("conversationId", member.conversationId)
+                        put("participantId", member.participantId)
+                        put("participantType", member.participantType)
+                        put("memberRole", member.memberRole)
+                        put("joinedAt", member.joinedAt)
+                        put("lastReadAt", member.lastReadAt)
+                        put("isMuted", member.isMuted)
+                        put("isArchived", member.isArchived)
+                        put("membershipStatus", member.membershipStatus)
+                    })
+                }
+            })
+            put("messageReactions", JSONArray().apply {
+                messageReactions.forEach { reaction ->
+                    put(JSONObject().apply {
+                        put("messageId", reaction.messageId)
+                        put("participantId", reaction.participantId)
+                        put("reaction", reaction.reaction)
+                        put("createdAt", reaction.createdAt)
                     })
                 }
             })
@@ -633,6 +660,37 @@ class BackupManager(private val db: SardenaDatabase) {
                     timestamp = o.optLong("timestamp", System.currentTimeMillis()),
                     senderRole = o.optString("senderRole"),
                     threadType = o.optString("threadType", "CHAT")
+                )
+            })
+        }
+
+        // M5 communication metadata is optional in v1-v4 archives.
+        db.communicationDao().clearConversationMembers()
+        json.optJSONArray("conversationMembers")?.let { arr ->
+            db.communicationDao().upsertAllConversationMembers((0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                ConversationMemberEntity(
+                    conversationId = o.getString("conversationId"),
+                    participantId = o.getString("participantId"),
+                    participantType = o.optString("participantType", "EMPLOYEE"),
+                    memberRole = o.optString("memberRole", "MEMBER"),
+                    joinedAt = o.optLong("joinedAt", System.currentTimeMillis()),
+                    lastReadAt = o.optLong("lastReadAt", 0L),
+                    isMuted = o.optBoolean("isMuted", false),
+                    isArchived = o.optBoolean("isArchived", false),
+                    membershipStatus = o.optString("membershipStatus", "ACTIVE")
+                )
+            })
+        }
+        db.communicationDao().clearReactions()
+        json.optJSONArray("messageReactions")?.let { arr ->
+            db.communicationDao().upsertReactions((0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                MessageReactionEntity(
+                    messageId = o.getString("messageId"),
+                    participantId = o.getString("participantId"),
+                    reaction = o.getString("reaction"),
+                    createdAt = o.optLong("createdAt", System.currentTimeMillis())
                 )
             })
         }
