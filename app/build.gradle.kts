@@ -132,6 +132,10 @@ dependencies {
   implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
+  // Godot 4.8 Android runtime (official Maven Central AAR).
+  implementation("org.godotengine:godot:4.8.0.stable")
+  implementation("androidx.fragment:fragment:1.9.1")
+  implementation("androidx.core:core-splashscreen:1.2.0")
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)
@@ -150,4 +154,21 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
+}
+
+
+// Package the first-party Godot HQ project at the Android assets root. GodotActivity
+// loads project.godot from this directory; no external download or runtime network is used.
+val godotHqAssetsDir = layout.buildDirectory.dir("generated/godotHqAssets")
+tasks.register<Sync>("prepareGodotHQAssets") {
+  from(rootProject.file("godot_hq")) {
+    include("project.godot")
+    include("scenes/**")
+    include("scripts/**")
+  }
+  into(godotHqAssetsDir)
+}
+android.sourceSets.getByName("main").assets.srcDir(godotHqAssetsDir)
+tasks.named("preBuild").configure {
+  dependsOn("prepareGodotHQAssets")
 }
