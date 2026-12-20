@@ -14,6 +14,7 @@ var _follow_node: Node3D = null
 var _camera: Camera3D = null
 var _touch_points: Dictionary = {}
 var _last_pinch_dist: float = 0.0
+var _last_pinch_center: Vector2 = Vector2.ZERO
 var _drag_moved: bool = false
 
 func _ready() -> void:
@@ -66,7 +67,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			if _touch_points.size() == 1 and not _drag_moved:
 				_raycast_select(touch.position)
 			_touch_points.erase(touch.index)
-			_last_pinch_dist = 0.0
+			if _touch_points.size() < 2:
+				_last_pinch_dist = 0.0
+				_last_pinch_center = Vector2.ZERO
 	elif event is InputEventScreenDrag:
 		var drag := event as InputEventScreenDrag
 		_touch_points[drag.index] = drag.position
@@ -76,10 +79,19 @@ func _unhandled_input(event: InputEvent) -> void:
 			pitch = clamp(pitch + drag.relative.y * 0.005, 0.30, 1.35)
 		elif _touch_points.size() >= 2:
 			var pts := _touch_points.values()
-			var d := (pts[0] as Vector2).distance_to(pts[1] as Vector2)
+			var first := pts[0] as Vector2
+			var second := pts[1] as Vector2
+			var d := first.distance_to(second)
+			var center := (first + second) * 0.5
 			if _last_pinch_dist > 0.0:
 				distance = clamp(distance - (d - _last_pinch_dist) * 0.06, 7.0, 56.0)
+				var drag_delta := center - _last_pinch_center
+				var camera_right := _camera.global_transform.basis.x
+				var camera_up := _camera.global_transform.basis.y
+				focus_point -= camera_right * drag_delta.x * distance * 0.0018
+				focus_point += camera_up * drag_delta.y * distance * 0.0018
 			_last_pinch_dist = d
+			_last_pinch_center = center
 
 func _raycast_select(screen_pos: Vector2) -> void:
 	if _camera == null:
