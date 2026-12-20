@@ -430,7 +430,7 @@ interface CommunicationDao {
     @Query("SELECT * FROM messages ORDER BY timestamp DESC LIMIT 150")
     fun observeRecentMessages(): Flow<List<MessageEntity>>
 
-    @Query("SELECT * FROM messages WHERE body LIKE '%' || :query || '%' OR senderName LIKE '%' || :query || '%' ORDER BY timestamp DESC LIMIT 100")
+    @Query("SELECT * FROM messages WHERE deletedAt IS NULL AND (body LIKE '%' || :query || '%' OR senderName LIKE '%' || :query || '%') ORDER BY timestamp DESC LIMIT 100")
     suspend fun searchMessages(query: String): List<MessageEntity>
 
     @Query("SELECT * FROM messages ORDER BY timestamp ASC")
