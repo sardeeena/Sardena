@@ -854,10 +854,13 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun observeMessageReactions(messageId: String): Flow<List<MessageReactionEntity>> =
+        db.communicationDao().observeReactions(messageId)
+
     fun reactToMessage(messageId: String, reaction: String) {
         viewModelScope.launch {
-            runCatching { communicationManager.react(messageId, CompanySeeder.OWNER_ID, reaction) }
-                .onFailure { _snackbar.value = it.message ?: "Could not add reaction." }
+            runCatching { communicationManager.toggleReaction(messageId, CompanySeeder.OWNER_ID, reaction) }
+                .onFailure { _snackbar.value = it.message ?: "Could not update reaction." }
         }
     }
 
