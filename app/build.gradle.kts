@@ -134,6 +134,7 @@ dependencies {
   implementation(libs.okhttp)
   // Godot 4.8 Android runtime (official Maven Central AAR).
   implementation("org.godotengine:godot:4.8.0.stable")
+  implementation(fileTree("libs") { include("*.aar", "*.jar") })
   implementation("androidx.fragment:fragment:1.9.1")
   implementation("androidx.core:core-splashscreen:1.2.0")
   // implementation(libs.play.services.location)
@@ -157,18 +158,13 @@ dependencies {
 }
 
 
-// Package the first-party Godot HQ project at the Android assets root. GodotActivity
-// loads project.godot from this directory; no external download or runtime network is used.
-val godotHqAssetsDir = layout.buildDirectory.dir("generated/godotHqAssets")
-tasks.register<Sync>("prepareGodotHQAssets") {
-  from(rootProject.file("godot_hq")) {
-    include("project.godot")
-    include("scenes/**")
-    include("scripts/**")
+// Require the exported Godot project AAR before Android packaging.
+val godotProjectAar = file("libs/sardena_hq.aar")
+tasks.register("verifyGodotProjectAar") {
+  doLast {
+    if (!godotProjectAar.isFile) {
+      throw GradleException("Missing app/libs/sardena_hq.aar. Export the Godot 4.8 Android AAR before building.")
+    }
   }
-  into(godotHqAssetsDir)
 }
-android.sourceSets.getByName("main").assets.srcDir("build/generated/godotHqAssets")
-tasks.named("preBuild").configure {
-  dependsOn("prepareGodotHQAssets")
-}
+tasks.named("preBuild").configure { dependsOn("verifyGodotProjectAar") }
