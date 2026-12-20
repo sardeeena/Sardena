@@ -14,4 +14,9 @@ internal object PeerQaVerdictParser {
         if (matches.size != 1) return null
         return matches.single().groupValues[1].uppercase()
     }
+
+    fun allReviewersPassed(responses: List<String>, expectedReviewers: Int): Boolean =
+        expectedReviewers in 2..24 &&
+            responses.size == expectedReviewers &&
+            responses.all { parse(it) == "PASS" }
 }
