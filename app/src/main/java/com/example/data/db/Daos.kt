@@ -523,6 +523,9 @@ interface KnowledgeDao {
     @Query("SELECT * FROM deliverables ORDER BY createdAt DESC")
     suspend fun getAllDeliverables(): List<DeliverableEntity>
 
+    @Query("SELECT * FROM deliverables WHERE id = :id LIMIT 1")
+    suspend fun getDeliverable(id: String): DeliverableEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertDeliverable(deliverable: DeliverableEntity)
 
