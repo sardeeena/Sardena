@@ -70,7 +70,7 @@ class DeliverableFileManager(private val context: Context) {
     ): DeliverableEntity {
         require(mimeType.lowercase() in ALLOWED_ATTACHMENT_MIMES) { "Unsupported attachment type." }
         require(bytes.isNotEmpty() && bytes.size <= MAX_ATTACHMENT_BYTES) { "Attachment must be between 1 byte and 20 MB." }
-        validateAttachmentSignature(mimeType.lowercase(), bytes)
+        validateConversationAttachmentPayload(mimeType.lowercase(), bytes)
         val ext = displayName.substringAfterLast('.', "").lowercase().replace(Regex("[^a-z0-9]"), "").take(8)
             .ifBlank { extensionForMime(mimeType) }
         val uniqueBase = "${displayName.substringBeforeLast('.', displayName)}_${UUID.randomUUID().toString().take(8)}"
@@ -123,7 +123,9 @@ class DeliverableFileManager(private val context: Context) {
         else -> "bin"
     }
 
-    private fun validateAttachmentSignature(mime: String, bytes: ByteArray) {
+    fun validateConversationAttachmentPayload(mime: String, bytes: ByteArray) {
+        require(mime in ALLOWED_ATTACHMENT_MIMES) { "Unsupported attachment MIME type." }
+        require(bytes.isNotEmpty() && bytes.size <= MAX_ATTACHMENT_BYTES) { "Attachment must be between 1 byte and 20 MB." }
         when (mime) {
             "application/pdf" -> require(bytes.size >= 5 && bytes.copyOfRange(0, 5).toString(Charsets.US_ASCII) == "%PDF-") { "Invalid PDF file." }
             "image/png" -> require(bytes.size >= 8 && bytes.take(8).map { it.toInt() and 0xff } == listOf(137,80,78,71,13,10,26,10)) { "Invalid PNG file." }
