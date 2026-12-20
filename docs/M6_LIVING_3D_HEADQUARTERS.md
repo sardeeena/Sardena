@@ -8,6 +8,7 @@
 - Walking avatars now smoothly face their travel direction and use the existing procedural walk animation.
 - Busy, collaborating, meeting, waiting, paused, and suspended states remain controlled by the authoritative Room-backed snapshot. Company pause disables ambient roaming.
 - Removed the obstructive bottom Orbit slider bar from the native Virtual HQ screen. Touch gestures remain available for camera movement; a compact zoom control remains without covering the floor.
+- Enriched the native fallback with monitor, chair, and plant details, plus subtle visual-only roaming for idle staff so the currently bundled fallback is not static.
 - Added a regression assertion that the Orbit control is no longer displayed.
 
 ## Honest limitations / release gates
