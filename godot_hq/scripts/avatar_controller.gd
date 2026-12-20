@@ -128,7 +128,7 @@ func _mesh(parent: Node3D, shape: PrimitiveMesh, at: Vector3, mat: Material, sca
 	return node
 
 func _build_humanoid(avatar: Dictionary, show_labels: bool) -> void:
-	var seed_value := abs(employee_id.hash())
+	var seed_value: int = absi(employee_id.hash())
 	var accent := Color.from_string(str(avatar.get("avatarColorHex", "#8B6CFF")), Color(0.545, 0.424, 1.0))
 	var skin_palette := [Color("#E8BFA0"), Color("#C98F6B"), Color("#F0D1B5"), Color("#A96F50"), Color("#D9A783")]
 	var skin: Color = skin_palette[seed_value % skin_palette.size()]
