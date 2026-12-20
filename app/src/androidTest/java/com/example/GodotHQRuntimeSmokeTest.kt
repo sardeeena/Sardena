@@ -47,7 +47,7 @@ class GodotHQRuntimeSmokeTest {
             val launchIntent = Intent(context, GodotHQActivity::class.java).apply {
                 putExtra(
                     GodotHQActivity.EXTRA_INITIAL_SNAPSHOT,
-                    """{"schemaVersion":1,"sequenceNumber":1,"companyName":"Sardena OPS","worldWidth":12.0,"worldHeight":8.0,"zones":[],"avatars":[],"meetings":[],"collaborations":[],"recentMessages":[]}"""
+                    """{"schemaVersion":1,"sequenceNumber":1,"companyId":"co-smoke","companyName":"Sardena OPS","isCompanyPaused":false,"renderMode":"BALANCED","showLabels":true,"worldWidth":12.0,"worldHeight":8.0,"zones":[{"id":"DEPT_d-eng","title":"Engineering","zoneType":"DEPARTMENT","departmentId":"d-eng","gx":0.0,"gy":0.0,"gw":2.9,"gh":2.25,"accentHex":"#8B6CFF","isPaused":false}],"avatars":[{"employeeId":"e1","name":"Agent One","displayName":"Agent One","jobTitle":"Engineer","departmentId":"d-eng","departmentName":"Engineering","seniority":"SPECIALIST","avatarColorHex":"#8B6CFF","avatarInitials":"AO","status":"ACTIVE","animationState":"IDLE","zoneId":"DEPT_d-eng","gx":1.45,"gy":1.3,"activityLabel":"Available","lodTier":"FULL"}],"hierarchyLinks":[],"meetings":[],"collaborations":[],"recentMessages":[{"messageId":"m1","conversationId":"team","senderId":"e1","senderName":"Agent One","participantIds":["e1","e2"],"body":"Testing the immersive office speech bubble.","timestamp":1,"threadType":"CHAT"}]}"""
                 )
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
