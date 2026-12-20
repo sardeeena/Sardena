@@ -651,7 +651,7 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
     fun sendChatMessage(conversation: ConversationEntity, body: String, replyToMessageId: String? = null) {
         viewModelScope.launch {
             if (conversation.conversationType == "GROUP" || conversation.conversationType == "DEPARTMENT" ||
-                conversation.conversationType == "PROJECT" || conversation.conversationType == "TASK") {
+                conversation.conversationType == "PROJECT" || conversation.conversationType == "TASK" || conversation.conversationType == "MEETING") {
                 // Group delivery is opt-in per recipient: only active members explicitly @mentioned
                 // are routed into the existing single-agent response pipeline.
                 val activeMembers = db.communicationDao().getActiveMembers(conversation.id)
