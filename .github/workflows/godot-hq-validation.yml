@@ -35,7 +35,21 @@ jobs:
           echo "/tmp/godot" >> "$GITHUB_PATH"
 
       - name: Import project and parse all scripts
-        run: Godot_v4.8-stable_linux.x86_64 --headless --editor --path godot_hq --quit
+        shell: bash
+        run: |
+          set -euo pipefail
+          Godot_v4.8-stable_linux.x86_64 --headless --editor --path godot_hq --quit 2>&1 | tee /tmp/godot-import.log
+          if grep -E "SCRIPT ERROR:|Parse Error:" /tmp/godot-import.log; then
+            echo "Godot reported GDScript parse errors during import."
+            exit 1
+          fi
 
       - name: Run main scene smoke test
-        run: Godot_v4.8-stable_linux.x86_64 --headless --path godot_hq --quit-after 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          Godot_v4.8-stable_linux.x86_64 --headless --path godot_hq --quit-after 3 2>&1 | tee /tmp/godot-scene.log
+          if grep -E "SCRIPT ERROR:|Parse Error:" /tmp/godot-scene.log; then
+            echo "Godot reported script errors while running the main scene."
+            exit 1
+          fi
