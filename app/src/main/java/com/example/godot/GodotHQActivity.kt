@@ -57,6 +57,7 @@ class GodotHQActivity : GodotActivity() {
         }
         ContextCompat.registerReceiver(this, officeSyncReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         receiverRegistered = true
+        godotRuntimeReady = godotPlugin?.isEngineReady() == true
     }
 
     override fun getHostPlugins(engine: Godot): Set<GodotPlugin> {
