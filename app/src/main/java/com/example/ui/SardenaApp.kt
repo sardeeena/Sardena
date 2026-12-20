@@ -55,7 +55,7 @@ val ALL_DESTINATIONS = listOf(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SardenaApp(viewModel: SardenaViewModel) {
+fun SardenaApp(viewModel: SardenaViewModel, initialConversationId: String? = null) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val officeEvents by viewModel.officeEvents.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -63,8 +63,8 @@ fun SardenaApp(viewModel: SardenaViewModel) {
     val scope = rememberCoroutineScope()
     val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
-    var currentRoute by remember { mutableStateOf("hq") }
-    var activeConversationId by remember { mutableStateOf<String?>(null) }
+    var currentRoute by remember { mutableStateOf(if (initialConversationId == null) "hq" else "messages") }
+    var activeConversationId by remember { mutableStateOf(initialConversationId) }
     var selectedProfileEmployeeId by remember { mutableStateOf<String?>(null) }
     var showNotifications by remember { mutableStateOf(false) }
 
