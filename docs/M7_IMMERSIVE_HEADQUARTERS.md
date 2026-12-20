@@ -29,9 +29,11 @@
 ## Validation and remaining limitations
 - Godot headless import / script parse / main-scene smoke test and Android unit/Robolectric, lint and debug APK build run in CI.
 - Physical Android-device launch, touch, GPU/thermal, memory and lifecycle checks are still required. CI cannot substitute for testing on the owner's device.
-- The character system is articulated procedural geometry, not a high-detail authored skinned character pack.
-- Navigation uses a collision-aware grid approximation; baked NavigationMesh and dynamic crowd avoidance remain future refinements.
-- The bridge now projects the latest 12 delivered, non-deleted messages from employee-only conversations into short-lived avatar speech bubbles. Conversations containing the Owner or any non-employee participant are excluded from the shared 3D scene; full message history remains in Communications.
+- The character system is an original articulated procedural rig with clothing, facial details and message-driven mouth motion. It is not a photorealistic authored skinned character pack or motion-capture set.
+- Navigation uses a collision-aware AStarGrid2D approximation plus local crowd-separation steering; baked NavigationMesh and full physics-based crowd avoidance remain future refinements.
+- The bridge now projects the latest 12 delivered, non-deleted messages from employee-only conversations into short-lived avatar speech bubbles with speech animation. Conversations containing the Owner or any non-employee participant are excluded from the shared 3D scene; full message history remains in Communications.
+- Working agents are routed to generated desk/chair positions and use seated typing, reading and thinking poses. The Android application is initialized only in the main process; the Godot process does not start a second Room/orchestration/WorkManager stack.
+- The Godot export targets ARM64 Android devices and x86_64 Android emulators. Emulator instrumentation waits for the Godot main-loop ready signal, rather than only checking that the Activity opened.
 - CI now runs a dedicated Android emulator smoke test against the exported Godot AAR, in addition to unit tests, lint, APK packaging and Godot headless validation.
 - The export marker is generated only after the Godot AAR passes archive validation; a checked-in marker cannot falsely advertise a successful export.
 - Domain mutation remains exclusively in the Android application layer.
