@@ -299,15 +299,15 @@ class M4OfficeBridgeAndSyncTest {
         assertEquals(blocked.size, sync.stats.value.inboundRejectedCount)
     }
 
-    // 9. Honest ReflectiveGodotBridge fallback in cloud environment without Godot AAR/PCK
+    // 9. Godot 4.8 runtime and HQ project assets are now bundled in the Android build.
     @Test
-    fun reflectiveGodotBridge_honestlyReportsNotBundledInThisEnvironment() {
+    fun reflectiveGodotBridge_reportsBundledRuntimeAndProjectAssets() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val bridge = ReflectiveGodotBridge(ctx)
-        assertEquals(GodotBridgeAvailability.NOT_BUNDLED_IN_BUILD, bridge.availability)
+        assertEquals(GodotBridgeAvailability.READY_AAR_PRESENT, bridge.availability)
         val diag = bridge.diagnostics()
-        assertFalse(diag.godotClassFound)
-        assertFalse(diag.pckAssetFound)
-        assertTrue(diag.detail.contains("fallback", ignoreCase = true))
+        assertTrue(diag.godotClassFound)
+        assertTrue(diag.pckAssetFound)
+        assertTrue(diag.detail.contains("project assets", ignoreCase = true))
     }
 }
