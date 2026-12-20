@@ -714,6 +714,25 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun observeConversationMembers(conversationId: String): Flow<List<ConversationMemberEntity>> =
+        db.communicationDao().observeMembers(conversationId)
+
+    fun addConversationMember(conversationId: String, employeeId: String) {
+        viewModelScope.launch {
+            runCatching { communicationManager.addEmployee(conversationId, CompanySeeder.OWNER_ID, employeeId) }
+                .onSuccess { audit("CONVERSATION_MEMBER_ADDED", "CONVERSATION", conversationId, "Added employee $employeeId.") }
+                .onFailure { _snackbar.value = it.message ?: "Could not add member." }
+        }
+    }
+
+    fun removeConversationMember(conversationId: String, employeeId: String) {
+        viewModelScope.launch {
+            runCatching { communicationManager.removeParticipant(conversationId, CompanySeeder.OWNER_ID, employeeId) }
+                .onSuccess { audit("CONVERSATION_MEMBER_REMOVED", "CONVERSATION", conversationId, "Removed employee $employeeId.") }
+                .onFailure { _snackbar.value = it.message ?: "Could not remove member." }
+        }
+    }
+
     fun reactToMessage(messageId: String, reaction: String) {
         viewModelScope.launch {
             runCatching { communicationManager.react(messageId, CompanySeeder.OWNER_ID, reaction) }
