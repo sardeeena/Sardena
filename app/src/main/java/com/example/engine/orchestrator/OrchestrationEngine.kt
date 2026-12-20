@@ -2059,8 +2059,9 @@ class OrchestrationEngine(
      */
     private suspend fun hasConfiguredExternalMessageProvider(employee: EmployeeEntity): Boolean {
         val model = db.aiRegistryDao().getModel(employee.modelId) ?: return false
+        if (!model.isActive) return false
         val provider = db.aiRegistryDao().getProvider(model.providerId) ?: return false
-        return provider.isEnabled && provider.providerType != "LOCAL_ENGINE"
+        return provider.isEnabled && !provider.providerType.equals("LOCAL_ENGINE", ignoreCase = true)
     }
 
     /**
