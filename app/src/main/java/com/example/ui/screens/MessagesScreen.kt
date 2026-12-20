@@ -23,6 +23,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.db.CompanySeeder
 import com.example.data.db.ConversationEntity
 import com.example.data.db.MessageEntity
+import com.example.data.db.EmployeeEntity
 import com.example.ui.components.StatusBadge
 import com.example.ui.components.formatTimeShort
 import com.example.ui.theme.SardenaTheme
@@ -34,10 +35,16 @@ fun MessagesScreen(
     initialConversationId: String?,
     observeMessages: (String) -> Flow<List<MessageEntity>>,
     onSendMessage: (ConversationEntity, String) -> Unit,
+    employees: List<EmployeeEntity> = emptyList(),
+    onCreateGroup: (String, List<String>, (String) -> Unit) -> Unit = { _, _, _ -> },
+    onMarkRead: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var activeConvId by remember(initialConversationId) { mutableStateOf(initialConversationId) }
     var search by remember { mutableStateOf("") }
+    var showCreateGroup by remember { mutableStateOf(false) }
+    var groupTitle by remember { mutableStateOf("") }
+    var selectedEmployeeIds by remember { mutableStateOf(setOf<String>()) }
 
     val activeConv = conversations.firstOrNull { it.id == activeConvId }
     if (activeConv != null) {
@@ -143,7 +150,10 @@ fun MessagesScreen(
         ) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Internal Messaging", style = MaterialTheme.typography.headlineMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Text("Internal Messaging", style = MaterialTheme.typography.headlineMedium)
+                        Button(onClick = { showCreateGroup = true }) { Text("New group") }
+                    }
                     OutlinedTextField(
                         value = search,
                         onValueChange = { search = it },
@@ -172,5 +182,66 @@ fun MessagesScreen(
                 }
             }
         }
+    }
+    
+    if (showCreateGroup) {
+        AlertDialog(
+            onDismissRequest = { showCreateGroup = false },
+            title = { Text("Create group conversation") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = groupTitle,
+                        onValueChange = { groupTitle = it },
+                        label = { Text("Group name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("Choose active AI employees", style = MaterialTheme.typography.labelLarge)
+                    if (employees.none { it.status == "ACTIVE" }) {
+                        Text("No active employees available.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        LazyColumn(modifier = Modifier.heightIn(max = 260.dp)) {
+                            items(employees.filter { it.status == "ACTIVE" }, key = { it.id }) { employee ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        selectedEmployeeIds = if (employee.id in selectedEmployeeIds)
+                                            selectedEmployeeIds - employee.id else selectedEmployeeIds + employee.id
+                                    }.padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = employee.id in selectedEmployeeIds,
+                                        onCheckedChange = { checked ->
+                                            selectedEmployeeIds = if (checked) selectedEmployeeIds + employee.id else selectedEmployeeIds - employee.id
+                                        }
+                                    )
+                                    Column {
+                                        Text(employee.name, style = MaterialTheme.typography.bodyMedium)
+                                        Text(employee.jobTitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = groupTitle.isNotBlank() && selectedEmployeeIds.isNotEmpty(),
+                    onClick = {
+                        onCreateGroup(groupTitle.trim(), selectedEmployeeIds.toList()) { conversationId ->
+                            activeConvId = conversationId
+                            groupTitle = ""
+                            selectedEmployeeIds = emptySet()
+                            showCreateGroup = false
+                        }
+                    }
+                ) { Text("Create") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreateGroup = false }) { Text("Cancel") }
+            }
+        )
     }
 }
