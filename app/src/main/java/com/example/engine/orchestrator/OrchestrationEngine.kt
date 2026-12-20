@@ -1831,6 +1831,12 @@ class OrchestrationEngine(
         persistOwnerMessage: Boolean = true,
         replyToMessageId: String? = null
     ) {
+        require(body.isNotBlank() && body.length <= 20_000) { "Message must contain 1–20,000 characters." }
+        if (replyToMessageId != null) {
+            val parent = db.communicationDao().getMessage(replyToMessageId)
+                ?: throw IllegalArgumentException("Reply target not found.")
+            require(parent.conversationId == conversationId) { "Reply target belongs to another conversation." }
+        }
         if (replyByEmployee != null) {
             val company = db.companyDao().getPrimaryCompany()
                 ?: throw IllegalStateException("Company is not initialized.")
