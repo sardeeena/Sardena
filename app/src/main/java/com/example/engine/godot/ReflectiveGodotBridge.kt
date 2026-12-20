@@ -4,10 +4,10 @@ import android.content.Context
 import java.lang.reflect.Method
 
 /**
- * Runtime-safe bridge binding for a genuinely bundled Godot 4.x Android AAR + exported .pck.
+ * Runtime-safe bridge binding for a genuinely bundled Godot 4.x Android AAR + project assets.
  *
  * How it works:
- * - Checks at runtime for `org.godotengine.godot.Godot` AND `assets/sardena_hq.pck` (or `godot_hq.pck`).
+ * - Checks at runtime for `org.godotengine.godot.Godot` AND an embedded `project.godot` (or exported PCK).
  * - If BOTH are genuinely present, exposes READY_AAR_PRESENT / ACTIVE and invokes registered
  *   singleton methods on `SardenaGodotPlugin`.
  * - If either is missing (such as this cloud build environment without Godot SDK/NDK), cleanly
