@@ -100,7 +100,7 @@ fun MessagesScreen(
                         Text(activeConv.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(activeConv.conversationType.replace("_", " "), style = MaterialTheme.typography.labelSmall, color = SardenaTheme.extended.gold)
                     }
-                    if (activeConv.conversationType in setOf("GROUP", "DEPARTMENT", "PROJECT", "TASK")) {
+                    if (activeConv.conversationType in setOf("GROUP", "DEPARTMENT", "PROJECT", "TASK", "MEETING")) {
                         TextButton(onClick = { showMembers = true }) { Text("Members") }
                     }
                     TextButton(onClick = onRequestNotificationPermission) { Text("Enable alerts") }
