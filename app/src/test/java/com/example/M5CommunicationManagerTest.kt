@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.db.*
+import com.example.data.backup.BackupManager
 import com.example.engine.communication.ConversationMembershipManager
 import com.example.data.files.DeliverableFileManager
 import com.example.data.prefs.SecurityPreferences
@@ -104,6 +105,48 @@ class M5CommunicationManagerTest {
         assertEquals(1, db.communicationDao().getAllReactions().size)
         manager.markRead(group.id, employee.id, now = 220L)
         assertEquals(0, db.communicationDao().getUnreadCount(group.id, employee.id))
+    }
+
+    @Test
+    fun ownerCanEditPinAndSoftDeleteOwnMessage() = runBlocking {
+        val employee = db.employeeDao().getAll().first { it.seniority != "OWNER" }
+        val group = manager.createGroup(
+            CompanySeeder.DEFAULT_COMPANY_ID,
+            "Message Controls",
+            CompanySeeder.OWNER_ID,
+            listOf(employee.id)
+        )
+        val message = manager.sendOwnerMessage(group.id, "Original text")
+        manager.editOwnMessage(message.id, CompanySeeder.OWNER_ID, "Corrected text")
+        manager.setPinned(message.id, CompanySeeder.OWNER_ID, true)
+        val edited = db.communicationDao().getMessage(message.id)!!
+        assertEquals("Corrected text", edited.body)
+        assertNotNull(edited.editedAt)
+        assertTrue(edited.isPinned)
+        manager.deleteOwnMessage(message.id, CompanySeeder.OWNER_ID)
+        val deleted = db.communicationDao().getMessage(message.id)!!
+        assertNotNull(deleted.deletedAt)
+        assertEquals("", deleted.body)
+    }
+
+    @Test
+    fun encryptedBackupRoundTripPreservesM5MembershipAndReactions() = runBlocking {
+        val employee = db.employeeDao().getAll().first { it.seniority != "OWNER" }
+        val group = manager.createGroup(
+            CompanySeeder.DEFAULT_COMPANY_ID,
+            "Backup Test",
+            CompanySeeder.OWNER_ID,
+            listOf(employee.id)
+        )
+        val message = manager.sendOwnerMessage(group.id, "Preserve this communication")
+        manager.react(message.id, employee.id, "🎉")
+        val backupManager = BackupManager(db)
+        val (archive, _) = backupManager.createEncryptedBackupBytes("secure-test-password")
+        val preview = (backupManager.inspectAndDecrypt(archive, "secure-test-password") as com.example.data.backup.RestoreResult.Success).preview
+        assertEquals(5, preview.schemaVersion)
+        backupManager.applyRestore(preview, "Test Owner")
+        assertTrue(db.communicationDao().getActiveMembers(group.id).any { it.participantId == employee.id })
+        assertTrue(db.communicationDao().getAllReactions().any { it.messageId == message.id && it.reaction == "🎉" })
     }
 
     @Test
