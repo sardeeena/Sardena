@@ -214,7 +214,18 @@ fun VirtualOfficeScreen(
     val avatarScreenCache = remember { mutableStateMapOf<String, Offset>() }
     val zoneCenterCache = remember { mutableStateMapOf<String, Offset>() }
 
+    fun sendGodotCameraCommand(command: String, targetId: String = "") {
+        officeContext.sendBroadcast(
+            Intent(GodotHQActivity.ACTION_CAMERA_COMMAND)
+                .setPackage(officeContext.packageName)
+                .putExtra(GodotHQActivity.EXTRA_SYNC_PAYLOAD, "{}")
+                .putExtra("com.example.godot.CAMERA_ACTION", command)
+                .putExtra("com.example.godot.CAMERA_TARGET", targetId)
+        )
+    }
+
     fun focusOnZone(zoneId: String) {
+        sendGodotCameraCommand("FOCUS_ZONE", zoneId)
         selectedZoneId = zoneId
         followEmployeeId = null
         onFocusZone(zoneId)
@@ -235,6 +246,7 @@ fun VirtualOfficeScreen(
         selectedZoneId = null
         onFollowEmployee(null)
         onResetCamera()
+        sendGodotCameraCommand("RESET")
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -781,6 +793,7 @@ fun VirtualOfficeScreen(
                 val next = if (followEmployeeId == emp.id) null else emp.id
                 followEmployeeId = next
                 onFollowEmployee(next)
+                sendGodotCameraCommand("FOLLOW_EMPLOYEE", next.orEmpty())
                 selectedEmployeeId = null
             },
             onMessage = {
