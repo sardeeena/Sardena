@@ -555,7 +555,7 @@ fun VirtualOfficeScreen(
 
                     // Render live employee avatars strictly from OfficeWorldSnapshot
                     avatarScreenCache.clear()
-                    snapshot.avatars.forEachIndexed { avatarIndex, a ->
+                    snapshot.avatars.forEachIndexed avatarLoop@{ avatarIndex, a ->
                         // Visual-only low-amplitude roaming for available staff in the native fallback.
                         // This does not change the authoritative employee state or assigned zone.
                         val ambient = enable3D && !snapshot.isCompanyPaused && a.animationState == AvatarAnimationState.IDLE
@@ -565,7 +565,7 @@ fun VirtualOfficeScreen(
                         val pt = project(visualGx, visualGy, 0.12f)
                         // Simple frustum culling
                         if (pt.x < -80f || pt.x > size.width + 80f || pt.y < -80f || pt.y > size.height + 80f) {
-                            return@forEachIndexed
+                            return@avatarLoop
                         }
                         avatarScreenCache[a.employeeId] = pt
 
