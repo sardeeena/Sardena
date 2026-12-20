@@ -5,6 +5,10 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.db.*
 import com.example.engine.communication.ConversationMembershipManager
+import com.example.data.files.DeliverableFileManager
+import com.example.data.prefs.SecurityPreferences
+import com.example.engine.godot.UnavailableGodotBridge
+import com.example.engine.orchestrator.OrchestrationEngine
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -19,6 +23,9 @@ import org.robolectric.annotation.Config
 class M5CommunicationManagerTest {
     private lateinit var db: SardenaDatabase
     private lateinit var manager: ConversationMembershipManager
+    private lateinit var prefs: SecurityPreferences
+    private lateinit var files: DeliverableFileManager
+    private val engines = mutableListOf<OrchestrationEngine>()
 
     @Before
     fun setup() = runBlocking {
@@ -27,11 +34,13 @@ class M5CommunicationManagerTest {
             .allowMainThreadQueries()
             .build()
         CompanySeeder.seedIfNeeded(db, "M5 Test Company", "Technology", "Owner")
+        prefs = SecurityPreferences(context)
+        files = DeliverableFileManager(context)
         manager = ConversationMembershipManager(db)
     }
 
     @After
-    fun tearDown() { db.close() }
+    fun tearDown() = runBlocking { engines.forEach { it.shutdown() }; db.close() }
 
     @Test
     fun createGroup_persistsOwnerAndActiveEmployeeMembership() = runBlocking {
@@ -95,6 +104,35 @@ class M5CommunicationManagerTest {
         assertEquals(1, db.communicationDao().getAllReactions().size)
         manager.markRead(group.id, employee.id, now = 220L)
         assertEquals(0, db.communicationDao().getUnreadCount(group.id, employee.id))
+    }
+
+    @Test
+    fun explicitlyAddressedGroupEmployeeProducesPersistedRealAgentReply() = runBlocking {
+        val employee = db.employeeDao().getAll().first { it.seniority != "OWNER" }
+        val group = manager.createGroup(
+            CompanySeeder.DEFAULT_COMPANY_ID,
+            "Agent Collaboration",
+            CompanySeeder.OWNER_ID,
+            listOf(employee.id)
+        )
+        val body = "@${employee.name} please provide a status update."
+        manager.sendOwnerMessage(group.id, body)
+        val engine = OrchestrationEngine(
+            db = db,
+            prefs = prefs,
+            files = files,
+            godotBridge = UnavailableGodotBridge()
+        ).also(engines::add)
+        engine.sendDirectMessage(
+            group.id,
+            CompanySeeder.OWNER_ID,
+            "Owner",
+            body,
+            employee,
+            persistOwnerMessage = false
+        )
+        val messages = db.communicationDao().getRecentMessagesInConversation(group.id, 10)
+        assertTrue(messages.any { it.senderId == employee.id })
     }
 
     @Test
