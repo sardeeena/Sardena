@@ -421,6 +421,9 @@ interface CommunicationDao {
     @Query("UPDATE conversation_members SET isMuted = :muted WHERE conversationId = :conversationId AND participantId = :participantId")
     suspend fun setConversationMuted(conversationId: String, participantId: String, muted: Boolean)
 
+    @Query("UPDATE conversation_members SET isArchived = :archived WHERE conversationId = :conversationId AND participantId = :participantId")
+    suspend fun setConversationArchived(conversationId: String, participantId: String, archived: Boolean): Int
+
     @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY timestamp ASC")
     fun observeMessages(conversationId: String): Flow<List<MessageEntity>>
 
