@@ -254,7 +254,7 @@ func _decorate_zone(root: Node3D, w: float, h: float, zone_type: String, accent:
 		for side in [-1.0, 1.0]:
 			for n in range(3):
 				var px := (float(n) - 1.0) * minf(1.25, w * 0.20)
-				var pz := side * minf(h * 0.31, 1.5)
+				var pz: float = float(side) * minf(h * 0.31, 1.5)
 				_make_box(root, Vector3(0.68, 0.14, 0.62), Vector3(px, 0.50, pz), chair_color)
 				_make_box(root, Vector3(0.68, 0.62, 0.14), Vector3(px, 0.83, pz + side * 0.22), chair_color)
 				_make_box(root, Vector3(0.10, 0.42, 0.10), Vector3(px, 0.25, pz), metal)
