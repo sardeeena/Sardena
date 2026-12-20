@@ -54,6 +54,7 @@ class BackupManager(private val db: SardenaDatabase, private val fileManager: De
         private const val SALT_LEN = 16
         private const val IV_LEN = 12
         private const val ITERATIONS = 100_000
+        private const val MAX_BACKUP_ATTACHMENT_BYTES = 64L * 1024L * 1024L
     }
 
     suspend fun createEncryptedBackupBytes(password: String): Pair<ByteArray, BackupMetadataEntity> {
@@ -80,6 +81,7 @@ class BackupManager(private val db: SardenaDatabase, private val fileManager: De
         val ceoPlanSteps = db.ceoDao().getAllSteps()
         val deliverableVersions = db.ceoDao().getAllVersions()
         val perfRecords = db.ceoDao().getAllPerformanceRecords()
+        var attachmentBytesTotal = 0L
 
         val root = JSONObject().apply {
             put("schemaVersion", 5)
@@ -275,8 +277,13 @@ class BackupManager(private val db: SardenaDatabase, private val fileManager: De
                         if (dl.format == "ATTACHMENT") {
                             val manager = fileManager ?: error("Attachment-aware backup requires the private file manager.")
                             val mime = dl.validationNotes.substringAfter("MIME:", "application/octet-stream").substringBefore(";")
+                            val attachmentBytes = manager.readStoredBytes(dl)
+                            attachmentBytesTotal += attachmentBytes.size
+                            require(attachmentBytesTotal <= MAX_BACKUP_ATTACHMENT_BYTES) {
+                                "Attachments in one backup are limited to 64 MB total."
+                            }
                             put("attachmentMimeType", mime)
-                            put("attachmentBytesBase64", Base64.encodeToString(manager.readStoredBytes(dl), Base64.NO_WRAP))
+                            put("attachmentBytesBase64", Base64.encodeToString(attachmentBytes, Base64.NO_WRAP))
                         }
                     })
                 }
@@ -787,6 +794,7 @@ class BackupManager(private val db: SardenaDatabase, private val fileManager: De
         }
 
         // Deliverables & versions (optional in v1/v2)
+        var restoredAttachmentBytesTotal = 0L
         db.knowledgeDao().clearDeliverables()
         json.optJSONArray("deliverables")?.let { arr ->
             db.knowledgeDao().upsertDeliverables((0 until arr.length()).map { i ->
@@ -794,12 +802,17 @@ class BackupManager(private val db: SardenaDatabase, private val fileManager: De
                 val format = o.optString("format", "MD")
                 if (format == "ATTACHMENT") {
                     val manager = fileManager ?: error("Attachment restore requires the private file manager.")
+                    val attachmentBytes = Base64.decode(o.getString("attachmentBytesBase64"), Base64.DEFAULT)
+                    restoredAttachmentBytesTotal += attachmentBytes.size
+                    require(restoredAttachmentBytesTotal <= MAX_BACKUP_ATTACHMENT_BYTES) {
+                        "Restored attachments exceed the 64 MB backup limit."
+                    }
                     manager.restoreConversationAttachment(
                         id = o.getString("id"),
                         title = o.getString("title"),
                         fileName = o.optString("fileName", "attachment"),
                         mimeType = o.optString("attachmentMimeType", "application/octet-stream"),
-                        bytes = Base64.decode(o.getString("attachmentBytesBase64"), Base64.DEFAULT),
+                        bytes = attachmentBytes,
                         createdByEmployeeId = o.optString("createdByEmployeeId"),
                         companyId = o.optString("companyId", companyId),
                         createdAt = o.optLong("createdAt", System.currentTimeMillis()),
