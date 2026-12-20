@@ -44,6 +44,7 @@ fun MessagesScreen(
     observeMembers: (String) -> Flow<List<ConversationMemberEntity>> = { flowOf(emptyList()) },
     onAddMember: (String, String) -> Unit = { _, _ -> },
     onRemoveMember: (String, String) -> Unit = { _, _ -> },
+    onRenameConversation: (String, String) -> Unit = { _, _ -> },
     onEditMessage: (String, String) -> Unit = { _, _ -> },
     onDeleteMessage: (String) -> Unit = {},
     onPinMessage: (String, Boolean) -> Unit = { _, _ -> },
@@ -68,6 +69,7 @@ fun MessagesScreen(
         var showMentionMenu by remember { mutableStateOf(false) }
         var showMembers by remember { mutableStateOf(false) }
         var showAddMemberMenu by remember { mutableStateOf(false) }
+        var renameDraft by remember(activeConv.id) { mutableStateOf(activeConv.title) }
         val members by observeMembers(activeConv.id).collectAsStateWithLifecycle(initialValue = emptyList())
 
         Column(modifier = modifier.fillMaxSize()) {
@@ -218,6 +220,17 @@ fun MessagesScreen(
                     title = { Text("${activeConv.title} · Members") },
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedTextField(
+                                value = renameDraft,
+                                onValueChange = { renameDraft = it },
+                                label = { Text("Conversation name") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            TextButton(
+                                onClick = { onRenameConversation(activeConv.id, renameDraft) },
+                                enabled = renameDraft.isNotBlank() && renameDraft != activeConv.title
+                            ) { Text("Save name") }
                             members.filter { it.membershipStatus == "ACTIVE" }.forEach { member ->
                                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                     Column(modifier = Modifier.weight(1f)) {
