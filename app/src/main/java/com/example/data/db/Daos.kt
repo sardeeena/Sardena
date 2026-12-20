@@ -502,6 +502,9 @@ interface CommunicationDao {
     @Query("SELECT * FROM message_reactions WHERE messageId = :messageId ORDER BY createdAt")
     fun observeReactions(messageId: String): Flow<List<MessageReactionEntity>>
 
+    @Query("SELECT * FROM message_reactions WHERE messageId = :messageId AND participantId = :participantId AND reaction = :reaction LIMIT 1")
+    suspend fun getReaction(messageId: String, participantId: String, reaction: String): MessageReactionEntity?
+
     @Query("DELETE FROM message_reactions WHERE messageId = :messageId AND participantId = :participantId AND reaction = :reaction")
     suspend fun removeReaction(messageId: String, participantId: String, reaction: String)
 
