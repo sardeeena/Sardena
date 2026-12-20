@@ -29,5 +29,7 @@
 - Physical Android-device launch, touch, GPU/thermal, memory and lifecycle checks are still required. CI cannot substitute for testing on the owner's device.
 - The character system is articulated procedural geometry, not a high-detail authored skinned character pack.
 - Navigation uses a collision-aware grid approximation; baked NavigationMesh and dynamic crowd avoidance remain future refinements.
-- The current bridge streams Room-backed office snapshots and office events. It does not yet stream full persisted chat-message bodies into speech bubbles; actual chat remains available in the Communications UI.
+- The bridge now projects the latest 12 delivered, non-deleted messages from employee-only conversations into short-lived avatar speech bubbles. Conversations containing the Owner or any non-employee participant are excluded from the shared 3D scene; full message history remains in Communications.
+- CI now runs a dedicated Android emulator smoke test against the exported Godot AAR, in addition to unit tests, lint, APK packaging and Godot headless validation.
+- The export marker is generated only after the Godot AAR passes archive validation; a checked-in marker cannot falsely advertise a successful export.
 - Domain mutation remains exclusively in the Android application layer.
