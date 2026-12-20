@@ -738,6 +738,32 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun requestTeamCollaboration(
+        conversationId: String,
+        participantEmployeeIds: List<String>,
+        objective: String
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                orchestrator.requestTeamCollaboration(conversationId, participantEmployeeIds, objective)
+            }.onSuccess { responses ->
+                responses.map { it.senderId }.distinct().forEach { employeeId ->
+                    val employee = _uiState.value.employees.firstOrNull { it.id == employeeId }
+                    if (employee != null) notifyOwnerOfEmployeeReply(conversationId, employee)
+                }
+                audit(
+                    "TEAM_COLLABORATION_COMPLETED",
+                    "CONVERSATION",
+                    conversationId,
+                    "Completed a two-round quality review with ${participantEmployeeIds.size} agents and ${responses.size} responses."
+                )
+                _snackbar.value = "Team review completed: ${participantEmployeeIds.size} agents, ${responses.size} responses. Check the discussion for findings and disagreements."
+            }.onFailure {
+                _snackbar.value = it.message ?: "Team collaboration failed; review the conversation for completed responses."
+            }
+        }
+    }
+
     fun openDepartmentChannel(departmentId: String, onCreated: (String) -> Unit) {
         viewModelScope.launch {
             runCatching { communicationManager.createDepartmentChannel(departmentId, CompanySeeder.OWNER_ID) }
