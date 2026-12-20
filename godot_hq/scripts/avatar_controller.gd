@@ -87,6 +87,8 @@ func set_meeting_pose(activity_text: String, is_presenter: bool) -> void:
 	_apply_aura_color()
 
 func set_activity_bubble(activity_text: String) -> void:
+	_bubble_revision += 1
+	_is_speaking = false
 	if _activity_bubble == null:
 		_activity_bubble = Label3D.new()
 		_activity_bubble.name = "LiveActivityBubble"
@@ -101,12 +103,11 @@ func set_activity_bubble(activity_text: String) -> void:
 	_activity_bubble.visible = lod_tier != "MARKER" and not activity_text.is_empty()
 
 func show_conversation_bubble(sender_name: String, message_body: String, duration_seconds := 8.0) -> void:
-	_bubble_revision += 1
-	var revision := _bubble_revision
 	var clean_sender := sender_name.strip_edges().left(28)
 	var clean_body := message_body.strip_edges().replace("\n", " ").replace("\r", " ").left(120)
-	_is_speaking = true
 	set_activity_bubble(clean_sender + ": " + clean_body)
+	var revision := _bubble_revision
+	_is_speaking = true
 	await get_tree().create_timer(maxf(2.0, duration_seconds)).timeout
 	if is_inside_tree() and revision == _bubble_revision:
 		_is_speaking = false
