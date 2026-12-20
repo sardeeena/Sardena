@@ -176,6 +176,9 @@ class M5CommunicationManagerTest {
         )
         val messages = db.communicationDao().getRecentMessagesInConversation(group.id, 10)
         assertTrue(messages.any { it.senderId == employee.id })
+        assertTrue(db.governanceDao().observeNotifications().let { flow ->
+            kotlinx.coroutines.flow.first(flow).any { it.category == "MESSAGE" && it.relatedId == group.id }
+        })
     }
 
     @Test
