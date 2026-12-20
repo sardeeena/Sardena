@@ -394,6 +394,18 @@ interface CommunicationDao {
     @Query("DELETE FROM conversations")
     suspend fun clearConversations()
 
+    @Query("UPDATE messages SET body = :body, editedAt = :editedAt WHERE id = :messageId AND senderId = :senderId AND deletedAt IS NULL")
+    suspend fun editMessage(messageId: String, senderId: String, body: String, editedAt: Long): Int
+
+    @Query("UPDATE messages SET body = '', deletedAt = :deletedAt WHERE id = :messageId AND senderId = :senderId AND deletedAt IS NULL")
+    suspend fun softDeleteMessage(messageId: String, senderId: String, deletedAt: Long): Int
+
+    @Query("UPDATE messages SET isPinned = :pinned WHERE id = :messageId")
+    suspend fun setMessagePinned(messageId: String, pinned: Boolean)
+
+    @Query("SELECT * FROM messages WHERE conversationId = :conversationId AND deletedAt IS NULL ORDER BY timestamp ASC")
+    fun observeVisibleMessages(conversationId: String): Flow<List<MessageEntity>>
+
     @Query("SELECT * FROM messages WHERE id = :messageId LIMIT 1")
     suspend fun getMessage(messageId: String): MessageEntity?
 
