@@ -62,6 +62,13 @@ class SardenaGodotPlugin(
         if (engineReady) emitSignal("sardena_full_sync", snapshotJson) else pendingSnapshot = snapshotJson
     }
 
+    fun dispatchCameraCommand(command: String, targetId: String = "") {
+        val allowed = setOf("RESET", "FOCUS_ZONE", "FOLLOW_EMPLOYEE")
+        val normalized = command.trim().uppercase()
+        if (normalized !in allowed) return
+        if (engineReady) emitSignal("sardena_camera_command", normalized, targetId.take(128))
+    }
+
     fun dispatchEventJson(eventJson: String) {
         if (engineReady) {
             emitSignal("sardena_event", eventJson)
