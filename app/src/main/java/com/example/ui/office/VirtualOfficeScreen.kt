@@ -565,7 +565,7 @@ fun VirtualOfficeScreen(
                         val pt = project(visualGx, visualGy, 0.12f)
                         // Simple frustum culling
                         if (pt.x < -80f || pt.x > size.width + 80f || pt.y < -80f || pt.y > size.height + 80f) {
-                            return@forEach
+                            return@forEachIndexed
                         }
                         avatarScreenCache[a.employeeId] = pt
 
