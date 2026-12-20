@@ -18,7 +18,7 @@ jobs:
   verify:
     name: Test, Lint & Build Debug APK
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
 
     steps:
       - name: Checkout repository
@@ -178,8 +178,8 @@ jobs:
       - name: Run Godot HQ host on a headless Android emulator
         shell: bash
         env:
-          # GitHub-hosted Linux runners may not expose KVM. TCG is slower but
-          # permits a real instrumentation run without skipping the emulator test.
+          # GitHub-hosted Linux runners may not expose KVM. TCG permits a real
+          # instrumentation run, but needs bounded ADB calls and a generous boot window.
           ANDROID_I_WANT_MY_TCG: "yes"
         run: |
           set -euo pipefail
@@ -187,8 +187,9 @@ jobs:
           export PATH="$SDK_DIR/emulator:$SDK_DIR/platform-tools:$SDK_DIR/cmdline-tools/latest/bin:$PATH"
           test -x "$SDK_DIR/emulator/emulator"
           emulator -version
-          emulator -avd sardena-ci -port 5554 -no-window -gpu swiftshader_indirect \
-            -no-snapshot -noaudio -no-boot-anim -accel off > "$RUNNER_TEMP/sardena-emulator.log" 2>&1 &
+          emulator -avd sardena-ci -port 5554 -no-window -gpu swiftshader_indirect \\
+            -no-snapshot-load -no-snapshot-save -wipe-data -noaudio -no-boot-anim \\
+            -accel off -memory 2048 -cores 2 > "$RUNNER_TEMP/sardena-emulator.log" 2>&1 &
           EMULATOR_PID=$!
           cleanup() {
             adb -s emulator-5554 emu kill >/dev/null 2>&1 || true
@@ -196,21 +197,38 @@ jobs:
           }
           trap cleanup EXIT
           adb start-server
-          adb -s emulator-5554 wait-for-device
-          boot_deadline=$((SECONDS + 900))
-          until [ "$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do
-            if [ "$SECONDS" -ge "$boot_deadline" ]; then
+          device_deadline=$((SECONDS + 180))
+          until adb devices | grep -q '^emulator-5554[[:space:]]'; do
+            if [ "$SECONDS" -ge "$device_deadline" ] || ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
               cat "$RUNNER_TEMP/sardena-emulator.log"
-              echo "Android emulator did not finish booting within 15 minutes."
+              echo "Android emulator did not register with ADB."
               exit 1
             fi
+            sleep 5
+          done
+          boot_deadline=$((SECONDS + 1500))
+          boot_complete=false
+          while [ "$SECONDS" -lt "$boot_deadline" ]; do
             if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
               cat "$RUNNER_TEMP/sardena-emulator.log"
               echo "Android emulator process exited before boot completed."
               exit 1
             fi
-            sleep 5
+            boot_state="$(timeout 25s adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\\r' || true)"
+            if [ "$boot_state" = "1" ]; then
+              boot_complete=true
+              break
+            fi
+            sleep 10
           done
+          if [ "$boot_complete" != true ]; then
+            echo "Android emulator did not finish booting within 25 minutes."
+            echo "--- Emulator log (last 250 lines) ---"
+            tail -n 250 "$RUNNER_TEMP/sardena-emulator.log" || true
+            echo "--- ADB device state ---"
+            adb devices -l || true
+            exit 1
+          fi
           adb -s emulator-5554 shell settings put global window_animation_scale 0 || true
           adb -s emulator-5554 shell settings put global transition_animation_scale 0 || true
           adb -s emulator-5554 shell settings put global animator_duration_scale 0 || true
