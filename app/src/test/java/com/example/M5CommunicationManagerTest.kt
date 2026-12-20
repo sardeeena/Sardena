@@ -186,6 +186,24 @@ class M5CommunicationManagerTest {
     }
 
     @Test
+    fun ownerMuteAndArchivePreferencesPersistPerConversation() = runBlocking {
+        val employee = db.employeeDao().getAll().first { it.seniority != "OWNER" }
+        val group = manager.createGroup(
+            CompanySeeder.DEFAULT_COMPANY_ID, "Preferences", CompanySeeder.OWNER_ID, listOf(employee.id)
+        )
+        manager.setMuted(group.id, CompanySeeder.OWNER_ID, true)
+        manager.setArchived(group.id, CompanySeeder.OWNER_ID, true)
+        val member = db.communicationDao().getMember(group.id, CompanySeeder.OWNER_ID)!!
+        assertTrue(member.isMuted)
+        assertTrue(member.isArchived)
+        manager.setMuted(group.id, CompanySeeder.OWNER_ID, false)
+        manager.setArchived(group.id, CompanySeeder.OWNER_ID, false)
+        val restored = db.communicationDao().getMember(group.id, CompanySeeder.OWNER_ID)!!
+        assertFalse(restored.isMuted)
+        assertFalse(restored.isArchived)
+    }
+
+    @Test
     fun ownerCanRenameManagedGroupButCannotRenameSystemConversation() = runBlocking {
         val employee = db.employeeDao().getAll().first { it.seniority != "OWNER" }
         val group = manager.createGroup(
