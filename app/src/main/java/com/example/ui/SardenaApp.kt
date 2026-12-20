@@ -1,6 +1,10 @@
 package com.example.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.Manifest
+import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
@@ -57,6 +61,7 @@ fun SardenaApp(viewModel: SardenaViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     var currentRoute by remember { mutableStateOf("hq") }
     var activeConversationId by remember { mutableStateOf<String?>(null) }
@@ -350,7 +355,12 @@ fun SardenaApp(viewModel: SardenaViewModel) {
                         onEditMessage = viewModel::editChatMessage,
                         onDeleteMessage = viewModel::deleteChatMessage,
                         onPinMessage = viewModel::pinChatMessage,
-                        onReact = viewModel::reactToMessage
+                        onReact = viewModel::reactToMessage,
+                        onAttachFile = viewModel::attachFileToConversation,
+                        onOpenAttachment = viewModel::openConversationAttachment,
+                        onRequestNotificationPermission = {
+                            if (Build.VERSION.SDK_INT >= 33) notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
                     )
                     "reports" -> ReportsDeliverablesScreen(
                         deliverables = state.deliverables,
