@@ -348,6 +348,20 @@ class ConversationMembershipManager(private val db: SardenaDatabase) {
             db.communicationDao().insertReaction(MessageReactionEntity(messageId, participantId, reaction, now))
         }
 
+    suspend fun toggleReaction(messageId: String, participantId: String, reaction: String) =
+        db.withTransaction {
+            require(reaction in ALLOWED_REACTIONS) { "Unsupported reaction." }
+            val message = db.communicationDao().getMessage(messageId)
+                ?: throw IllegalArgumentException("Message not found.")
+            requireActiveMember(message.conversationId, participantId)
+            val existing = db.communicationDao().getReaction(messageId, participantId, reaction)
+            if (existing == null) {
+                db.communicationDao().insertReaction(MessageReactionEntity(messageId, participantId, reaction))
+            } else {
+                db.communicationDao().removeReaction(messageId, participantId, reaction)
+            }
+        }
+
     suspend fun removeReaction(messageId: String, participantId: String, reaction: String) =
         db.withTransaction {
             val message = db.communicationDao().getMessage(messageId)
