@@ -310,4 +310,59 @@ class M4OfficeBridgeAndSyncTest {
         assertTrue(diag.pckAssetFound)
         assertTrue(diag.detail.contains("exported HQ archive", ignoreCase = true))
     }
+
+    @Test
+    fun officeSnapshot_projectsOnlyDeliveredEmployeeToEmployeeMessages() {
+        val engineering = dept("d-eng", "ENG", "Engineering")
+        val employees = listOf(emp("e1", "d-eng", "Agent One"), emp("e2", "d-eng", "Agent Two"))
+        val conversations = listOf(
+            ConversationEntity("team", "co-1", "Team", "GROUP", participantIdsCsv = "e1,e2"),
+            ConversationEntity("owner-chat", "co-1", "Private", "DIRECT", participantIdsCsv = "e1,owner")
+        )
+        val messages = listOf(
+            MessageEntity("m1", "team", "e1", "Agent One", "", "TEXT", "Reviewed the new implementation.", deliveryStatus = "DELIVERED", timestamp = 10L),
+            MessageEntity("m2", "owner-chat", "e1", "Agent One", "owner", "TEXT", "Private owner update.", deliveryStatus = "DELIVERED", timestamp = 11L),
+            MessageEntity("m3", "team", "e2", "Agent Two", "e1", "TEXT", "This deleted content must stay hidden.", deliveryStatus = "DELIVERED", timestamp = 12L, deletedAt = 13L),
+            MessageEntity("m4", "team", "e2", "Agent Two", "e1", "TEXT", "Not delivered yet.", deliveryStatus = "PENDING", timestamp = 14L)
+        )
+
+        val snapshot = OfficeStateMapper.buildSnapshot(
+            company = baseCompany(),
+            departments = listOf(engineering),
+            employees = employees,
+            tasks = emptyList(),
+            meetings = emptyList(),
+            conversations = conversations,
+            recentMessages = messages
+        )
+
+        assertEquals(1, snapshot.recentConversationMessages.size)
+        val visible = snapshot.recentConversationMessages.single()
+        assertEquals("m1", visible.messageId)
+        assertEquals(listOf("e1", "e2"), visible.participantIds)
+        assertEquals("Reviewed the new implementation.", visible.body)
+        val wire = org.json.JSONObject(snapshot.toSnapshotJson())
+            .getJSONArray("recentMessages")
+        assertEquals(1, wire.length())
+        assertEquals("m1", wire.getJSONObject(0).getString("messageId"))
+    }
+
+    @Test
+    fun officeSnapshot_sharedProjectWorkIsMappedAsCollaboration() {
+        val engineering = dept("d-eng", "ENG", "Engineering")
+        val employees = listOf(emp("e1", "d-eng"), emp("e2", "d-eng"))
+        val sharedTasks = listOf(
+            TaskEntity("shared-1", "co-1", "project-1", "d-eng", "Build service", "", "o", "e1", status = TaskStatus.IN_PROGRESS.name),
+            TaskEntity("shared-2", "co-1", "project-1", "d-eng", "Test service", "", "o", "e2", status = TaskStatus.IN_PROGRESS.name)
+        )
+        val snapshot = OfficeStateMapper.buildSnapshot(
+            company = baseCompany(),
+            departments = listOf(engineering),
+            employees = employees,
+            tasks = sharedTasks,
+            meetings = emptyList()
+        )
+        assertTrue(snapshot.avatars.all { it.animationState == AvatarAnimationState.COLLABORATING })
+        assertEquals(1, snapshot.collaborationLinks.size)
+    }
 }
