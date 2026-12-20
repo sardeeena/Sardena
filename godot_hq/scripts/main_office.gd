@@ -19,6 +19,7 @@ var _ambient_until: Dictionary = {}
 var _company_paused := false
 var _meeting_by_employee: Dictionary = {}
 var _collaboration_links: Array = []
+var _seen_conversation_message_ids: Array[String] = []
 
 func _ready() -> void:
 	_setup_environment()
@@ -138,6 +139,12 @@ func _apply_recent_conversation_messages(snapshot: Dictionary) -> void:
 	for message in recent:
 		if typeof(message) != TYPE_DICTIONARY:
 			continue
+		var message_id := str(message.get("messageId", ""))
+		if message_id.is_empty() or _seen_conversation_message_ids.has(message_id):
+			continue
+		_seen_conversation_message_ids.append(message_id)
+		if _seen_conversation_message_ids.size() > 256:
+			_seen_conversation_message_ids.pop_front()
 		var sender_id := str(message.get("senderId", ""))
 		if not _avatars.has(sender_id):
 			continue
