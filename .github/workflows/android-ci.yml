@@ -97,10 +97,29 @@ jobs:
             echo "Godot reported GDScript parse errors before Android export."
             exit 1
           fi
+          set +e
           "$GODOT_BIN" --headless --path godot_hq --export-release "Android" ../app/libs/sardena_hq.aar 2>&1 | tee /tmp/godot-aar-export.log
+          export_status=${PIPESTATUS[0]}
+          set -e
           if grep -E "SCRIPT ERROR:|Parse Error:" /tmp/godot-aar-export.log; then
             echo "Godot reported script errors during Android AAR export."
             exit 1
+          fi
+          if [ "$export_status" -ne 0 ]; then
+            SETTINGS_FILE="godot_hq/android/build/build/settings.gradle"
+            if [ ! -f "$SETTINGS_FILE" ]; then
+              echo "Godot Android Gradle settings file was not generated; cannot apply Maven Central mirror retry."
+              exit "$export_status"
+            fi
+            if ! grep -q "maven-central.storage-download.googleapis.com" "$SETTINGS_FILE"; then
+              sed -i '/repositories[[:space:]]*{/a\        maven { url = "https://maven-central.storage-download.googleapis.com/maven2/" }' "$SETTINGS_FILE"
+            fi
+            rm -f app/libs/sardena_hq.aar
+            "$GODOT_BIN" --headless --path godot_hq --export-release "Android" ../app/libs/sardena_hq.aar 2>&1 | tee /tmp/godot-aar-export-retry.log
+            if grep -E "SCRIPT ERROR:|Parse Error:" /tmp/godot-aar-export-retry.log; then
+              echo "Godot reported script errors during the Android AAR retry."
+              exit 1
+            fi
           fi
           test -s app/libs/sardena_hq.aar
           unzip -t app/libs/sardena_hq.aar
