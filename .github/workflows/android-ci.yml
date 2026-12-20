@@ -166,7 +166,14 @@ jobs:
         run: |
           set -euo pipefail
           sdkmanager --install "emulator" "system-images;android-35;google_apis;x86_64"
-          echo "no" | avdmanager create avd --force --name sardena-ci --package "system-images;android-35;google_apis;x86_64" --device "pixel_2"
+          echo "no" | avdmanager create avd --force --name sardena-ci --package "system-images;android-35;google_apis;x86_64"
+
+      - name: Install emulator runtime libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libpulse0
 
       - name: Run Godot HQ host on a headless Android emulator
         shell: bash
