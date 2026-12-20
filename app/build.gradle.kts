@@ -162,13 +162,10 @@ dependencies {
 }
 
 
-// Require the exported Godot project AAR before Android packaging.
-val godotProjectAar = file("libs/sardena_hq.aar")
-tasks.register("verifyGodotProjectAar") {
-  doLast {
-    if (!godotProjectAar.isFile) {
-      throw GradleException("Missing app/libs/sardena_hq.aar. Export the Godot 4.8 Android AAR before building.")
-    }
-  }
+// Declare the exported Godot project AAR as a required preBuild input.
+// Gradle's input validation fails the build if CI/local export did not produce it.
+tasks.named("preBuild").configure {
+  inputs.file(layout.projectDirectory.file("libs/sardena_hq.aar"))
+    .withPropertyName("godotProjectAar")
+    .withPathSensitivity(PathSensitivity.NONE)
 }
-tasks.named("preBuild").configure { dependsOn("verifyGodotProjectAar") }
