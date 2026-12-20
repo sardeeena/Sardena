@@ -1,6 +1,7 @@
 package com.example
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -60,6 +61,7 @@ class M4VirtualOfficeUiTest {
         composeTestRule.onNodeWithTag("office_engine_status").assertIsDisplayed()
         composeTestRule.onNodeWithTag("virtual_office_canvas").assertIsDisplayed()
         composeTestRule.onNodeWithTag("office_minimap").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Orbit").assertDoesNotExist()
 
         composeTestRule.onNodeWithTag("office_diagnostics_button").performClick()
         composeTestRule.onNodeWithTag("office_bridge_dialog").assertIsDisplayed()
