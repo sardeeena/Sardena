@@ -2196,7 +2196,11 @@ class OrchestrationEngine(
                 "${response.senderName}: $verdictLabel"
             }
             val verdictSummary = verdicts.joinToString(separator = "; ")
-            if (finalRound.size != eligible.size || verdicts.any { verdict -> !verdict.endsWith(": PASS") }) {
+            val unanimousPass = PeerQaVerdictParser.allReviewersPassed(
+                responses = finalRound.map { it.body },
+                expectedReviewers = eligible.size
+            )
+            if (!unanimousPass) {
                 val reason = "Independent QA did not unanimously pass. $verdictSummary. See the task discussion for evidence."
                 recordGateFailure(reason)
                 return Result.failure(IllegalStateException(reason))
