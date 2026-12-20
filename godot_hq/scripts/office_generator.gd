@@ -183,6 +183,9 @@ func _make_box(parent: Node3D, size: Vector3, at: Vector3, color: Color, metalli
 	mat.albedo_color = color
 	mat.roughness = 0.48
 	mat.metallic = metallic
+	if color.a < 0.99:
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	if emission:
 		mat.emission_enabled = true
 		mat.emission = color
@@ -218,9 +221,7 @@ func _make_plant(parent: Node3D, at: Vector3, scale_factor: float = 1.0) -> void
 
 func _decorate_zone(root: Node3D, w: float, h: float, zone_type: String, accent: Color, render_mode: String) -> void:
 	var is_meeting := zone_type == "MEETING_ROOM"
-	var is_executive := str(root.name).contains("EXEC")
-	var floor_mat := _make_box(root, Vector3(w * 0.88, 0.025, h * 0.84), Vector3(0.0, 0.055, 0.0), Color(0.16, 0.14, 0.20))
-	floor_mat.material_override.roughness = 0.92
+	_make_box(root, Vector3(w * 0.88, 0.025, h * 0.84), Vector3(0.0, 0.055, 0.0), Color(0.16, 0.14, 0.20))
 
 	# Architectural perimeter: solid side walls, glass frontage and a deliberate doorway.
 	var wall_color := Color(0.19, 0.18, 0.25)
