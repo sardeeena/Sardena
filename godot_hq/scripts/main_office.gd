@@ -15,6 +15,7 @@ var _latest_snapshot: Dictionary = {}
 var _render_mode := "BALANCED"
 var _show_labels := true
 var _ambient_clock := 0.0
+var _crowd_accum := 0.0
 var _ambient_until: Dictionary = {}
 var _company_paused := false
 var _meeting_by_employee: Dictionary = {}
@@ -39,6 +40,10 @@ func _process(delta: float) -> void:
 	if _company_paused or _avatars.is_empty():
 		return
 	_ambient_clock += delta
+	_crowd_accum += delta
+	if _crowd_accum >= 0.25:
+		_crowd_accum = 0.0
+		_update_crowd_avoidance()
 	var now := Time.get_ticks_msec()
 	for emp_id in _ambient_until.keys():
 		if now >= int(_ambient_until[emp_id]) and _avatars.has(emp_id):
@@ -67,6 +72,20 @@ func _process(delta: float) -> void:
 				selected.set_path(_navigation.find_path(selected.position, destination), "WALKING", selected.lod_tier)
 				_ambient_until[selected_id] = now + 5200
 			break
+
+func _update_crowd_avoidance() -> void:
+	for employee_id in _avatars.keys():
+		var avatar: AvatarController = _avatars[employee_id]
+		var nearby: Array[Vector3] = []
+		if avatar.animation_state == "WALKING":
+			for peer_id in _avatars.keys():
+				if peer_id == employee_id:
+					continue
+				var peer: AvatarController = _avatars[peer_id]
+				if avatar.position.distance_to(peer.position) < 1.1:
+					nearby.append(peer.position)
+		avatar.set_crowd_positions(nearby)
+
 
 func _setup_environment() -> void:
 	var env := WorldEnvironment.new()
