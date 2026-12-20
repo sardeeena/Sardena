@@ -118,7 +118,7 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _uiState
                 .map {
-                    listOf(it.company, it.departments, it.employees, it.tasks, it.meetings, it.deliverables, it.officeConfig)
+                    listOf(it.company, it.departments, it.employees, it.tasks, it.meetings, it.deliverables, it.officeConfig, it.conversations, it.recentMessages)
                 }
                 .distinctUntilChanged()
                 .collect {
@@ -132,7 +132,9 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
                         meetings = s.meetings,
                         deliverables = s.deliverables,
                         officeConfig = s.officeConfig,
-                        sequenceNumber = app.godotSyncManager.currentSequence()
+                        sequenceNumber = app.godotSyncManager.currentSequence(),
+                        conversations = s.conversations,
+                        recentMessages = s.recentMessages
                     )
                     _uiState.update {
                         it.copy(
