@@ -31,6 +31,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 class OrchestrationEngine(
     private val db: SardenaDatabase,
@@ -65,11 +66,21 @@ class OrchestrationEngine(
     private val taskLock = Mutex()
     private val recoveryLock = Mutex()
     private val runningTaskIds = mutableSetOf<String>()
-    private val runningJobs = mutableMapOf<String, Job>()
+    private val runningJobs = ConcurrentHashMap<String, Job>()
     private val localFallback = StructuredLocalEngine()
     val modelRouter = ModelRouter(db, prefs, localFallback, providerFactory)
     val contextBuilder = ScopedContextBuilder(db)
     val ceoAgent = CeoExecutiveAgent(db, modelRouter, contextBuilder)
+
+    /**
+     * Stops all engine-owned background work and waits for it to finish before the
+     * database or other dependencies are closed. Safe to call more than once.
+     */
+    suspend fun shutdown() {
+        val engineJob = scope.coroutineContext[Job] ?: return
+        engineJob.cancelAndJoin()
+        runningJobs.clear()
+    }
 
     suspend fun effectiveConcurrencyLimit(): Int = concurrencyController.currentEffectiveLimit()
     suspend fun queuedConcurrencyCount(): Int = concurrencyController.queuedCount()
@@ -418,7 +429,7 @@ class OrchestrationEngine(
             runProjectScheduler(project, ceo, projectConvId)
         }
         runningJobs[projectId] = job
-        job.invokeOnCompletion { runningJobs.remove(projectId) }
+        job.invokeOnCompletion { runningJobs.remove(projectId, job) }
 
         return Result.success(project)
     }
@@ -1782,7 +1793,9 @@ class OrchestrationEngine(
         val now = System.currentTimeMillis()
         db.companyDao().setPaused(company.id, true)
         workScheduler.cancelAllTaskWork()
-        runningJobs.values.forEach { it.cancel() }
+        val schedulerJobs = runningJobs.values.toList()
+        schedulerJobs.forEach { it.cancel() }
+        schedulerJobs.joinAll()
         runningJobs.clear()
         taskLock.withLock { runningTaskIds.clear() }
         _activeJobCount.value = 0
