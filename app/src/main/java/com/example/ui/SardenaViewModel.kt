@@ -733,6 +733,14 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun renameConversation(conversationId: String, title: String) {
+        viewModelScope.launch {
+            runCatching { communicationManager.renameConversation(conversationId, CompanySeeder.OWNER_ID, title) }
+                .onSuccess { audit("CONVERSATION_RENAMED", "CONVERSATION", conversationId, "Renamed conversation to $title.") }
+                .onFailure { _snackbar.value = it.message ?: "Could not rename conversation." }
+        }
+    }
+
     fun reactToMessage(messageId: String, reaction: String) {
         viewModelScope.launch {
             runCatching { communicationManager.react(messageId, CompanySeeder.OWNER_ID, reaction) }
