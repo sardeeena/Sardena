@@ -61,7 +61,14 @@ fun SardenaApp(viewModel: SardenaViewModel, initialConversationId: String? = nul
     val snackbarHostState = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        scope.launch {
+            snackbarHostState.showSnackbar(
+                if (granted) "Message notifications enabled."
+                else "Notifications are still disabled. Enable Sardena notifications in Android app settings."
+            )
+        }
+    }
 
     var currentRoute by remember { mutableStateOf(if (initialConversationId == null) "hq" else "messages") }
     var activeConversationId by remember { mutableStateOf(initialConversationId) }
