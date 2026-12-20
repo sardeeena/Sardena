@@ -34,11 +34,11 @@ class ConversationMembershipManager(private val db: SardenaDatabase) {
             )
         }
         val now = System.currentTimeMillis()
-        db.communicationDao().upsertConversationMember(
-            ConversationMemberEntity(conversationId, CompanySeeder.OWNER_ID, "OWNER", "OWNER", now, now)
-        )
-        db.communicationDao().upsertConversationMember(
-            ConversationMemberEntity(conversationId, employee.id, "EMPLOYEE", "MEMBER", now, now)
+        db.communicationDao().insertConversationMembers(
+            listOf(
+                ConversationMemberEntity(conversationId, CompanySeeder.OWNER_ID, "OWNER", "OWNER", now, now),
+                ConversationMemberEntity(conversationId, employee.id, "EMPLOYEE", "MEMBER", now, now)
+            )
         )
         conversationId
     }
