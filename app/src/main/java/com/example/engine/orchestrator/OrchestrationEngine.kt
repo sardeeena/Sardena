@@ -2189,12 +2189,14 @@ class OrchestrationEngine(
                 return Result.failure(IllegalStateException("Emergency Stop activated during peer review."))
             }
             val finalRound = responses.takeLast(eligible.size)
-            val verdicts = finalRound.map { response ->
+            val verdicts: List<String> = finalRound.map { response ->
                 val verdict = PeerQaVerdictParser.parse(response.body)
-                "${response.senderName}: ${verdict ?: "MISSING_VERDICT"}"
+                val verdictLabel = verdict ?: "MISSING_VERDICT"
+                "${response.senderName}: $verdictLabel"
             }
-            if (finalRound.size != eligible.size || verdicts.any { !it.endsWith(": PASS") }) {
-                val reason = "Independent QA did not unanimously pass. ${verdicts.joinToString("; ")}. See the task discussion for evidence."
+            val verdictSummary = verdicts.joinToString(separator = "; ")
+            if (finalRound.size != eligible.size || verdicts.any { verdict -> !verdict.endsWith(": PASS") }) {
+                val reason = "Independent QA did not unanimously pass. $verdictSummary. See the task discussion for evidence."
                 recordGateFailure(reason)
                 return Result.failure(IllegalStateException(reason))
             }
@@ -2204,7 +2206,7 @@ class OrchestrationEngine(
                     id = UUID.randomUUID().toString(), companyId = task.companyId,
                     actorId = "SYSTEM", actorName = "Independent QA Gate",
                     action = "TASK_PEER_QA_PASSED", targetType = "TASK", targetId = task.id,
-                    details = "Two independent reviewers passed deliverable ${deliverable.id} (SHA-256 ${deliverable.sha256}). ${verdicts.joinToString("; ")}.",
+                    details = "Two independent reviewers passed deliverable ${deliverable.id} (SHA-256 ${deliverable.sha256}). $verdictSummary.",
                     severity = "INFO", timestamp = System.currentTimeMillis()
                 )
             )
