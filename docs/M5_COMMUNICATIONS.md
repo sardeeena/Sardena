@@ -17,8 +17,13 @@
 - The composer includes an explicit employee mention picker; routing still targets only selected active members.
 - Employee replies are persisted only after the existing AI provider pipeline returns; provider failures remain visible as failure messages.
 - Employee message receipt/sent events are emitted to the existing read-only office bridge.
-- Owner receives an in-app notification for employee replies unless the conversation is muted.
-- Encrypted backup schema v5 exports membership, reactions and new message metadata. Legacy v1–v4 restores reconstruct membership from the old participant CSV.
+- Owner receives in-app and Android system notifications for unmuted employee replies. Android 13+ permission is requested only after the Owner taps Enable alerts; notification taps deep-link into the relevant conversation.
+- Android Storage Access Framework attachments are copied into private app storage; allowed types are PDF, common images, plain text/CSV and Office Open XML documents. Each file is limited to 20 MB and validated by MIME type, file signature and SHA-256 before opening.
+- Attachment metadata and bytes are included in the encrypted .sardena backup; restore validates checksums and writes fresh files into the private app sandbox.
+- Meetings create dedicated participant channels containing the invitation and agenda. The Owner can enter a summary when ending the meeting; the summary is posted into that channel. Meeting messages can use explicit member mentions.
+- Department, project and task screens provide direct links to their scoped discussion channels.
+- Owner can initiate a two-agent collaboration in a shared channel. The initiating employee generates a provider-backed handoff, then the selected colleague generates a separate response; both are persisted and threaded. Both agents must be active members with MSG_SEND, and Emergency Stop blocks the workflow.
+- Encrypted backup schema v5 exports membership, reactions, message metadata and attachment bytes. Legacy v1–v4 restores reconstruct membership from the old participant CSV.
 
 ## Security boundaries
 
@@ -27,17 +32,12 @@
 - Messages remain untrusted input. Chat routing does not bypass the CEO planner, task state machine, approval gate or execution capability checks.
 - The Godot bridge remains read-only with respect to Room and execution state.
 
-## Remaining M5 work
+## Remaining validation and polish
 
-- Participant picker/management UI and conversation details.
-- Department/project/task channel entry points in their respective screens.
-- Full mention picker and rich mention rendering.
-- Reaction summaries and richer reaction picker.
-- Attachment selection/storage/validation/opening through Android Storage Access Framework.
-- Conversation archive UI and notification preferences.
-- Full OS notification scheduling/permission handling and per-conversation unread polish.
-- Meeting invitations, agendas and summaries integrated with chat.
-- Expanded migration/backup compatibility fixtures, CI verification and physical-device testing.
-- Further agent-to-agent workflows beyond explicit Owner-to-agent group mentions.
+- Conversation archive/unarchive and mute preference controls need a complete owner-facing UI.
+- Rich reaction summaries and full-history search need more UI polish.
+- Meeting scheduling remains initiated by the existing meeting command flow; a dedicated calendar/planning interface is outside this M5 slice.
+- Expand migration/backup fixtures for large attachment sets and interrupted restore recovery.
+- Run the final CI suite, inspect the generated APK and test on a physical Android device, including Android 13+ notification permission and external attachment viewers.
 
-The current PR is an implementation slice, not a completed M5 release.
+The PR remains unmerged until automated verification passes. Physical-device testing cannot be claimed from CI.
