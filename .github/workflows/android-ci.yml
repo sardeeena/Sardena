@@ -195,8 +195,8 @@ jobs:
           test -f "$ANDROID_AVD_HOME/sardena-ci.ini"
           test -x "$SDK_DIR/emulator/emulator"
           emulator -version
-          emulator -avd sardena-ci -port 5554 -no-window -gpu swiftshader_indirect \\
-            -no-snapshot-load -no-snapshot-save -wipe-data -noaudio -no-boot-anim \\
+          emulator -avd sardena-ci -port 5554 -no-window -gpu swiftshader_indirect \
+            -no-snapshot-load -no-snapshot-save -wipe-data -noaudio -no-boot-anim \
             -accel off -memory 2048 -cores 2 > "$RUNNER_TEMP/sardena-emulator.log" 2>&1 &
           EMULATOR_PID=$!
           cleanup() {
