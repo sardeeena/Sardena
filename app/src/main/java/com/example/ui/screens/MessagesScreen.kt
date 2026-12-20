@@ -24,6 +24,7 @@ import com.example.data.db.CompanySeeder
 import com.example.data.db.ConversationEntity
 import com.example.data.db.MessageEntity
 import com.example.data.db.EmployeeEntity
+import com.example.data.db.ConversationMemberEntity
 import com.example.ui.components.StatusBadge
 import com.example.ui.components.formatTimeShort
 import com.example.ui.theme.SardenaTheme
@@ -40,6 +41,9 @@ fun MessagesScreen(
     onCreateGroup: (String, List<String>, (String) -> Unit) -> Unit = { _, _, _ -> },
     onMarkRead: (String) -> Unit = {},
     observeUnreadCount: (String) -> Flow<Int> = { flowOf(0) },
+    observeMembers: (String) -> Flow<List<ConversationMemberEntity>> = { flowOf(emptyList()) },
+    onAddMember: (String, String) -> Unit = { _, _ -> },
+    onRemoveMember: (String, String) -> Unit = { _, _ -> },
     onEditMessage: (String, String) -> Unit = { _, _ -> },
     onDeleteMessage: (String) -> Unit = {},
     onPinMessage: (String, Boolean) -> Unit = { _, _ -> },
@@ -62,6 +66,9 @@ fun MessagesScreen(
         var editDraft by remember { mutableStateOf("") }
         var deletingMessage by remember { mutableStateOf<MessageEntity?>(null) }
         var showMentionMenu by remember { mutableStateOf(false) }
+        var showMembers by remember { mutableStateOf(false) }
+        var showAddMemberMenu by remember { mutableStateOf(false) }
+        val members by observeMembers(activeConv.id).collectAsStateWithLifecycle(initialValue = emptyList())
 
         Column(modifier = modifier.fillMaxSize()) {
             Surface(
@@ -78,6 +85,9 @@ fun MessagesScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(activeConv.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(activeConv.conversationType.replace("_", " "), style = MaterialTheme.typography.labelSmall, color = SardenaTheme.extended.gold)
+                    }
+                    if (activeConv.conversationType in setOf("GROUP", "DEPARTMENT", "PROJECT", "TASK")) {
+                        TextButton(onClick = { showMembers = true }) { Text("Members") }
                     }
                 }
             }
@@ -201,6 +211,47 @@ fun MessagesScreen(
                     }
                     }
                 }
+            }
+            if (showMembers) {
+                AlertDialog(
+                    onDismissRequest = { showMembers = false },
+                    title = { Text("${activeConv.title} · Members") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            members.filter { it.membershipStatus == "ACTIVE" }.forEach { member ->
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            if (member.participantType == "OWNER") "Owner" else employees.firstOrNull { it.id == member.participantId }?.name ?: member.participantId,
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                        Text(member.memberRole, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    if (member.participantId != CompanySeeder.OWNER_ID) {
+                                        TextButton(onClick = { onRemoveMember(activeConv.id, member.participantId) }) { Text("Remove") }
+                                    }
+                                }
+                            }
+                            Box {
+                                TextButton(onClick = { showAddMemberMenu = true }) { Text("Add employee") }
+                                DropdownMenu(expanded = showAddMemberMenu, onDismissRequest = { showAddMemberMenu = false }) {
+                                    employees.filter { employee ->
+                                        employee.status == "ACTIVE" && members.none { it.participantId == employee.id && it.membershipStatus == "ACTIVE" }
+                                    }.forEach { employee ->
+                                        DropdownMenuItem(
+                                            text = { Text(employee.name) },
+                                            onClick = {
+                                                onAddMember(activeConv.id, employee.id)
+                                                showAddMemberMenu = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = { TextButton(onClick = { showMembers = false }) { Text("Done") } }
+                )
             }
             if (editingMessage != null) {
                 AlertDialog(
