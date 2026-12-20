@@ -215,9 +215,9 @@ fun VirtualOfficeScreen(
                         Text("Virtual Headquarters", style = MaterialTheme.typography.titleLarge)
                         val availLabel = when (bridgeDiagnostics?.availability) {
                             GodotBridgeAvailability.ACTIVE -> "Godot 4.x Engine ACTIVE • Live sync"
-                            GodotBridgeAvailability.READY_AAR_PRESENT -> "Godot 4.x AAR & PCK ready • Waiting host"
+                            GodotBridgeAvailability.READY_AAR_PRESENT -> "Godot 4.x runtime & HQ assets ready • Launch 3D"
                             GodotBridgeAvailability.FAILED_FALLBACK -> "Godot runtime fallback • Native HQ active"
-                            else -> "Native Interactive HQ Fallback • Godot 4.x bridge ready (AAR/PCK not bundled)"
+                            else -> "Native Interactive HQ Fallback • Godot 4.x host available"
                         }
                         Text(
                             availLabel,
