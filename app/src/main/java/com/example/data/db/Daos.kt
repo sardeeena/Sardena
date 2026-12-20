@@ -421,6 +421,39 @@ interface CommunicationDao {
     @Query("DELETE FROM messages")
     suspend fun clearMessages()
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertConversationMembers(members: List<ConversationMemberEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertConversationMember(member: ConversationMemberEntity)
+
+    @Query("SELECT * FROM conversation_members WHERE conversationId = :conversationId AND membershipStatus = 'ACTIVE' ORDER BY joinedAt")
+    fun observeMembers(conversationId: String): Flow<List<ConversationMemberEntity>>
+
+    @Query("SELECT * FROM conversation_members WHERE conversationId = :conversationId AND membershipStatus = 'ACTIVE'")
+    suspend fun getActiveMembers(conversationId: String): List<ConversationMemberEntity>
+
+    @Query("SELECT * FROM conversation_members WHERE conversationId = :conversationId AND participantId = :participantId LIMIT 1")
+    suspend fun getMember(conversationId: String, participantId: String): ConversationMemberEntity?
+
+    @Query("UPDATE conversation_members SET lastReadAt = :readAt WHERE conversationId = :conversationId AND participantId = :participantId AND membershipStatus = 'ACTIVE'")
+    suspend fun markConversationRead(conversationId: String, participantId: String, readAt: Long)
+
+    @Query("SELECT COUNT(*) FROM messages m INNER JOIN conversation_members cm ON cm.conversationId = m.conversationId WHERE cm.participantId = :participantId AND cm.membershipStatus = 'ACTIVE' AND m.senderId != :participantId AND m.timestamp > cm.lastReadAt")
+    fun observeUnreadCount(participantId: String): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM messages m INNER JOIN conversation_members cm ON cm.conversationId = m.conversationId WHERE cm.conversationId = :conversationId AND cm.participantId = :participantId AND cm.membershipStatus = 'ACTIVE' AND m.senderId != :participantId AND m.timestamp > cm.lastReadAt")
+    suspend fun getUnreadCount(conversationId: String, participantId: String): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertReaction(reaction: MessageReactionEntity): Long
+
+    @Query("SELECT * FROM message_reactions WHERE messageId = :messageId ORDER BY createdAt")
+    fun observeReactions(messageId: String): Flow<List<MessageReactionEntity>>
+
+    @Query("DELETE FROM message_reactions WHERE messageId = :messageId AND participantId = :participantId AND reaction = :reaction")
+    suspend fun removeReaction(messageId: String, participantId: String, reaction: String)
+
     @Query("SELECT * FROM meetings ORDER BY scheduledAt DESC")
     fun observeMeetings(): Flow<List<MeetingEntity>>
 
