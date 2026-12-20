@@ -199,7 +199,7 @@ class M3MigrationAndBackupTest {
             val inspect = manager.inspectAndDecrypt(bytes, "VaultM3!2026")
             assertTrue(inspect is RestoreResult.Success)
             val preview = (inspect as RestoreResult.Success).preview
-            assertEquals(5, preview.schemaVersion)
+            assertEquals(6, preview.schemaVersion)
             assertEquals(1, preview.ceoPlanCount)
             assertEquals(1, preview.deliverableVersionCount)
             assertEquals(1, preview.performanceRecordCount)
