@@ -826,6 +826,14 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun toggleConversationMute(conversationId: String, muted: Boolean) {
+        viewModelScope.launch {
+            runCatching { communicationManager.setMuted(conversationId, CompanySeeder.OWNER_ID, muted) }
+                .onSuccess { audit("CONVERSATION_MUTE_CHANGED", "CONVERSATION", conversationId, "Notifications muted=$muted.") }
+                .onFailure { _snackbar.value = it.message ?: "Could not update notification preference." }
+        }
+    }
+
     fun renameConversation(conversationId: String, title: String) {
         viewModelScope.launch {
             runCatching { communicationManager.renameConversation(conversationId, CompanySeeder.OWNER_ID, title) }
