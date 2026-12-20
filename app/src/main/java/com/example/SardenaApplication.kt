@@ -3,6 +3,10 @@ package com.example
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.app.PendingIntent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -44,6 +48,15 @@ class SardenaApplication : Application() {
 
     fun showConversationNotification(title: String, body: String, conversationId: String) {
         runCatching {
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+            val openConversation = Intent(this, MainActivity::class.java).apply {
+                putExtra(MainActivity.EXTRA_CONVERSATION_ID, conversationId)
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                this, conversationId.hashCode(), openConversation,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
             val notification = NotificationCompat.Builder(this, MESSAGE_CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.sym_action_chat)
                 .setContentTitle(title.take(80))
@@ -52,6 +65,7 @@ class SardenaApplication : Application() {
                 .setAutoCancel(true)
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setContentIntent(pendingIntent)
                 .build()
             NotificationManagerCompat.from(this).notify(conversationId.hashCode(), notification)
         }
