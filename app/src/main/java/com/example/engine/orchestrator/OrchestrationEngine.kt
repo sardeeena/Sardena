@@ -1885,6 +1885,23 @@ class OrchestrationEngine(
                 MessageEntity(UUID.randomUUID().toString(), conversationId, replyByEmployee.id, replyByEmployee.name, senderId, "TEXT", replyText, timestamp = responseAt)
             )
             db.communicationDao().updateConversationPreview(conversationId, replyText.take(90), responseAt)
+            val ownerMembership = db.communicationDao().getMember(conversationId, CompanySeeder.OWNER_ID)
+            if (ownerMembership?.isMuted != true) {
+                val company = db.companyDao().getPrimaryCompany()
+                if (company != null) {
+                    db.governanceDao().insertNotification(
+                        AppNotificationEntity(
+                            id = "notification-${UUID.randomUUID()}",
+                            companyId = company.id,
+                            category = "MESSAGE",
+                            title = "${replyByEmployee.name} replied",
+                            body = replyText.take(180),
+                            relatedId = conversationId,
+                            timestamp = responseAt
+                        )
+                    )
+                }
+            }
             emitOfficeEvent(OfficeEventType.EMPLOYEE_MESSAGE_SENT, replyByEmployee.id, dept?.floorZone ?: "OPEN_PLAN", "Replied in chat", senderId)
         }
     }
