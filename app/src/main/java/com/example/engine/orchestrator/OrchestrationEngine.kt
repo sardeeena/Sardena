@@ -1828,7 +1828,8 @@ class OrchestrationEngine(
         senderName: String,
         body: String,
         replyByEmployee: EmployeeEntity?,
-        persistOwnerMessage: Boolean = true
+        persistOwnerMessage: Boolean = true,
+        replyToMessageId: String? = null
     ) {
         if (replyByEmployee != null) {
             val company = db.companyDao().getPrimaryCompany()
@@ -1848,7 +1849,7 @@ class OrchestrationEngine(
         val now = System.currentTimeMillis()
         if (persistOwnerMessage) {
             db.communicationDao().insertMessage(
-                MessageEntity(UUID.randomUUID().toString(), conversationId, senderId, senderName, replyByEmployee?.id ?: "ALL", "TEXT", body, timestamp = now)
+                MessageEntity(UUID.randomUUID().toString(), conversationId, senderId, senderName, replyByEmployee?.id ?: "ALL", "TEXT", body, timestamp = now, replyToMessageId = replyToMessageId)
             )
             val conv = db.communicationDao().getConversation(conversationId)
             if (conv != null) {
