@@ -1,6 +1,9 @@
 package com.example.ui.office
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import com.example.godot.GodotHQActivity
 
 import androidx.compose.animation.core.*
@@ -35,6 +38,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -49,6 +53,7 @@ import com.example.ui.theme.SardenaTheme
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
+import org.json.JSONObject
 
 @Composable
 fun VirtualOfficeScreen(
@@ -146,6 +151,39 @@ fun VirtualOfficeScreen(
                     .putExtra(GodotHQActivity.EXTRA_SYNC_PAYLOAD, event.toBridgeJson())
             )
         }
+    }
+
+    val godotSelectionReceiver = remember(officeContext) {
+        object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                val payload = intent?.getStringExtra(GodotHQActivity.EXTRA_SYNC_PAYLOAD) ?: return
+                val action = runCatching { JSONObject(payload) }.getOrNull() ?: return
+                when (action.optString("action").uppercase()) {
+                    "SELECT_EMPLOYEE" -> {
+                        val id = action.optString("employeeId")
+                        if (employees.any { it.id == id }) selectedEmployeeId = id
+                    }
+                    "SELECT_MEETING" -> {
+                        val id = action.optString("meetingId")
+                        if (meetings.any { it.id == id }) selectedMeetingId = id
+                    }
+                    "SELECT_DEPARTMENT" -> {
+                        val id = action.optString("departmentId")
+                        departments.firstOrNull { it.id == id }?.let(onOpenDepartment)
+                    }
+                    "RENDER_ERROR" -> showBridgeDialog = true
+                }
+            }
+        }
+    }
+    DisposableEffect(officeContext, godotSelectionReceiver) {
+        ContextCompat.registerReceiver(
+            officeContext,
+            godotSelectionReceiver,
+            IntentFilter(GodotHQActivity.ACTION_GODOT_INTENT),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        onDispose { officeContext.unregisterReceiver(godotSelectionReceiver) }
     }
 
     val activeWorkingCount = remember(snapshot.avatars) {
