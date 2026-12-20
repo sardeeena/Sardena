@@ -338,7 +338,7 @@ data class ConversationEntity(
 
 @Entity(
     tableName = "messages",
-    indices = [Index("conversationId"), Index("senderId"), Index("timestamp")]
+    indices = [Index("conversationId"), Index("senderId"), Index("timestamp"), Index("replyToMessageId")]
 )
 data class MessageEntity(
     @PrimaryKey val id: String,
