@@ -132,6 +132,22 @@ fun VirtualOfficeScreen(
         )
     }
 
+    val officeContext = LocalContext.current
+    LaunchedEffect(snapshot, events) {
+        officeContext.sendBroadcast(
+            Intent(GodotHQActivity.ACTION_SYNC_SNAPSHOT)
+                .setPackage(officeContext.packageName)
+                .putExtra(GodotHQActivity.EXTRA_SYNC_PAYLOAD, snapshot.toSnapshotJson())
+        )
+        events.takeLast(32).forEach { event ->
+            officeContext.sendBroadcast(
+                Intent(GodotHQActivity.ACTION_SYNC_EVENT)
+                    .setPackage(officeContext.packageName)
+                    .putExtra(GodotHQActivity.EXTRA_SYNC_PAYLOAD, event.toBridgeJson())
+            )
+        }
+    }
+
     val activeWorkingCount = remember(snapshot.avatars) {
         snapshot.avatars.count {
             it.animationState in setOf(AvatarAnimationState.TYPING, AvatarAnimationState.READING, AvatarAnimationState.THINKING)
