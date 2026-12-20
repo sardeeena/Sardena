@@ -572,6 +572,40 @@ class M2ExecutionIntegrityTest {
     }
 
     @Test
+    fun automaticPeerQa_rejectsMissingVerdict() = runTest {
+        seedCompany()
+        qaProviderBehavior = { _, model ->
+            AiResponse.Success(
+                content = "The document looks reasonable, but no formal verdict was supplied.",
+                modelUsed = model.modelIdentifier,
+                providerId = "prov-qa-test",
+                providerLabel = "QA Test LLM",
+                executionOrigin = ExecutionOrigin.LLM_GENERATED,
+                promptTokensEst = 8,
+                completionTokensEst = 18,
+                durationMs = 1,
+                isDeterministicFallback = false
+            )
+        }
+        val task = seedTask("t-qa-missing")
+        val result = engine.runTaskNow(task.id)
+        assertTrue(result.isFailure)
+        assertEquals(TaskStatus.FAILED.name, db.taskDao().getById(task.id)?.status)
+        assertTrue(db.governanceDao().getAllAuditLogs().any { it.targetId == task.id && it.action == "TASK_PEER_QA_REJECTED" })
+    }
+
+    @Test
+    fun automaticPeerQa_providerFailureCannotCompleteTask() = runTest {
+        seedCompany()
+        qaProviderBehavior = { _, _ -> AiResponse.Failure("QA provider timed out", isAuthError = false) }
+        val task = seedTask("t-qa-timeout")
+        val result = engine.runTaskNow(task.id)
+        assertTrue(result.isFailure)
+        assertNotEquals(TaskStatus.COMPLETED.name, db.taskDao().getById(task.id)?.status)
+        assertTrue(db.governanceDao().getAllAuditLogs().any { it.targetId == task.id && it.action == "TASK_PEER_QA_REJECTED" })
+    }
+
+    @Test
     fun automaticPeerQa_pausesWhenEmergencyStopActivatesDuringReview() = runTest {
         seedCompany()
         qaProviderBehavior = { request, model ->
@@ -645,6 +679,8 @@ class M2ExecutionIntegrityTest {
         assertFalse(updated.fallbackUsed)
         assertEquals(ExecutionOrigin.LLM_GENERATED.name, updated.executionOrigin)
         assertEquals("HEALTHY", db.aiRegistryDao().getProvider(extProv.id)?.healthStatus)
+        assertEquals(TaskStatus.COMPLETED.name, updated.status)
+        assertTrue(db.governanceDao().getAllAuditLogs().any { it.targetId == task.id && it.action == "TASK_PEER_QA_PASSED" })
     }
 
     // 17. Dynamic department & employee delegation
