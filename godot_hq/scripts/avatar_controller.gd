@@ -382,10 +382,19 @@ func _process(delta: float) -> void:
 
 	match animation_state:
 		"TYPING":
-			_set_bone_x("Shoulder_L", -0.95 + sin(_anim_time * 9.0) * 0.08)
-			_set_bone_x("Shoulder_R", -0.95 + cos(_anim_time * 9.0) * 0.08)
-			_set_bone_x("Elbow_L", -0.20)
-			_set_bone_x("Elbow_R", -0.20)
+			if _waypoints.is_empty():
+				_skeleton.position.y = -0.34
+				_set_bone_x("Thigh_L", -1.02)
+				_set_bone_x("Thigh_R", -1.02)
+				_set_bone_x("Knee_L", 1.28)
+				_set_bone_x("Knee_R", 1.28)
+				_set_bone_x("Shoulder_L", -0.95 + sin(_anim_time * 9.0) * 0.08)
+				_set_bone_x("Shoulder_R", -0.95 + cos(_anim_time * 9.0) * 0.08)
+				_set_bone_x("Elbow_L", -0.20)
+				_set_bone_x("Elbow_R", -0.20)
+			else:
+				_set_bone_x("Shoulder_L", -0.35)
+				_set_bone_x("Shoulder_R", -0.35)
 		"SITTING", "ATTENDING_MEETING":
 			if _waypoints.is_empty():
 				_skeleton.position.y = -0.34
@@ -399,10 +408,22 @@ func _process(delta: float) -> void:
 				_set_bone_x("Shoulder_L", -0.28 + sin(_anim_time * 3.0) * 0.10)
 				_set_bone_x("Shoulder_R", -0.28 - sin(_anim_time * 3.0) * 0.10)
 		"READING":
+			if _waypoints.is_empty():
+				_skeleton.position.y = -0.34
+				_set_bone_x("Thigh_L", -1.02)
+				_set_bone_x("Thigh_R", -1.02)
+				_set_bone_x("Knee_L", 1.28)
+				_set_bone_x("Knee_R", 1.28)
 			_set_bone_x("Neck", 0.16 + sin(_anim_time * 1.4) * 0.025)
 			_set_bone_x("Shoulder_L", -0.55)
 			_set_bone_x("Shoulder_R", -0.55)
 		"THINKING":
+			if _waypoints.is_empty():
+				_skeleton.position.y = -0.34
+				_set_bone_x("Thigh_L", -1.02)
+				_set_bone_x("Thigh_R", -1.02)
+				_set_bone_x("Knee_L", 1.28)
+				_set_bone_x("Knee_R", 1.28)
 			_set_bone_y("Head", sin(_anim_time) * 0.22)
 			_set_bone_x("Shoulder_R", -0.92)
 		"TALKING", "COLLABORATING":
