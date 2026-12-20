@@ -495,8 +495,8 @@ object OfficeStateMapper {
                 )
             }
             .sortedBy { it.timestamp }
-            .takeLast(12)
             .toList()
+            .takeLast(12)
     }
 
     data class MappedActivity(
