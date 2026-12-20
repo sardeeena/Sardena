@@ -295,6 +295,12 @@ func _process(delta: float) -> void:
 		return
 
 	# State-driven body language: no invented work or conversation state.
+	if not _waypoints.is_empty():
+		var gait := sin(_anim_time * 7.0) * 0.38
+		_left_leg.rotation.x = gait
+		_right_leg.rotation.x = -gait
+		_left_arm.rotation.x = -gait * 0.65
+		_right_arm.rotation.x = gait * 0.65
 	match animation_state:
 		"WALKING":
 			_left_leg.rotation.x = sin(_anim_time * 7.0) * 0.42
@@ -318,14 +324,16 @@ func _process(delta: float) -> void:
 			_left_arm.rotation.x = -0.30 + sin(_anim_time * 4.0) * 0.22
 			_right_arm.rotation.x = -0.30 - sin(_anim_time * 4.0) * 0.22
 		"ATTENDING_MEETING", "SITTING":
-			_body.position.y = -0.16
-			_left_leg.rotation.x = -0.72
-			_right_leg.rotation.x = -0.72
-			_left_arm.rotation.x = -0.48 + sin(_anim_time * 2.4) * 0.10
-			_right_arm.rotation.x = -0.48 - sin(_anim_time * 2.4) * 0.10
+			if _waypoints.is_empty():
+				_body.position.y = -0.16
+				_left_leg.rotation.x = -0.72
+				_right_leg.rotation.x = -0.72
+				_left_arm.rotation.x = -0.48 + sin(_anim_time * 2.4) * 0.10
+				_right_arm.rotation.x = -0.48 - sin(_anim_time * 2.4) * 0.10
 		"PRESENTING":
-			_right_arm.rotation.x = -1.45 + sin(_anim_time * 2.8) * 0.18
-			_left_arm.rotation.x = -0.25
+			if _waypoints.is_empty():
+				_right_arm.rotation.x = -1.45 + sin(_anim_time * 2.8) * 0.18
+				_left_arm.rotation.x = -0.25
 		"CELEBRATING":
 			_left_arm.rotation.x = -2.2
 			_right_arm.rotation.x = -2.2
