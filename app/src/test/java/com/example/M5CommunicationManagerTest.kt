@@ -376,6 +376,40 @@ class M5CommunicationManagerTest {
     }
 
     @Test
+    fun teamRoundtableInvitesEverySelectedAgentForIndependentAndCrossReviewRounds() = runBlocking {
+        val collaborators = db.employeeDao().getAll().filter { employee ->
+            employee.status == "ACTIVE" && employee.seniority != "OWNER" &&
+                employee.toolsCsv.split(",").map { it.trim() }.contains("MSG_SEND")
+        }.take(3)
+        assertEquals(3, collaborators.size)
+        val channel = manager.createGroup(
+            CompanySeeder.DEFAULT_COMPANY_ID,
+            "Company Quality Roundtable",
+            CompanySeeder.OWNER_ID,
+            collaborators.map { it.id }
+        )
+        val engine = OrchestrationEngine(
+            db = db, prefs = prefs, files = files, godotBridge = UnavailableGodotBridge()
+        ).also(engines::add)
+        val responses = engine.requestTeamCollaboration(
+            channel.id,
+            collaborators.map { it.id },
+            "Verify the release plan, identify missing evidence, and challenge unsupported completion claims."
+        )
+        assertEquals(6, responses.size)
+        collaborators.forEach { employee ->
+            assertEquals(2, responses.count { it.senderId == employee.id })
+        }
+        val messages = db.communicationDao().getRecentMessagesInConversation(channel.id, 40)
+        assertTrue(messages.count { it.threadType == "COLLABORATION" } >= 5)
+        assertTrue(
+            db.governanceDao().getAllAuditLogs().any {
+                it.action == "TEAM_COLLABORATION_COMPLETED" && it.targetId == channel.id
+            }
+        )
+    }
+
+    @Test
     fun nonMemberCannotReactOrMarkConversationRead() = runBlocking {
         val employees = db.employeeDao().getAll().filter { it.seniority != "OWNER" }
         val group = manager.createGroup(
