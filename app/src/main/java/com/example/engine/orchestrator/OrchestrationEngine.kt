@@ -1830,6 +1830,21 @@ class OrchestrationEngine(
         replyByEmployee: EmployeeEntity?,
         persistOwnerMessage: Boolean = true
     ) {
+        if (replyByEmployee != null) {
+            val company = db.companyDao().getPrimaryCompany()
+                ?: throw IllegalStateException("Company is not initialized.")
+            require(replyByEmployee.companyId == company.id && replyByEmployee.status == "ACTIVE") {
+                "Only active employees in this company can receive messages."
+            }
+            require(replyByEmployee.toolsCsv.split(",").map { it.trim() }.contains("MSG_SEND")) {
+                "This employee does not have the MSG_SEND capability."
+            }
+            val conversation = db.communicationDao().getConversation(conversationId)
+                ?: throw IllegalArgumentException("Conversation not found.")
+            require(conversation.companyId == company.id) { "Conversation belongs to another company." }
+            val membership = db.communicationDao().getMember(conversationId, replyByEmployee.id)
+            require(membership?.membershipStatus == "ACTIVE") { "Employee is not an active member of this conversation." }
+        }
         val now = System.currentTimeMillis()
         if (persistOwnerMessage) {
             db.communicationDao().insertMessage(
@@ -1856,10 +1871,12 @@ class OrchestrationEngine(
                 is AiResponse.Success -> "[${resp.executionOrigin.name}]\n${resp.content}"
                 is AiResponse.Failure -> "[FAILED] Provider unreachable (${resp.message}). No silent fallback applied in direct chat."
             }
+            val responseAt = System.currentTimeMillis()
             db.communicationDao().insertMessage(
-                MessageEntity(UUID.randomUUID().toString(), conversationId, replyByEmployee.id, replyByEmployee.name, senderId, "TEXT", replyText, timestamp = System.currentTimeMillis())
+                MessageEntity(UUID.randomUUID().toString(), conversationId, replyByEmployee.id, replyByEmployee.name, senderId, "TEXT", replyText, timestamp = responseAt)
             )
-            emitOfficeEvent(OfficeEventType.EMPLOYEE_MESSAGE_SENT, replyByEmployee.id, dept?.floorZone ?: "OPEN_PLAN", "Replied to Owner", senderId)
+            db.communicationDao().updateConversationPreview(conversationId, replyText.take(90), responseAt)
+            emitOfficeEvent(OfficeEventType.EMPLOYEE_MESSAGE_SENT, replyByEmployee.id, dept?.floorZone ?: "OPEN_PLAN", "Replied in chat", senderId)
         }
     }
 
