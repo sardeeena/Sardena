@@ -338,14 +338,15 @@ class M4OfficeBridgeAndSyncTest {
             recentMessages = messages
         )
 
-        assertEquals(1, snapshot.recentConversationMessages.size)
-        val visible = snapshot.recentConversationMessages.single()
+        assertEquals(2, snapshot.recentConversationMessages.size)
+        val visible = snapshot.recentConversationMessages.first()
         assertEquals("m1", visible.messageId)
         assertEquals(listOf("e1", "e2"), visible.participantIds)
         assertEquals("Reviewed the new implementation.", visible.body)
+        assertEquals("m6", snapshot.recentConversationMessages.last().messageId)
         val wire = org.json.JSONObject(snapshot.toSnapshotJson())
             .getJSONArray("recentMessages")
-        assertEquals(1, wire.length())
+        assertEquals(2, wire.length())
         assertEquals("m1", wire.getJSONObject(0).getString("messageId"))
     }
 
