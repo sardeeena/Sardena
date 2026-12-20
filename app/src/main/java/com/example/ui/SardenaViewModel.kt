@@ -707,6 +707,29 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun requestAgentCollaboration(
+        conversationId: String,
+        initiatingEmployeeId: String,
+        recipientEmployeeId: String,
+        objective: String
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                orchestrator.requestAgentCollaboration(
+                    conversationId, initiatingEmployeeId, recipientEmployeeId, objective
+                )
+            }.onSuccess {
+                val latest = db.communicationDao().getRecentMessagesInConversation(conversationId, 1).firstOrNull()
+                if (latest != null && latest.senderId != CompanySeeder.OWNER_ID) {
+                    notifyOwnerOfEmployeeReply(conversationId, _uiState.value.employees.firstOrNull { it.id == latest.senderId }
+                        ?: return@onSuccess)
+                }
+                audit("AGENT_COLLABORATION_COMPLETED", "CONVERSATION", conversationId, "Completed an internal handoff between $initiatingEmployeeId and $recipientEmployeeId.")
+                _snackbar.value = "Employee handoff completed. Both agent responses are in the conversation."
+            }.onFailure { _snackbar.value = it.message ?: "Agent collaboration failed." }
+        }
+    }
+
     fun openDepartmentChannel(departmentId: String, onCreated: (String) -> Unit) {
         viewModelScope.launch {
             runCatching { communicationManager.createDepartmentChannel(departmentId, CompanySeeder.OWNER_ID) }
