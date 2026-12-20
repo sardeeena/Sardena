@@ -13,6 +13,9 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.net.Uri
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -49,6 +52,8 @@ fun MessagesScreen(
     onDeleteMessage: (String) -> Unit = {},
     onPinMessage: (String, Boolean) -> Unit = { _, _ -> },
     onReact: (String, String) -> Unit = { _, _ -> },
+    onAttachFile: (ConversationEntity, Uri) -> Unit = { _, _ -> },
+    onOpenAttachment: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var activeConvId by remember(initialConversationId) { mutableStateOf(initialConversationId) }
@@ -56,6 +61,12 @@ fun MessagesScreen(
     var showCreateGroup by remember { mutableStateOf(false) }
     var groupTitle by remember { mutableStateOf("") }
     var selectedEmployeeIds by remember { mutableStateOf(setOf<String>()) }
+    var attachmentConversationId by remember { mutableStateOf<String?>(null) }
+    val attachmentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val target = conversations.firstOrNull { it.id == attachmentConversationId }
+        if (uri != null && target != null) onAttachFile(target, uri)
+        attachmentConversationId = null
+    }
 
     val activeConv = conversations.firstOrNull { it.id == activeConvId }
     if (activeConv != null) {
@@ -133,6 +144,9 @@ fun MessagesScreen(
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = if (msg.deletedAt != null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
                                 )
+                                msg.attachmentDeliverableId?.takeIf { msg.deletedAt == null }?.let { attachmentId ->
+                                    TextButton(onClick = { onOpenAttachment(attachmentId) }) { Text("Open attachment") }
+                                }
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(formatTimeShort(msg.timestamp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     if (msg.editedAt != null) Text("Edited", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -174,6 +188,18 @@ fun MessagesScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    IconButton(
+                        onClick = {
+                            attachmentConversationId = activeConv.id
+                            attachmentPicker.launch(arrayOf(
+                                "image/jpeg", "image/png", "image/webp", "application/pdf",
+                                "text/plain", "text/csv",
+                                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                            ))
+                        }
+                    ) { Text("＋", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary) }
                     if (activeConv.conversationType in setOf("GROUP", "DEPARTMENT", "PROJECT", "TASK")) {
                         Box {
                             TextButton(onClick = { showMentionMenu = true }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("@") }
