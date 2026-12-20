@@ -553,7 +553,7 @@ class M2ExecutionIntegrityTest {
         seedCompany()
         qaProviderBehavior = { _, model ->
             AiResponse.Success(
-                content = "VERDICT: FAIL\\nThe deliverable does not meet the acceptance criteria.",
+                content = "VERDICT: FAIL\nThe deliverable does not meet the acceptance criteria.",
                 modelUsed = model.modelIdentifier,
                 providerId = "prov-qa-test",
                 providerLabel = "QA Test LLM",
