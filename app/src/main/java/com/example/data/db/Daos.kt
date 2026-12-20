@@ -487,6 +487,9 @@ interface CommunicationDao {
     @Query("SELECT COUNT(*) FROM messages m INNER JOIN conversation_members cm ON cm.conversationId = m.conversationId WHERE cm.conversationId = :conversationId AND cm.participantId = :participantId AND cm.membershipStatus = 'ACTIVE' AND m.senderId != :participantId AND m.timestamp > cm.lastReadAt")
     suspend fun getUnreadCount(conversationId: String, participantId: String): Int
 
+    @Query("SELECT COUNT(*) FROM messages m INNER JOIN conversation_members cm ON cm.conversationId = m.conversationId WHERE cm.conversationId = :conversationId AND cm.participantId = :participantId AND cm.membershipStatus = 'ACTIVE' AND m.senderId != :participantId AND m.timestamp > cm.lastReadAt")
+    fun observeConversationUnreadCount(conversationId: String, participantId: String): Flow<Int>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertReaction(reaction: MessageReactionEntity): Long
 
