@@ -54,6 +54,7 @@ fun MessagesScreen(
     onDeleteMessage: (String) -> Unit = {},
     onPinMessage: (String, Boolean) -> Unit = { _, _ -> },
     onReact: (String, String) -> Unit = { _, _ -> },
+    observeReactions: (String) -> Flow<List<MessageReactionEntity>> = { flowOf(emptyList()) },
     onAttachFile: (ConversationEntity, Uri) -> Unit = { _, _ -> },
     onOpenAttachment: (String) -> Unit = {},
     onRequestNotificationPermission: () -> Unit = {},
@@ -132,6 +133,7 @@ fun MessagesScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(messages, key = { it.id }) { msg ->
+                    val reactions by observeReactions(msg.id).collectAsStateWithLifecycle(initialValue = emptyList())
                     val isOwner = msg.senderId == CompanySeeder.OWNER_ID
                     Column(
                         modifier = Modifier.fillMaxWidth(),
@@ -168,6 +170,16 @@ fun MessagesScreen(
                                 msg.attachmentDeliverableId?.takeIf { msg.deletedAt == null }?.let { attachmentId ->
                                     TextButton(onClick = { onOpenAttachment(attachmentId) }) { Text("Open attachment") }
                                 }
+                                if (reactions.isNotEmpty()) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        reactions.groupBy { it.reaction }.forEach { (reaction, entries) ->
+                                            TextButton(
+                                                onClick = { onReact(msg.id, reaction) },
+                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                            ) { Text("$reaction ${entries.size}") }
+                                        }
+                                    }
+                                }
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(formatTimeShort(msg.timestamp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     if (msg.editedAt != null) Text("Edited", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -179,7 +191,9 @@ fun MessagesScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                 TextButton(onClick = { replyToMessage = msg }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) { Text("Reply") }
                                 TextButton(onClick = { onPinMessage(msg.id, !msg.isPinned) }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) { Text(if (msg.isPinned) "Unpin" else "Pin") }
-                                TextButton(onClick = { onReact(msg.id, "👍") }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) { Text("👍") }
+                                listOf("👍", "❤️", "🎉", "👀").forEach { reaction ->
+                                    TextButton(onClick = { onReact(msg.id, reaction) }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) { Text(reaction) }
+                                }
                                 if (isOwner) {
                                     TextButton(onClick = { editingMessage = msg; editDraft = msg.body }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) { Text("Edit") }
                                     TextButton(onClick = { deletingMessage = msg }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) { Text("Delete") }
