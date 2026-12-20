@@ -34,10 +34,14 @@ fun MessagesScreen(
     conversations: List<ConversationEntity>,
     initialConversationId: String?,
     observeMessages: (String) -> Flow<List<MessageEntity>>,
-    onSendMessage: (ConversationEntity, String) -> Unit,
+    onSendMessage: (ConversationEntity, String, String?) -> Unit,
     employees: List<EmployeeEntity> = emptyList(),
     onCreateGroup: (String, List<String>, (String) -> Unit) -> Unit = { _, _, _ -> },
     onMarkRead: (String) -> Unit = {},
+    onEditMessage: (String, String) -> Unit = { _, _ -> },
+    onDeleteMessage: (String) -> Unit = {},
+    onPinMessage: (String, Boolean) -> Unit = { _, _ -> },
+    onReact: (String, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var activeConvId by remember(initialConversationId) { mutableStateOf(initialConversationId) }
@@ -51,6 +55,10 @@ fun MessagesScreen(
         LaunchedEffect(activeConv.id) { onMarkRead(activeConv.id) }
         val messages by observeMessages(activeConv.id).collectAsStateWithLifecycle(initialValue = emptyList())
         var draft by remember { mutableStateOf("") }
+        var replyToMessage by remember(activeConv.id) { mutableStateOf<MessageEntity?>(null) }
+        var editingMessage by remember { mutableStateOf<MessageEntity?>(null) }
+        var editDraft by remember { mutableStateOf("") }
+        var deletingMessage by remember { mutableStateOf<MessageEntity?>(null) }
 
         Column(modifier = modifier.fillMaxSize()) {
             Surface(
@@ -101,8 +109,31 @@ fun MessagesScreen(
                                         StatusBadge(badgeLabel, SardenaTheme.extended.info)
                                     }
                                 }
-                                Text(msg.body, style = MaterialTheme.typography.bodyMedium)
-                                Text(formatTimeShort(msg.timestamp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                if (msg.replyToMessageId != null) {
+                                    val parent = messages.firstOrNull { it.id == msg.replyToMessageId }
+                                    Text("Replying to ${parent?.senderName ?: "message"}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                }
+                                Text(
+                                    if (msg.deletedAt != null) "This message was deleted." else msg.body,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (msg.deletedAt != null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(formatTimeShort(msg.timestamp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (msg.editedAt != null) Text("Edited", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (msg.isPinned) StatusBadge("PINNED", SardenaTheme.extended.gold)
+                                }
+                            }
+                        }
+                        if (msg.deletedAt == null) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                TextButton(onClick = { replyToMessage = msg }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) { Text("Reply") }
+                                TextButton(onClick = { onPinMessage(msg.id, !msg.isPinned) }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) { Text(if (msg.isPinned) "Unpin" else "Pin") }
+                                TextButton(onClick = { onReact(msg.id, "👍") }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) { Text("👍") }
+                                if (isOwner) {
+                                    TextButton(onClick = { editingMessage = msg; editDraft = msg.body }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) { Text("Edit") }
+                                    TextButton(onClick = { deletingMessage = msg }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) { Text("Delete") }
+                                }
                             }
                         }
                     }
@@ -113,8 +144,15 @@ fun MessagesScreen(
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(10.dp),
+                Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (replyToMessage != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Replying to ${replyToMessage?.senderName}: ${replyToMessage?.body?.take(70)}", modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
+                            TextButton(onClick = { replyToMessage = null }) { Text("Cancel") }
+                        }
+                    }
+                    Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -129,15 +167,47 @@ fun MessagesScreen(
                     IconButton(
                         onClick = {
                             if (draft.isNotBlank()) {
-                                onSendMessage(activeConv, draft)
+                                onSendMessage(activeConv, draft, replyToMessage?.id)
                                 draft = ""
+                                replyToMessage = null
                             }
                         },
                         modifier = Modifier.testTag("chat_send_button")
                     ) {
                         Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send message", tint = MaterialTheme.colorScheme.primary)
                     }
+                    }
                 }
+            }
+            if (editingMessage != null) {
+                AlertDialog(
+                    onDismissRequest = { editingMessage = null },
+                    title = { Text("Edit message") },
+                    text = {
+                        OutlinedTextField(value = editDraft, onValueChange = { editDraft = it }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+                    },
+                    confirmButton = {
+                        Button(onClick = {
+                            editingMessage?.let { onEditMessage(it.id, editDraft) }
+                            editingMessage = null
+                        }, enabled = editDraft.isNotBlank()) { Text("Save") }
+                    },
+                    dismissButton = { TextButton(onClick = { editingMessage = null }) { Text("Cancel") } }
+                )
+            }
+            if (deletingMessage != null) {
+                AlertDialog(
+                    onDismissRequest = { deletingMessage = null },
+                    title = { Text("Delete message?") },
+                    text = { Text("The message content will be removed from the conversation view.") },
+                    confirmButton = {
+                        Button(onClick = {
+                            deletingMessage?.let { onDeleteMessage(it.id) }
+                            deletingMessage = null
+                        }) { Text("Delete") }
+                    },
+                    dismissButton = { TextButton(onClick = { deletingMessage = null }) { Text("Cancel") } }
+                )
             }
         }
     } else {
