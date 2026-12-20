@@ -20,23 +20,27 @@ class GodotHQActivity : GodotActivity() {
         const val ACTION_SYNC_SNAPSHOT = "com.example.godot.SYNC_SNAPSHOT"
         const val ACTION_SYNC_EVENT = "com.example.godot.SYNC_EVENT"
         const val ACTION_CAMERA_COMMAND = "com.example.godot.CAMERA_COMMAND"
+        const val ACTION_GODOT_READY = "com.example.godot.RUNTIME_READY"
         const val ACTION_GODOT_INTENT = "com.example.godot.GODOT_INTENT"
         const val EXTRA_SYNC_PAYLOAD = "com.example.godot.SYNC_PAYLOAD"
     }
 
     private var godotPlugin: SardenaGodotPlugin? = null
     private var receiverRegistered = false
+    @Volatile private var godotRuntimeReady = false
+
+    fun isGodotRuntimeReady(): Boolean = godotRuntimeReady
 
     private val officeSyncReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val payload = intent?.getStringExtra(EXTRA_SYNC_PAYLOAD).orEmpty()
-            if (payload.isBlank()) return
             when (intent?.action) {
-                ACTION_SYNC_SNAPSHOT -> godotPlugin?.dispatchFullSyncJson(payload)
-                ACTION_SYNC_EVENT -> godotPlugin?.dispatchEventJson(payload)
+                ACTION_GODOT_READY -> godotRuntimeReady = true
+                ACTION_SYNC_SNAPSHOT -> if (payload.isNotBlank()) godotPlugin?.dispatchFullSyncJson(payload)
+                ACTION_SYNC_EVENT -> if (payload.isNotBlank()) godotPlugin?.dispatchEventJson(payload)
                 ACTION_CAMERA_COMMAND -> {
-                    val command = intent?.getStringExtra("com.example.godot.CAMERA_ACTION").orEmpty()
-                    val target = intent?.getStringExtra("com.example.godot.CAMERA_TARGET").orEmpty()
+                    val command = intent.getStringExtra("com.example.godot.CAMERA_ACTION").orEmpty()
+                    val target = intent.getStringExtra("com.example.godot.CAMERA_TARGET").orEmpty()
                     godotPlugin?.dispatchCameraCommand(command, target)
                 }
             }
@@ -49,6 +53,7 @@ class GodotHQActivity : GodotActivity() {
             addAction(ACTION_SYNC_SNAPSHOT)
             addAction(ACTION_SYNC_EVENT)
             addAction(ACTION_CAMERA_COMMAND)
+            addAction(ACTION_GODOT_READY)
         }
         ContextCompat.registerReceiver(this, officeSyncReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         receiverRegistered = true
