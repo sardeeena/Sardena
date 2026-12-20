@@ -1829,7 +1829,8 @@ class OrchestrationEngine(
         body: String,
         replyByEmployee: EmployeeEntity?,
         persistOwnerMessage: Boolean = true,
-        replyToMessageId: String? = null
+        replyToMessageId: String? = null,
+        senderThreadType: String = "CHAT"
     ) {
         require(body.isNotBlank() && body.length <= 20_000) { "Message must contain 1–20,000 characters." }
         if (replyToMessageId != null) {
@@ -1855,7 +1856,13 @@ class OrchestrationEngine(
         val now = System.currentTimeMillis()
         if (persistOwnerMessage) {
             db.communicationDao().insertMessage(
-                MessageEntity(UUID.randomUUID().toString(), conversationId, senderId, senderName, replyByEmployee?.id ?: "ALL", "TEXT", body, timestamp = now, replyToMessageId = replyToMessageId)
+                MessageEntity(
+                    UUID.randomUUID().toString(), conversationId, senderId, senderName,
+                    replyByEmployee?.id ?: "ALL", "TEXT", body, timestamp = now,
+                    senderRole = if (senderId == CompanySeeder.OWNER_ID) "OWNER" else "AI_EMPLOYEE",
+                    threadType = senderThreadType,
+                    replyToMessageId = replyToMessageId
+                )
             )
             val conv = db.communicationDao().getConversation(conversationId)
             if (conv != null) {
@@ -1888,7 +1895,13 @@ class OrchestrationEngine(
             }
             val responseAt = System.currentTimeMillis()
             db.communicationDao().insertMessage(
-                MessageEntity(UUID.randomUUID().toString(), conversationId, replyByEmployee.id, replyByEmployee.name, senderId, "TEXT", replyText, timestamp = responseAt)
+                MessageEntity(
+                    UUID.randomUUID().toString(), conversationId, replyByEmployee.id, replyByEmployee.name,
+                    senderId, "TEXT", replyText, timestamp = responseAt,
+                    senderRole = "AI_EMPLOYEE",
+                    threadType = if (senderId == CompanySeeder.OWNER_ID) "CHAT" else "HANDOFF",
+                    replyToMessageId = replyToMessageId
+                )
             )
             db.communicationDao().updateConversationPreview(conversationId, replyText.take(90), responseAt)
             val ownerMembership = db.communicationDao().getMember(conversationId, CompanySeeder.OWNER_ID)
@@ -1910,6 +1923,84 @@ class OrchestrationEngine(
             }
             emitOfficeEvent(OfficeEventType.EMPLOYEE_MESSAGE_SENT, replyByEmployee.id, dept?.floorZone ?: "OPEN_PLAN", "Replied in chat", senderId)
         }
+    }
+
+    /**
+     * Owner-initiated, two-agent consultation inside a shared conversation.
+     * Both agents generate their own messages through their configured providers;
+     * no external action, task execution, or approval is bypassed.
+     */
+    suspend fun requestAgentCollaboration(
+        conversationId: String,
+        initiatingEmployeeId: String,
+        recipientEmployeeId: String,
+        objective: String
+    ) {
+        require(objective.isNotBlank() && objective.length <= 4_000) { "Collaboration objective must contain 1–4,000 characters." }
+        require(initiatingEmployeeId != recipientEmployeeId) { "Choose two different employees." }
+        val company = db.companyDao().getPrimaryCompany() ?: error("Company is not initialized.")
+        require(!company.isPaused) { "Collaboration is paused by Emergency Stop." }
+        val conversation = db.communicationDao().getConversation(conversationId)
+            ?: throw IllegalArgumentException("Conversation not found.")
+        require(conversation.companyId == company.id && conversation.conversationType in setOf("GROUP", "DEPARTMENT", "PROJECT", "TASK", "MEETING")) {
+            "Agent collaboration is only available in company group and scoped channels."
+        }
+        val initiator = db.employeeDao().getById(initiatingEmployeeId)
+            ?: throw IllegalArgumentException("Initiating employee not found.")
+        val recipient = db.employeeDao().getById(recipientEmployeeId)
+            ?: throw IllegalArgumentException("Consulting employee not found.")
+        listOf(initiator, recipient).forEach { employee ->
+            require(employee.companyId == company.id && employee.status == "ACTIVE") {
+                "Both collaborating employees must be active members of this company."
+            }
+            require(employee.toolsCsv.split(",").map { it.trim() }.contains("MSG_SEND")) {
+                "${employee.name} does not have the MSG_SEND capability."
+            }
+            require(db.communicationDao().getMember(conversationId, employee.id)?.membershipStatus == "ACTIVE") {
+                "${employee.name} is not an active member of this conversation."
+            }
+        }
+        val owner = db.ownerDao().getOwner()
+        val prompt = """
+            The Owner requests an internal expert handoff to ${recipient.name} (${recipient.jobTitle}).
+            Prepare a concise, evidence-aware handoff for that colleague.
+            State verified information separately from assumptions, identify open questions,
+            and specify what you need the colleague to analyze. Do not claim that you have
+            already contacted them or completed work that you have not performed.
+            Collaboration objective:
+            $objective
+        """.trimIndent()
+        sendDirectMessage(
+            conversationId = conversationId,
+            senderId = CompanySeeder.OWNER_ID,
+            senderName = owner?.displayName ?: "Owner",
+            body = prompt,
+            replyByEmployee = initiator,
+            persistOwnerMessage = true,
+            senderThreadType = "DELEGATION"
+        )
+        val handoff = db.communicationDao().getRecentMessagesInConversation(conversationId, 1).firstOrNull()
+            ?.takeIf { it.senderId == initiator.id }
+            ?: throw IllegalStateException("${initiator.name} did not produce a handoff.")
+        require(!handoff.body.startsWith("[FAILED]")) {
+            "${initiator.name}'s provider failed; no handoff was sent to ${recipient.name}."
+        }
+        val handoffBody = """
+            INTERNAL HANDOFF FROM ${initiator.name} TO ${recipient.name}
+            Objective: $objective
+
+            ${handoff.body}
+        """.trimIndent()
+        sendDirectMessage(
+            conversationId = conversationId,
+            senderId = initiator.id,
+            senderName = initiator.name,
+            body = handoffBody,
+            replyByEmployee = recipient,
+            persistOwnerMessage = true,
+            replyToMessageId = handoff.id,
+            senderThreadType = "HANDOFF"
+        )
     }
 
     suspend fun scheduleMeeting(title: String, agenda: String, participantIds: List<String>, zone: String = "CONFERENCE"): MeetingEntity {
