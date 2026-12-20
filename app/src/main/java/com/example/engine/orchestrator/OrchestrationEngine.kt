@@ -2053,6 +2053,17 @@ class OrchestrationEngine(
     }
 
     /**
+     * Matches the exact provider-resolution rules used by sendDirectMessage.
+     * Do not count an employee as an LLM reviewer when their assigned model falls
+     * back to the deterministic local engine.
+     */
+    private suspend fun hasConfiguredExternalMessageProvider(employee: EmployeeEntity): Boolean {
+        val model = db.aiRegistryDao().getModel(employee.modelId) ?: return false
+        val provider = db.aiRegistryDao().getProvider(model.providerId) ?: return false
+        return provider.isEnabled && provider.providerType != "LOCAL_ENGINE"
+    }
+
+    /**
      * Automatic independent QA gate for every validated task deliverable.
      * Two active same-company peers with MSG_SEND must explicitly PASS the evidence.
      * Missing reviewers, provider errors, ambiguity, disagreement or Emergency Stop fail closed.
@@ -2135,7 +2146,7 @@ class OrchestrationEngine(
             val eligibleCandidates = mutableListOf<EmployeeEntity>()
             for (candidate in candidates) {
                 // A deterministic offline template is not an independent AI reviewer.
-                if (modelRouter.resolveForEmployee(candidate).isExternalLlm) {
+                if (hasConfiguredExternalMessageProvider(candidate)) {
                     eligibleCandidates += candidate
                 }
             }
@@ -2253,7 +2264,7 @@ class OrchestrationEngine(
                 }
             val candidates = mutableListOf<EmployeeEntity>()
             for (agent in possibleAgents) {
-                if (modelRouter.resolveForEmployee(agent).isExternalLlm) candidates += agent
+                if (hasConfiguredExternalMessageProvider(agent)) candidates += agent
             }
             candidates.forEach { agent ->
                 if (db.communicationDao().getMember(channel.id, agent.id)?.membershipStatus != "ACTIVE") {
