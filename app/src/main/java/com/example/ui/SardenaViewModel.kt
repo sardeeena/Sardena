@@ -758,8 +758,9 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
                     "Completed a two-round quality review with ${participantEmployeeIds.size} agents and ${responses.size} responses."
                 )
                 _snackbar.value = "Team review completed: ${participantEmployeeIds.size} agents, ${responses.size} responses. Check the discussion for findings and disagreements."
-            }.onFailure {
-                _snackbar.value = it.message ?: "Team collaboration failed; review the conversation for completed responses."
+            }.onFailure { error ->
+                audit("TEAM_COLLABORATION_FAILED", "CONVERSATION", conversationId, "Team review failed after any persisted partial responses: ${error.message.orEmpty().take(300)}")
+                _snackbar.value = error.message ?: "Team collaboration failed; review the conversation for completed responses."
             }
         }
     }
