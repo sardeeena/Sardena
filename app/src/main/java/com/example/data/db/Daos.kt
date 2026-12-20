@@ -412,6 +412,9 @@ interface CommunicationDao {
     @Query("UPDATE conversations SET lastMessagePreview = :preview, lastMessageAt = :timestamp WHERE id = :conversationId")
     suspend fun updateConversationPreview(conversationId: String, preview: String, timestamp: Long)
 
+    @Query("UPDATE conversations SET title = :title WHERE id = :conversationId")
+    suspend fun renameConversation(conversationId: String, title: String): Int
+
     @Query("UPDATE conversation_members SET membershipStatus = :status WHERE conversationId = :conversationId AND participantId = :participantId")
     suspend fun updateMembershipStatus(conversationId: String, participantId: String, status: String)
 
