@@ -153,6 +153,28 @@ object CompanySeeder {
                 ConversationEntity("conv-announcements", DEFAULT_COMPANY_ID, "Company Announcements", "ANNOUNCEMENT", null, null, null, "ALL", "Welcome to ${companyName.ifBlank { "Sardena Holdings" }}.", now)
             )
         )
+
+        // Fresh v5 installations need the same normalized membership that the 4→5
+        // migration backfills for upgraded installations.
+        val seededConversationMembers = listOf(
+            ConversationMemberEntity("conv-owner-ceo", OWNER_ID, "OWNER", "OWNER", now, now),
+            ConversationMemberEntity("conv-owner-ceo", "emp-ceo", "EMPLOYEE", "MEMBER", now, now)
+        ) +
+            listOf("emp-ceo", "emp-coo", "emp-cfo", "emp-cto", "emp-cmo", "emp-cro", "emp-chro", "emp-cres", "emp-legal")
+                .map { ConversationMemberEntity("conv-exec-room", it, "EMPLOYEE", "MEMBER", now, now) } +
+            listOf(OWNER_ID).plus(employees.filter { it.status == "ACTIVE" }.map { it.id })
+                .distinct().map { id ->
+                    ConversationMemberEntity(
+                        "conv-announcements",
+                        id,
+                        if (id == OWNER_ID) "OWNER" else "EMPLOYEE",
+                        if (id == OWNER_ID) "OWNER" else "MEMBER",
+                        now,
+                        now
+                    )
+                } +
+            listOf(ConversationMemberEntity("conv-exec-room", OWNER_ID, "OWNER", "OWNER", now, now))
+        db.communicationDao().insertConversationMembers(seededConversationMembers)
         db.communicationDao().insertMessage(
             MessageEntity(
                 id = "msg-init-ceo",
