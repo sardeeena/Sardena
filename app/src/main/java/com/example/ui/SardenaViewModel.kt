@@ -642,17 +642,8 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             if (conversation.conversationType == "GROUP" || conversation.conversationType == "DEPARTMENT" ||
                 conversation.conversationType == "PROJECT" || conversation.conversationType == "TASK") {
-                val posted = runCatching { communicationManager.sendOwnerMessage(conversation.id, body, replyToMessageId = replyToMessageId) }
-                    .getOrElse {
-                        _snackbar.value = it.message ?: "Could not send group message."
-                        return@launch
-                    }
                 // Group delivery is opt-in per recipient: only active members explicitly @mentioned
                 // are routed into the existing single-agent response pipeline.
-                if (db.companyDao().getPrimaryCompany()?.isPaused == true) {
-                    _snackbar.value = "Message saved. AI responses are paused while Emergency Stop is active."
-                    return@launch
-                }
                 val activeMembers = db.communicationDao().getActiveMembers(conversation.id)
                 val mentionedAgents = activeMembers
                     .filter { it.participantType == "EMPLOYEE" }
@@ -663,6 +654,21 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
                             (body.contains("@${employee.name}", ignoreCase = true) ||
                              body.contains("@${employee.id}", ignoreCase = true))
                     }
+                runCatching {
+                    communicationManager.sendOwnerMessage(
+                        conversation.id,
+                        body,
+                        replyToMessageId = replyToMessageId,
+                        mentionedParticipantIds = mentionedAgents.map { it.id }
+                    )
+                }.onFailure {
+                    _snackbar.value = it.message ?: "Could not send group message."
+                    return@launch
+                }
+                if (db.companyDao().getPrimaryCompany()?.isPaused == true) {
+                    _snackbar.value = "Message saved. AI responses are paused while Emergency Stop is active."
+                    return@launch
+                }
                 val owner = (_authGate.value as? AuthGateState.Unlocked)?.owner
                 mentionedAgents.forEach { employee ->
                     orchestrator.sendDirectMessage(
