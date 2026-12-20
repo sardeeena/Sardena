@@ -13,6 +13,8 @@ signal lifecycle_changed(is_active: bool)
 
 const SCHEMA_VERSION := 1
 const MAX_DEDUP_IDS := 512
+const MAX_SNAPSHOT_CHARS := 2000000
+const MAX_EVENT_CHARS := 32768
 const ALLOWED_OUTBOUND_ACTIONS := [
 	"SELECT_EMPLOYEE",
 	"SELECT_DEPARTMENT",
@@ -42,22 +44,36 @@ func _ready() -> void:
 		emit_outbound_intent({"action": "REQUEST_RESYNC", "reason": "godot_ready"})
 
 func apply_full_sync(snapshot_json: String) -> void:
+	if snapshot_json.length() > MAX_SNAPSHOT_CHARS:
+		emit_outbound_intent({"action": "RENDER_ERROR", "message": "Full sync exceeds the supported size limit"})
+		return
 	var parsed: Variant = JSON.parse_string(snapshot_json)
 	if typeof(parsed) != TYPE_DICTIONARY:
 		emit_outbound_intent({"action": "RENDER_ERROR", "message": "Malformed full_sync JSON"})
 		return
 	var dict := parsed as Dictionary
+	if int(dict.get("schemaVersion", -1)) != SCHEMA_VERSION:
+		emit_outbound_intent({"action": "RENDER_ERROR", "message": "Unsupported full sync schema version"})
+		return
 	var seq := int(dict.get("sequenceNumber", 0))
+	if seq > 0 and seq < _last_sequence:
+		return # Never roll the scene back to an older full-state snapshot.
 	if seq > 0:
 		_last_sequence = seq
 	full_sync_received.emit(dict)
 
 func receive_sardena_event(event_json: String) -> void:
+	if event_json.length() > MAX_EVENT_CHARS:
+		emit_outbound_intent({"action": "RENDER_ERROR", "message": "Office event exceeds the supported size limit"})
+		return
 	var parsed: Variant = JSON.parse_string(event_json)
 	if typeof(parsed) != TYPE_DICTIONARY:
 		emit_outbound_intent({"action": "RENDER_ERROR", "message": "Malformed event JSON"})
 		return
 	var evt := parsed as Dictionary
+	if int(evt.get("schemaVersion", -1)) != SCHEMA_VERSION:
+		emit_outbound_intent({"action": "RENDER_ERROR", "message": "Unsupported office event schema version"})
+		return
 	var event_id := str(evt.get("id", ""))
 	if event_id.is_empty():
 		return
@@ -68,6 +84,8 @@ func receive_sardena_event(event_json: String) -> void:
 		_seen_event_ids.pop_front()
 
 	var seq := int(evt.get("sequenceNumber", 0))
+	if seq > 0 and seq <= _last_sequence:
+		return # Stale or already covered by the last full sync.
 	if _last_sequence > 0 and seq > _last_sequence + 1:
 		emit_outbound_intent({"action": "REQUEST_RESYNC", "reason": "sequence_gap"})
 	if seq > _last_sequence:
