@@ -19,6 +19,7 @@ class GodotHQActivity : GodotActivity() {
         const val EXTRA_INITIAL_SNAPSHOT = "com.example.godot.INITIAL_SNAPSHOT"
         const val ACTION_SYNC_SNAPSHOT = "com.example.godot.SYNC_SNAPSHOT"
         const val ACTION_SYNC_EVENT = "com.example.godot.SYNC_EVENT"
+        const val ACTION_CAMERA_COMMAND = "com.example.godot.CAMERA_COMMAND"
         const val ACTION_GODOT_INTENT = "com.example.godot.GODOT_INTENT"
         const val EXTRA_SYNC_PAYLOAD = "com.example.godot.SYNC_PAYLOAD"
     }
@@ -33,6 +34,11 @@ class GodotHQActivity : GodotActivity() {
             when (intent?.action) {
                 ACTION_SYNC_SNAPSHOT -> godotPlugin?.dispatchFullSyncJson(payload)
                 ACTION_SYNC_EVENT -> godotPlugin?.dispatchEventJson(payload)
+                ACTION_CAMERA_COMMAND -> {
+                    val command = intent?.getStringExtra("com.example.godot.CAMERA_ACTION").orEmpty()
+                    val target = intent?.getStringExtra("com.example.godot.CAMERA_TARGET").orEmpty()
+                    godotPlugin?.dispatchCameraCommand(command, target)
+                }
             }
         }
     }
@@ -42,6 +48,7 @@ class GodotHQActivity : GodotActivity() {
         val filter = IntentFilter().apply {
             addAction(ACTION_SYNC_SNAPSHOT)
             addAction(ACTION_SYNC_EVENT)
+            addAction(ACTION_CAMERA_COMMAND)
         }
         ContextCompat.registerReceiver(this, officeSyncReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         receiverRegistered = true
