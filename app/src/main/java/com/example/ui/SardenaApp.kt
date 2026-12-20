@@ -358,6 +358,7 @@ fun SardenaApp(viewModel: SardenaViewModel, initialConversationId: String? = nul
                         conversations = state.conversations,
                         initialConversationId = activeConversationId,
                         observeMessages = viewModel::observeMessages,
+                        searchMessages = viewModel::searchMessages,
                         onSendMessage = viewModel::sendChatMessage,
                         employees = state.employees,
                         onCreateGroup = viewModel::createGroupConversation,
