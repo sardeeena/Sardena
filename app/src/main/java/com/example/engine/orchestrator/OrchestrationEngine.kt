@@ -1854,16 +1854,17 @@ class OrchestrationEngine(
             require(membership?.membershipStatus == "ACTIVE") { "Employee is not an active member of this conversation." }
         }
         val now = System.currentTimeMillis()
+        var outboundMessageId: String? = null
         if (persistOwnerMessage) {
-            db.communicationDao().insertMessage(
-                MessageEntity(
-                    UUID.randomUUID().toString(), conversationId, senderId, senderName,
-                    replyByEmployee?.id ?: "ALL", "TEXT", body, timestamp = now,
-                    senderRole = if (senderId == CompanySeeder.OWNER_ID) "OWNER" else "AI_EMPLOYEE",
-                    threadType = senderThreadType,
-                    replyToMessageId = replyToMessageId
-                )
+            val outboundMessage = MessageEntity(
+                UUID.randomUUID().toString(), conversationId, senderId, senderName,
+                replyByEmployee?.id ?: "ALL", "TEXT", body, timestamp = now,
+                senderRole = if (senderId == CompanySeeder.OWNER_ID) "OWNER" else "AI_EMPLOYEE",
+                threadType = senderThreadType,
+                replyToMessageId = replyToMessageId
             )
+            outboundMessageId = outboundMessage.id
+            db.communicationDao().insertMessage(outboundMessage)
             val conv = db.communicationDao().getConversation(conversationId)
             if (conv != null) {
                 db.communicationDao().upsertConversation(conv.copy(lastMessagePreview = body.take(90), lastMessageAt = now))
@@ -1900,7 +1901,7 @@ class OrchestrationEngine(
                     senderId, "TEXT", replyText, timestamp = responseAt,
                     senderRole = "AI_EMPLOYEE",
                     threadType = if (senderId == CompanySeeder.OWNER_ID) "CHAT" else "HANDOFF",
-                    replyToMessageId = replyToMessageId
+                    replyToMessageId = outboundMessageId ?: replyToMessageId
                 )
             )
             db.communicationDao().updateConversationPreview(conversationId, replyText.take(90), responseAt)
