@@ -672,3 +672,34 @@ data class AgentPerformanceRecordEntity(
     val recordedAt: Long = System.currentTimeMillis()
 )
 
+
+
+/** Normalized participant membership for M5 conversations. */
+@Entity(
+    tableName = "conversation_members",
+    primaryKeys = ["conversationId", "participantId"],
+    indices = [Index("participantId"), Index("membershipStatus"), Index("lastReadAt")]
+)
+data class ConversationMemberEntity(
+    val conversationId: String,
+    val participantId: String,
+    val participantType: String,
+    val memberRole: String = "MEMBER",
+    val joinedAt: Long = System.currentTimeMillis(),
+    val lastReadAt: Long = 0L,
+    val isMuted: Boolean = false,
+    val isArchived: Boolean = false,
+    val membershipStatus: String = "ACTIVE"
+)
+
+@Entity(
+    tableName = "message_reactions",
+    primaryKeys = ["messageId", "participantId", "reaction"],
+    indices = [Index("messageId"), Index("participantId")]
+)
+data class MessageReactionEntity(
+    val messageId: String,
+    val participantId: String,
+    val reaction: String,
+    val createdAt: Long = System.currentTimeMillis()
+)
