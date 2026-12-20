@@ -343,9 +343,17 @@ fun VirtualOfficeScreen(
                     val hqContext = LocalContext.current
                     OutlinedButton(
                         onClick = {
-                            val launch = Intent(hqContext, GodotHQActivity::class.java)
-                                .putExtra(GodotHQActivity.EXTRA_INITIAL_SNAPSHOT, snapshot.toSnapshotJson())
-                            hqContext.startActivity(launch)
+                            val runtimeAvailable = bridgeDiagnostics?.availability in setOf(
+                                GodotBridgeAvailability.READY_AAR_PRESENT,
+                                GodotBridgeAvailability.ACTIVE
+                            )
+                            if (runtimeAvailable) {
+                                val launch = Intent(hqContext, GodotHQActivity::class.java)
+                                    .putExtra(GodotHQActivity.EXTRA_INITIAL_SNAPSHOT, snapshot.toSnapshotJson())
+                                hqContext.startActivity(launch)
+                            } else {
+                                showBridgeDialog = true
+                            }
                         },
                         modifier = Modifier.testTag("office_open_immersive_hq")
                     ) {
