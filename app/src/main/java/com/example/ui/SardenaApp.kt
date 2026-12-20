@@ -285,7 +285,10 @@ fun SardenaApp(viewModel: SardenaViewModel) {
                         tasks = state.tasks,
                         onCreateDepartment = viewModel::createDepartment,
                         onTogglePause = viewModel::toggleDepartmentPause,
-                        onDeleteDepartment = viewModel::deleteDepartment
+                        onDeleteDepartment = viewModel::deleteDepartment,
+                        onOpenDepartmentChannel = { department ->
+                            viewModel.openDepartmentChannel(department.id) { id -> activeConversationId = id; currentRoute = "messages" }
+                        }
                     )
                     "employees" -> EmployeesScreen(
                         employees = state.employees,
@@ -321,7 +324,13 @@ fun SardenaApp(viewModel: SardenaViewModel) {
                         onRunTaskNow = viewModel::runTaskNow,
                         onRetryTask = viewModel::retryTask,
                         onCancelTask = viewModel::cancelTask,
-                        onMoveTaskStatus = viewModel::moveTaskStatus
+                        onMoveTaskStatus = viewModel::moveTaskStatus,
+                        onOpenProjectChannel = { project ->
+                            viewModel.openProjectChannel(project.id) { id -> activeConversationId = id; currentRoute = "messages" }
+                        },
+                        onOpenTaskDiscussion = { task ->
+                            viewModel.openTaskDiscussion(task.id) { id -> activeConversationId = id; currentRoute = "messages" }
+                        }
                     )
                     "tasks" -> ProjectsTasksScreen(
                         projects = state.projects,
@@ -337,7 +346,13 @@ fun SardenaApp(viewModel: SardenaViewModel) {
                         onRunTaskNow = viewModel::runTaskNow,
                         onRetryTask = viewModel::retryTask,
                         onCancelTask = viewModel::cancelTask,
-                        onMoveTaskStatus = viewModel::moveTaskStatus
+                        onMoveTaskStatus = viewModel::moveTaskStatus,
+                        onOpenProjectChannel = { project ->
+                            viewModel.openProjectChannel(project.id) { id -> activeConversationId = id; currentRoute = "messages" }
+                        },
+                        onOpenTaskDiscussion = { task ->
+                            viewModel.openTaskDiscussion(task.id) { id -> activeConversationId = id; currentRoute = "messages" }
+                        }
                     )
                     "messages" -> MessagesScreen(
                         conversations = state.conversations,
