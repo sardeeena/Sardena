@@ -54,6 +54,13 @@ class GodotHQActivity : GodotActivity() {
         return setOf(plugin)
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intent.getStringExtra(EXTRA_INITIAL_SNAPSHOT)?.takeIf { it.isNotBlank() }?.let {
+            godotPlugin?.dispatchFullSyncJson(it)
+        }
+    }
+
     override fun onDestroy() {
         if (receiverRegistered) {
             unregisterReceiver(officeSyncReceiver)
