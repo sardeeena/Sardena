@@ -2159,7 +2159,7 @@ class OrchestrationEngine(
                 .take(2)
 
             if (eligible.size < 2) {
-                val reason = "Two independent active reviewers with MSG_SEND and an enabled non-local LLM provider are required; found ${eligible.size}. Configure two peer agents or resolve this task manually. Deterministic offline templates cannot issue QA acceptance. Self-review is prohibited."
+                val reason = "Two independent active reviewers with MSG_SEND and an enabled LLM provider other than the built-in deterministic offline engine are required; found ${eligible.size}. Configure two peer agents or resolve this task manually. Deterministic offline templates cannot issue QA acceptance. Self-review is prohibited."
                 recordGateFailure(reason, paused = true)
                 return Result.failure(IllegalStateException(reason))
             }
@@ -2291,7 +2291,7 @@ class OrchestrationEngine(
                         id = UUID.randomUUID().toString(), conversationId = channel.id,
                         senderId = "emp-ceo", senderName = "CEO — Workflow Coordinator",
                         recipientId = task.assigneeId, messageType = "ESCALATION",
-                        body = "Dependency blocker detected: ${prerequisite.title} is ${prerequisite.status}. Fewer than two active agents with enabled non-local LLM providers and MSG_SEND were available for independent blocker review; Owner intervention is required.",
+                        body = "Dependency blocker detected: ${prerequisite.title} is ${prerequisite.status}. Fewer than two active agents with enabled LLM provider other than the built-in deterministic offline engines and MSG_SEND were available for independent blocker review; Owner intervention is required.",
                         relatedProjectId = task.projectId, relatedTaskId = task.id,
                         timestamp = now, senderRole = "C_LEVEL", threadType = "ESCALATION"
                     )
