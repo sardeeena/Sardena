@@ -116,6 +116,10 @@ class M5CommunicationManagerTest {
         manager.react(message.id, employee.id, "👍", now = 210L)
         manager.react(message.id, employee.id, "👍", now = 211L)
         assertEquals(1, db.communicationDao().getAllReactions().size)
+        manager.toggleReaction(message.id, employee.id, "👍")
+        assertEquals(0, db.communicationDao().getAllReactions().size)
+        manager.toggleReaction(message.id, employee.id, "👍")
+        assertEquals(1, db.communicationDao().getAllReactions().size)
         manager.markRead(group.id, employee.id, now = 220L)
         assertEquals(0, db.communicationDao().getUnreadCount(group.id, employee.id))
     }
