@@ -222,11 +222,13 @@ class ConversationMembershipManager(private val db: SardenaDatabase) {
             require(participantId != CompanySeeder.OWNER_ID) { "The Owner cannot be removed." }
             val conversation = db.communicationDao().getConversation(conversationId)
                 ?: throw IllegalArgumentException("Conversation not found.")
-            require(conversation.conversationType != "OWNER_CEO") { "The Owner–CEO line is protected." }
+            require(conversation.conversationType in setOf("GROUP", "DEPARTMENT", "PROJECT", "TASK")) {
+                "Membership cannot be changed for this protected conversation type."
+            }
             db.communicationDao().getMember(conversationId, participantId)
                 ?: throw IllegalArgumentException("Participant is not a member.")
             db.communicationDao().updateMembershipStatus(conversationId, participantId, "REMOVED")
-            val remaining = conversation.participantIdsCsv.split(",").map { it.trim() }.filter { it.isNotBlank() && it != participantId }
+            val remaining = db.communicationDao().getActiveMembers(conversationId).map { it.participantId }
             db.communicationDao().upsertConversation(conversation.copy(participantIdsCsv = remaining.joinToString(",")))
         }
 
