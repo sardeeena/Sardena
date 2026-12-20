@@ -299,7 +299,7 @@ fun MessagesScreen(
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Selected agents each review the objective independently, then cross-review the team's findings in a second round. Provider usage depends on the number of selected agents.")
-                            Text("${selectedTeamIds.size} of ${eligibleTeam.size} eligible agents selected")
+                            Text("${selectedTeamIds.size} of ${eligibleTeam.size} eligible agents selected (up to 24 per review)")
                             Column(
                                 modifier = Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -308,7 +308,7 @@ fun MessagesScreen(
                                     Row(
                                         modifier = Modifier.fillMaxWidth().clickable {
                                             selectedTeamIds = if (employee.id in selectedTeamIds) selectedTeamIds - employee.id
-                                                else if (selectedTeamIds.size < 12) selectedTeamIds + employee.id else selectedTeamIds
+                                                else if (selectedTeamIds.size < 24) selectedTeamIds + employee.id else selectedTeamIds
                                         }.padding(vertical = 5.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -338,7 +338,7 @@ fun MessagesScreen(
                     },
                     confirmButton = {
                         TextButton(
-                            enabled = selectedTeamIds.size in 2..12 && teamReviewObjective.isNotBlank(),
+                            enabled = selectedTeamIds.size in 2..24 && teamReviewObjective.isNotBlank(),
                             onClick = {
                                 onRequestTeamCollaboration(activeConv.id, selectedTeamIds.toList(), teamReviewObjective)
                                 showTeamReview = false
