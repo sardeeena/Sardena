@@ -168,7 +168,7 @@ tasks.register<Sync>("prepareGodotHQAssets") {
   }
   into(godotHqAssetsDir)
 }
-android.sourceSets.getByName("main").assets.srcDir(godotHqAssetsDir)
+android.sourceSets.getByName("main").assets.srcDir("build/generated/godotHqAssets")
 tasks.named("preBuild").configure {
   dependsOn("prepareGodotHQAssets")
 }
