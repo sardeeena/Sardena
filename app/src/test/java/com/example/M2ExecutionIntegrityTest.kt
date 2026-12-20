@@ -55,6 +55,19 @@ class M2ExecutionIntegrityTest {
                     override val providerId: String = entity.id
                     override val providerLabel: String = entity.name
                     override suspend fun generate(request: AiRequest, model: AiModelEntity): AiResponse {
+                        if (request.userPrompt.contains("AUTOMATIC INDEPENDENT QA ACCEPTANCE GATE", ignoreCase = true)) {
+                            return AiResponse.Success(
+                                content = "VERDICT: PASS\\nIndependent test fixture confirms the supplied deliverable meets the seeded acceptance criteria.",
+                                modelUsed = model.modelIdentifier,
+                                providerId = entity.id,
+                                providerLabel = entity.name,
+                                executionOrigin = ExecutionOrigin.LLM_GENERATED,
+                                promptTokensEst = 8,
+                                completionTokensEst = 18,
+                                durationMs = 1,
+                                isDeterministicFallback = false
+                            )
+                        }
                         return fakeProviderBehavior?.invoke(request, model)
                             ?: AiResponse.Failure("No fake provider behavior configured")
                     }
@@ -72,6 +85,36 @@ class M2ExecutionIntegrityTest {
 
     private suspend fun seedCompany() {
         CompanySeeder.seedIfNeeded(db, "Sardena M2 Labs", "Technology", "Owner Test")
+        // Successful execution tests must provide two real-LLM-capable peer reviewers;
+        // deterministic offline templates are deliberately not accepted as QA verdicts.
+        val qaProvider = AiProviderEntity(
+            id = "prov-qa-test",
+            name = "QA Test LLM",
+            providerType = "LOCAL_SERVER",
+            baseUrl = "http://127.0.0.1:11434/v1",
+            isEnabled = true
+        )
+        val qaModel = AiModelEntity(
+            id = "model-qa-test",
+            providerId = qaProvider.id,
+            name = "QA Test Model",
+            modelIdentifier = "qa-test-1",
+            profile = "GENERAL",
+            licenseName = "Apache-2.0",
+            isActive = true
+        )
+        db.aiRegistryDao().upsertProvider(qaProvider)
+        db.aiRegistryDao().upsertModel(qaModel)
+        db.employeeDao().getAll()
+            .filter { employee ->
+                employee.id != "emp-ceo" &&
+                    employee.id != CompanySeeder.OWNER_ID &&
+                    employee.status == "ACTIVE" &&
+                    employee.toolsCsv.split(",").map { it.trim() }.contains("MSG_SEND")
+            }
+            .forEach { employee ->
+                db.employeeDao().update(employee.copy(modelId = qaModel.id))
+            }
     }
 
     private suspend fun seedTask(
