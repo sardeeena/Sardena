@@ -5,6 +5,8 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
+import android.provider.OpenableColumns
+import java.io.ByteArrayOutputStream
 import androidx.core.content.FileProvider
 import com.example.data.db.CompanySeeder
 import com.example.data.db.DeliverableEntity
@@ -20,6 +22,122 @@ class DeliverableFileManager(private val context: Context) {
 
     private val baseDir: File
         get() = File(context.filesDir, "deliverables").apply { if (!exists()) mkdirs() }
+
+
+    companion object {
+        const val MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
+        private val ALLOWED_ATTACHMENT_MIMES = setOf(
+            "image/jpeg", "image/png", "image/webp", "application/pdf",
+            "text/plain", "text/csv", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        )
+    }
+
+    fun importConversationAttachment(
+        uri: Uri,
+        createdByEmployeeId: String,
+        conversationId: String
+    ): DeliverableEntity {
+        val resolver = context.contentResolver
+        val mime = (resolver.getType(uri) ?: "application/octet-stream").substringBefore(';').lowercase()
+        require(mime in ALLOWED_ATTACHMENT_MIMES) { "This file type is not allowed in conversations." }
+        val displayName = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        } ?: "attachment"
+        val input = resolver.openInputStream(uri) ?: error("Cannot open the selected attachment.")
+        val output = ByteArrayOutputStream()
+        input.use { stream ->
+            val buffer = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val count = stream.read(buffer)
+                if (count < 0) break
+                total += count
+                require(total <= MAX_ATTACHMENT_BYTES) { "Attachments are limited to 20 MB." }
+                output.write(buffer, 0, count)
+            }
+        }
+        return storeConversationAttachment(displayName, mime, output.toByteArray(), createdByEmployeeId, conversationId)
+    }
+
+    fun storeConversationAttachment(
+        displayName: String,
+        mimeType: String,
+        bytes: ByteArray,
+        createdByEmployeeId: String,
+        conversationId: String
+    ): DeliverableEntity {
+        require(mimeType.lowercase() in ALLOWED_ATTACHMENT_MIMES) { "Unsupported attachment type." }
+        require(bytes.isNotEmpty() && bytes.size <= MAX_ATTACHMENT_BYTES) { "Attachment must be between 1 byte and 20 MB." }
+        validateConversationAttachmentPayload(mimeType.lowercase(), bytes)
+        val ext = displayName.substringAfterLast('.', "").lowercase().replace(Regex("[^a-z0-9]"), "").take(8)
+            .ifBlank { extensionForMime(mimeType) }
+        val uniqueBase = "${displayName.substringBeforeLast('.', displayName)}_${UUID.randomUUID().toString().take(8)}"
+        val fileName = sanitizeFileName(uniqueBase, ext)
+        val file = safeResolve(fileName)
+        file.writeBytes(bytes)
+        return DeliverableEntity(
+            id = "attachment-${UUID.randomUUID()}",
+            companyId = CompanySeeder.DEFAULT_COMPANY_ID,
+            title = displayName.take(120),
+            format = "ATTACHMENT",
+            fileName = fileName,
+            filePath = file.absolutePath,
+            sizeBytes = bytes.size.toLong(),
+            createdByEmployeeId = createdByEmployeeId,
+            summary = "Conversation attachment for $conversationId",
+            sha256 = sha256(bytes),
+            validationStatus = "VALID",
+            validationNotes = "MIME:$mimeType; allowlist and file signature validated."
+        )
+    }
+
+    fun readStoredBytes(deliverable: DeliverableEntity): ByteArray {
+        val file = safeResolve(deliverable.fileName)
+        require(file.isFile && file.length() == deliverable.sizeBytes) { "Attachment file is missing or has changed." }
+        val bytes = file.readBytes()
+        require(sha256(bytes) == deliverable.sha256) { "Attachment integrity check failed." }
+        return bytes
+    }
+
+    fun restoreConversationAttachment(
+        id: String, title: String, fileName: String, mimeType: String, bytes: ByteArray,
+        createdByEmployeeId: String, companyId: String, createdAt: Long, expectedSha256: String
+    ): DeliverableEntity {
+        require(sha256(bytes) == expectedSha256) { "Backup attachment checksum mismatch." }
+        val stored = storeConversationAttachment(fileName, mimeType, bytes, createdByEmployeeId, "RESTORE")
+        return stored.copy(
+            id = id, companyId = companyId, title = title, createdAt = createdAt,
+            sha256 = expectedSha256, summary = "Restored conversation attachment"
+        )
+    }
+
+    private fun extensionForMime(mime: String): String = when (mime) {
+        "image/jpeg" -> "jpg"
+        "image/png" -> "png"
+        "image/webp" -> "webp"
+        "application/pdf" -> "pdf"
+        "text/csv" -> "csv"
+        "text/plain" -> "txt"
+        else -> "bin"
+    }
+
+    fun validateConversationAttachmentPayload(mime: String, bytes: ByteArray) {
+        require(mime in ALLOWED_ATTACHMENT_MIMES) { "Unsupported attachment MIME type." }
+        require(bytes.isNotEmpty() && bytes.size <= MAX_ATTACHMENT_BYTES) { "Attachment must be between 1 byte and 20 MB." }
+        when (mime) {
+            "application/pdf" -> require(bytes.size >= 5 && bytes.copyOfRange(0, 5).toString(Charsets.US_ASCII) == "%PDF-") { "Invalid PDF file." }
+            "image/png" -> require(bytes.size >= 8 && bytes.take(8).map { it.toInt() and 0xff } == listOf(137,80,78,71,13,10,26,10)) { "Invalid PNG file." }
+            "image/jpeg" -> require(bytes.size >= 3 && bytes[0] == 0xff.toByte() && bytes[1] == 0xd8.toByte() && bytes[2] == 0xff.toByte()) { "Invalid JPEG file." }
+            "image/webp" -> require(bytes.size >= 12 && bytes.copyOfRange(0,4).toString(Charsets.US_ASCII) == "RIFF" && bytes.copyOfRange(8,12).toString(Charsets.US_ASCII) == "WEBP") { "Invalid WebP file." }
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation" ->
+                require(bytes.size >= 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4b.toByte()) { "Invalid Office document." }
+            "text/plain", "text/csv" -> require(bytes.none { it == 0.toByte() }) { "Invalid text attachment." }
+        }
+    }
 
     fun sanitizeFileName(raw: String, ext: String): String {
         val clean = raw.lowercase()

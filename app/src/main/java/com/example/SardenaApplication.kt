@@ -1,6 +1,15 @@
 package com.example
 
 import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.app.PendingIntent
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import com.example.data.backup.BackupManager
 import com.example.data.db.SardenaDatabase
 import com.example.data.files.DeliverableFileManager
@@ -37,12 +46,49 @@ class SardenaApplication : Application() {
     lateinit var orchestrator: OrchestrationEngine
         private set
 
+    fun showConversationNotification(title: String, body: String, conversationId: String) {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+            val openConversation = Intent(this, MainActivity::class.java).apply {
+                putExtra(MainActivity.EXTRA_CONVERSATION_ID, conversationId)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                this, conversationId.hashCode(), openConversation,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notification = NotificationCompat.Builder(this, MESSAGE_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.sym_action_chat)
+                .setContentTitle(title.take(80))
+                .setContentText(body.take(180))
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body.take(500)))
+                .setAutoCancel(true)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setContentIntent(pendingIntent)
+                .build()
+            NotificationManagerCompat.from(this).notify(conversationId.hashCode(), notification)
+        }
+    }
+
+    companion object {
+        const val MESSAGE_CHANNEL_ID = "sardena_messages_v1"
+    }
+
     override fun onCreate() {
         super.onCreate()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                MESSAGE_CHANNEL_ID,
+                "Sardena messages",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply { description = "Replies and updates from your AI workforce" }
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
         database = SardenaDatabase.getInstance(this)
         securityPrefs = SecurityPreferences(this)
         fileManager = DeliverableFileManager(this)
-        backupManager = BackupManager(database)
+        backupManager = BackupManager(database, fileManager)
         godotBridge = ReflectiveGodotBridge(this)
         godotSyncManager = GodotBridgeSyncManager(godotBridge)
         workScheduler = SardenaWorkScheduler(this)

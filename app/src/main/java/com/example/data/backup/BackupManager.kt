@@ -7,6 +7,8 @@ import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.UUID
+import android.util.Base64
+import com.example.data.files.DeliverableFileManager
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
@@ -41,17 +43,18 @@ sealed class RestoreResult {
 }
 
 /**
- * Authenticated AES-256-GCM backup archive manager (schema v4).
+ * Authenticated AES-256-GCM backup archive manager (schema v6).
  * Explicitly NEVER exports API keys, Keystore material, or passcodes.
- * Fully backward-compatible with v1 and v2 .sardena backups.
+ * Reads legacy v1–v5 .sardena backups; v6 adds validated conversation attachment bytes.
  */
-class BackupManager(private val db: SardenaDatabase) {
+class BackupManager(private val db: SardenaDatabase, private val fileManager: DeliverableFileManager? = null) {
 
     companion object {
         private val MAGIC = "SRDN1".toByteArray(Charsets.US_ASCII)
         private const val SALT_LEN = 16
         private const val IV_LEN = 12
         private const val ITERATIONS = 100_000
+        private const val MAX_BACKUP_ATTACHMENT_BYTES = 64L * 1024L * 1024L
     }
 
     suspend fun createEncryptedBackupBytes(password: String): Pair<ByteArray, BackupMetadataEntity> {
@@ -66,6 +69,8 @@ class BackupManager(private val db: SardenaDatabase) {
         val executions = db.taskDao().getAllExecutions()
         val convs = db.communicationDao().getConversations()
         val msgs = db.communicationDao().getAllMessages()
+        val conversationMembers = db.communicationDao().getAllConversationMembers()
+        val messageReactions = db.communicationDao().getAllReactions()
         val deliverables = db.knowledgeDao().getAllDeliverables()
         val companyMem = db.knowledgeDao().getAllCompanyMemory()
         val deptMem = db.knowledgeDao().getAllDepartmentMemory()
@@ -76,9 +81,10 @@ class BackupManager(private val db: SardenaDatabase) {
         val ceoPlanSteps = db.ceoDao().getAllSteps()
         val deliverableVersions = db.ceoDao().getAllVersions()
         val perfRecords = db.ceoDao().getAllPerformanceRecords()
+        var attachmentBytesTotal = 0L
 
         val root = JSONObject().apply {
-            put("schemaVersion", 4)
+            put("schemaVersion", 6)
             put("exportedAt", System.currentTimeMillis())
             put("company", JSONObject().apply {
                 put("id", company.id); put("name", company.name); put("tagline", company.tagline)
@@ -195,6 +201,36 @@ class BackupManager(private val db: SardenaDatabase) {
                         put("relatedProjectId", m.relatedProjectId ?: JSONObject.NULL)
                         put("attachmentDeliverableId", m.attachmentDeliverableId ?: JSONObject.NULL)
                         put("senderRole", m.senderRole); put("threadType", m.threadType)
+                        put("replyToMessageId", m.replyToMessageId ?: JSONObject.NULL)
+                        put("editedAt", m.editedAt ?: JSONObject.NULL)
+                        put("deletedAt", m.deletedAt ?: JSONObject.NULL)
+                        put("isPinned", m.isPinned)
+                        put("mentionedParticipantIdsCsv", m.mentionedParticipantIdsCsv)
+                    })
+                }
+            })
+            put("conversationMembers", JSONArray().apply {
+                conversationMembers.forEach { member ->
+                    put(JSONObject().apply {
+                        put("conversationId", member.conversationId)
+                        put("participantId", member.participantId)
+                        put("participantType", member.participantType)
+                        put("memberRole", member.memberRole)
+                        put("joinedAt", member.joinedAt)
+                        put("lastReadAt", member.lastReadAt)
+                        put("isMuted", member.isMuted)
+                        put("isArchived", member.isArchived)
+                        put("membershipStatus", member.membershipStatus)
+                    })
+                }
+            })
+            put("messageReactions", JSONArray().apply {
+                messageReactions.forEach { reaction ->
+                    put(JSONObject().apply {
+                        put("messageId", reaction.messageId)
+                        put("participantId", reaction.participantId)
+                        put("reaction", reaction.reaction)
+                        put("createdAt", reaction.createdAt)
                     })
                 }
             })
@@ -238,6 +274,17 @@ class BackupManager(private val db: SardenaDatabase) {
                         put("summary", dl.summary); put("sha256", dl.sha256); put("createdAt", dl.createdAt)
                         put("executionOrigin", dl.executionOrigin); put("validationStatus", dl.validationStatus)
                         put("validationNotes", dl.validationNotes); put("currentVersion", dl.currentVersion)
+                        if (dl.format == "ATTACHMENT") {
+                            val manager = fileManager ?: error("Attachment-aware backup requires the private file manager.")
+                            val mime = dl.validationNotes.substringAfter("MIME:", "application/octet-stream").substringBefore(";")
+                            val attachmentBytes = manager.readStoredBytes(dl)
+                            attachmentBytesTotal += attachmentBytes.size
+                            require(attachmentBytesTotal <= MAX_BACKUP_ATTACHMENT_BYTES) {
+                                "Attachments in one backup are limited to 64 MB total."
+                            }
+                            put("attachmentMimeType", mime)
+                            put("attachmentBytesBase64", Base64.encodeToString(attachmentBytes, Base64.NO_WRAP))
+                        }
                     })
                 }
             })
@@ -372,6 +419,25 @@ class BackupManager(private val db: SardenaDatabase) {
             cipher.init(Cipher.DECRYPT_MODE, deriveKey(password, salt), GCMParameterSpec(128, iv))
             val plain = cipher.doFinal(ct)
             val json = JSONObject(String(plain, Charsets.UTF_8))
+            var inspectedAttachmentBytes = 0L
+            json.optJSONArray("deliverables")?.let { attachments ->
+                for (index in 0 until attachments.length()) {
+                    val item = attachments.getJSONObject(index)
+                    if (item.optString("format") == "ATTACHMENT") {
+                        val manager = fileManager ?: error("Attachment-aware backup inspection requires the private file manager.")
+                        val bytes = Base64.decode(item.getString("attachmentBytesBase64"), Base64.DEFAULT)
+                        inspectedAttachmentBytes += bytes.size
+                        require(inspectedAttachmentBytes <= MAX_BACKUP_ATTACHMENT_BYTES) {
+                            "Backup attachments exceed the 64 MB total limit."
+                        }
+                        val mime = item.optString("attachmentMimeType", "application/octet-stream")
+                        manager.validateConversationAttachmentPayload(mime, bytes)
+                        require(sha256Hex(bytes) == item.optString("sha256")) {
+                            "Attachment checksum mismatch in backup."
+                        }
+                    }
+                }
+            }
             val preview = BackupPreview(
                 schemaVersion = json.optInt("schemaVersion", 1),
                 companyName = json.getJSONObject("company").optString("name", "Sardena Company"),
@@ -632,9 +698,69 @@ class BackupManager(private val db: SardenaDatabase) {
                     attachmentDeliverableId = if (o.isNull("attachmentDeliverableId")) null else o.optString("attachmentDeliverableId"),
                     timestamp = o.optLong("timestamp", System.currentTimeMillis()),
                     senderRole = o.optString("senderRole"),
-                    threadType = o.optString("threadType", "CHAT")
+                    threadType = o.optString("threadType", "CHAT"),
+                    replyToMessageId = if (o.isNull("replyToMessageId")) null else o.optString("replyToMessageId"),
+                    editedAt = if (o.isNull("editedAt")) null else o.optLong("editedAt"),
+                    deletedAt = if (o.isNull("deletedAt")) null else o.optLong("deletedAt"),
+                    isPinned = o.optBoolean("isPinned", false),
+                    mentionedParticipantIdsCsv = o.optString("mentionedParticipantIdsCsv")
                 )
             })
+        }
+
+        // M5 communication metadata is optional in v1-v4 archives.
+        db.communicationDao().clearConversationMembers()
+        json.optJSONArray("conversationMembers")?.let { arr ->
+            db.communicationDao().upsertAllConversationMembers((0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                ConversationMemberEntity(
+                    conversationId = o.getString("conversationId"),
+                    participantId = o.getString("participantId"),
+                    participantType = o.optString("participantType", "EMPLOYEE"),
+                    memberRole = o.optString("memberRole", "MEMBER"),
+                    joinedAt = o.optLong("joinedAt", System.currentTimeMillis()),
+                    lastReadAt = o.optLong("lastReadAt", 0L),
+                    isMuted = o.optBoolean("isMuted", false),
+                    isArchived = o.optBoolean("isArchived", false),
+                    membershipStatus = o.optString("membershipStatus", "ACTIVE")
+                )
+            })
+        }
+        db.communicationDao().clearReactions()
+        json.optJSONArray("messageReactions")?.let { arr ->
+            db.communicationDao().upsertReactions((0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                MessageReactionEntity(
+                    messageId = o.getString("messageId"),
+                    participantId = o.getString("participantId"),
+                    reaction = o.getString("reaction"),
+                    createdAt = o.optLong("createdAt", System.currentTimeMillis())
+                )
+            })
+        }
+
+        if (json.optJSONArray("conversationMembers") == null) {
+            // Legacy v1-v4 archives only carried participantIdsCsv.
+            val allEmployees = db.employeeDao().getAll()
+            val legacyMembers = db.communicationDao().getConversations().flatMap { conversation ->
+                val tokens = conversation.participantIdsCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }.distinct()
+                val participantIds = if ("ALL" in tokens) {
+                    listOf(CompanySeeder.OWNER_ID) + allEmployees
+                        .filter { it.companyId == conversation.companyId && it.status == "ACTIVE" }
+                        .map { it.id }
+                } else tokens
+                participantIds.distinct().map { participantId ->
+                    ConversationMemberEntity(
+                        conversationId = conversation.id,
+                        participantId = participantId,
+                        participantType = if (participantId == CompanySeeder.OWNER_ID) "OWNER" else "EMPLOYEE",
+                        memberRole = if (participantId == CompanySeeder.OWNER_ID) "OWNER" else "MEMBER",
+                        joinedAt = conversation.lastMessageAt,
+                        lastReadAt = 0L
+                    )
+                }
+            }
+            db.communicationDao().upsertAllConversationMembers(legacyMembers)
         }
 
         db.knowledgeDao().clearCompanyMemory()
@@ -687,15 +813,35 @@ class BackupManager(private val db: SardenaDatabase) {
         }
 
         // Deliverables & versions (optional in v1/v2)
+        var restoredAttachmentBytesTotal = 0L
         db.knowledgeDao().clearDeliverables()
         json.optJSONArray("deliverables")?.let { arr ->
             db.knowledgeDao().upsertDeliverables((0 until arr.length()).map { i ->
                 val o = arr.getJSONObject(i)
-                DeliverableEntity(
+                val format = o.optString("format", "MD")
+                if (format == "ATTACHMENT") {
+                    val manager = fileManager ?: error("Attachment restore requires the private file manager.")
+                    val attachmentBytes = Base64.decode(o.getString("attachmentBytesBase64"), Base64.DEFAULT)
+                    restoredAttachmentBytesTotal += attachmentBytes.size
+                    require(restoredAttachmentBytesTotal <= MAX_BACKUP_ATTACHMENT_BYTES) {
+                        "Restored attachments exceed the 64 MB backup limit."
+                    }
+                    manager.restoreConversationAttachment(
+                        id = o.getString("id"),
+                        title = o.getString("title"),
+                        fileName = o.optString("fileName", "attachment"),
+                        mimeType = o.optString("attachmentMimeType", "application/octet-stream"),
+                        bytes = attachmentBytes,
+                        createdByEmployeeId = o.optString("createdByEmployeeId"),
+                        companyId = o.optString("companyId", companyId),
+                        createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                        expectedSha256 = o.optString("sha256")
+                    )
+                } else DeliverableEntity(
                     id = o.getString("id"),
                     companyId = o.optString("companyId", companyId),
                     title = o.getString("title"),
-                    format = o.optString("format", "MD"),
+                    format = format,
                     fileName = o.optString("fileName"),
                     filePath = o.optString("filePath"),
                     sizeBytes = o.optLong("sizeBytes", 0L),

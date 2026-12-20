@@ -1,6 +1,8 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Intent
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.SardenaApplication
@@ -12,6 +14,7 @@ import com.example.engine.godot.GodotRuntimeDiagnostics
 import com.example.engine.godot.OfficeEvent
 import com.example.engine.godot.OfficeEventType
 import com.example.engine.godot.OfficeStateMapper
+import com.example.engine.communication.ConversationMembershipManager
 import com.example.engine.godot.OfficeWorldSnapshot
 import com.example.engine.orchestrator.CeoExecutiveAgent
 import com.example.engine.orchestrator.TaskStateMachine
@@ -74,6 +77,7 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
     private val prefs = app.securityPrefs
     val fileManager = app.fileManager
     val orchestrator = app.orchestrator
+    private val communicationManager = ConversationMembershipManager(db)
 
     private val _authGate = MutableStateFlow<AuthGateState>(AuthGateState.Loading)
     private val _snackbar = MutableStateFlow<String?>(null)
@@ -190,6 +194,13 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
 
     fun observeMessages(conversationId: String): Flow<List<MessageEntity>> =
         db.communicationDao().observeMessages(conversationId)
+
+    fun searchMessages(query: String): Flow<List<MessageEntity>> = flow {
+        emit(if (query.isBlank()) emptyList() else db.communicationDao().searchMessages(query.trim()))
+    }
+
+    fun observeConversationUnreadCount(conversationId: String): Flow<Int> =
+        db.communicationDao().observeConversationUnreadCount(conversationId, CompanySeeder.OWNER_ID)
 
     fun observeExecutions(taskId: String): Flow<List<TaskExecutionEntity>> =
         db.taskDao().observeExecutionsForTask(taskId)
@@ -633,22 +644,283 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     // --- Messaging & Meetings ---
-    fun sendChatMessage(conversation: ConversationEntity, body: String) {
+    private suspend fun notifyOwnerOfEmployeeReply(conversationId: String, employee: EmployeeEntity) {
+        val ownerMembership = db.communicationDao().getMember(conversationId, CompanySeeder.OWNER_ID)
+        if (ownerMembership?.isMuted == true || ownerMembership?.isArchived == true || ownerMembership?.membershipStatus != "ACTIVE") return
+        val reply = db.communicationDao().getRecentMessagesInConversation(conversationId, 1).firstOrNull()
+            ?.takeIf { it.senderId == employee.id } ?: return
+        app.showConversationNotification("${employee.name} replied", reply.body, conversationId)
+    }
+
+    fun sendChatMessage(conversation: ConversationEntity, body: String, replyToMessageId: String? = null) {
         viewModelScope.launch {
+            if (conversation.conversationType == "GROUP" || conversation.conversationType == "DEPARTMENT" ||
+                conversation.conversationType == "PROJECT" || conversation.conversationType == "TASK" || conversation.conversationType == "MEETING") {
+                // Group delivery is opt-in per recipient: only active members explicitly @mentioned
+                // are routed into the existing single-agent response pipeline.
+                val activeMembers = db.communicationDao().getActiveMembers(conversation.id)
+                val mentionedAgents = activeMembers
+                    .filter { it.participantType == "EMPLOYEE" }
+                    .mapNotNull { member -> db.employeeDao().getById(member.participantId) }
+                    .filter { employee ->
+                        val capabilities = employee.toolsCsv.split(",").map { it.trim() }.toSet()
+                        employee.status == "ACTIVE" && "MSG_SEND" in capabilities &&
+                            (body.contains("@${employee.name}", ignoreCase = true) ||
+                             body.contains("@${employee.id}", ignoreCase = true))
+                    }
+                runCatching {
+                    communicationManager.sendOwnerMessage(
+                        conversation.id,
+                        body,
+                        replyToMessageId = replyToMessageId,
+                        mentionedParticipantIds = mentionedAgents.map { it.id }
+                    )
+                }.onFailure {
+                    _snackbar.value = it.message ?: "Could not send group message."
+                    return@launch
+                }
+                if (db.companyDao().getPrimaryCompany()?.isPaused == true) {
+                    _snackbar.value = "Message saved. AI responses are paused while Emergency Stop is active."
+                    return@launch
+                }
+                val owner = (_authGate.value as? AuthGateState.Unlocked)?.owner
+                mentionedAgents.forEach { employee ->
+                    orchestrator.sendDirectMessage(
+                        conversation.id,
+                        owner?.id ?: CompanySeeder.OWNER_ID,
+                        owner?.displayName ?: "Owner",
+                        body.trim(),
+                        employee,
+                        persistOwnerMessage = false,
+                        replyToMessageId = replyToMessageId
+                    )
+                    notifyOwnerOfEmployeeReply(conversation.id, employee)
+                }
+                if (mentionedAgents.isEmpty()) {
+                    _snackbar.value = "Message saved. Mention an active member with @name to request an AI response."
+                } else {
+                    _snackbar.value = "Message delivered to ${mentionedAgents.size} explicitly mentioned employee(s)."
+                }
+                return@launch
+            }
             val owner = (_authGate.value as? AuthGateState.Unlocked)?.owner
             val targetEmpId = conversation.participantIdsCsv.split(",").firstOrNull { it != CompanySeeder.OWNER_ID && it != "ALL" && it.isNotBlank() }
             val replyEmp = targetEmpId?.let { db.employeeDao().getById(it) }
             orchestrator.sendDirectMessage(conversation.id, owner?.id ?: CompanySeeder.OWNER_ID, owner?.displayName ?: "Owner", body.trim(), replyEmp)
+            if (replyEmp != null) notifyOwnerOfEmployeeReply(conversation.id, replyEmp)
+        }
+    }
+
+    fun requestAgentCollaboration(
+        conversationId: String,
+        initiatingEmployeeId: String,
+        recipientEmployeeId: String,
+        objective: String
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                orchestrator.requestAgentCollaboration(
+                    conversationId, initiatingEmployeeId, recipientEmployeeId, objective
+                )
+            }.onSuccess {
+                val latest = db.communicationDao().getRecentMessagesInConversation(conversationId, 1).firstOrNull()
+                if (latest != null && latest.senderId != CompanySeeder.OWNER_ID) {
+                    val replyingEmployee = _uiState.value.employees.firstOrNull { it.id == latest.senderId }
+                    if (replyingEmployee != null) notifyOwnerOfEmployeeReply(conversationId, replyingEmployee)
+                }
+                audit("AGENT_COLLABORATION_COMPLETED", "CONVERSATION", conversationId, "Ran an internal handoff between $initiatingEmployeeId and $recipientEmployeeId.")
+                _snackbar.value = if (latest?.body?.startsWith("[FAILED]") == true) {
+                    "Handoff was sent, but the receiving employee's AI provider failed. Check the conversation."
+                } else {
+                    "Employee handoff completed. Both agent responses are in the conversation."
+                }
+            }.onFailure { _snackbar.value = it.message ?: "Agent collaboration failed." }
+        }
+    }
+
+    fun requestTeamCollaboration(
+        conversationId: String,
+        participantEmployeeIds: List<String>,
+        objective: String
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                orchestrator.requestTeamCollaboration(conversationId, participantEmployeeIds, objective)
+            }.onSuccess { responses ->
+                responses.map { it.senderId }.distinct().forEach { employeeId ->
+                    val employee = _uiState.value.employees.firstOrNull { it.id == employeeId }
+                    if (employee != null) notifyOwnerOfEmployeeReply(conversationId, employee)
+                }
+                audit(
+                    "TEAM_COLLABORATION_COMPLETED",
+                    "CONVERSATION",
+                    conversationId,
+                    "Completed a two-round quality review with ${participantEmployeeIds.size} agents and ${responses.size} responses."
+                )
+                _snackbar.value = "Team review completed: ${participantEmployeeIds.size} agents, ${responses.size} responses. Check the discussion for findings and disagreements."
+            }.onFailure { error ->
+                audit("TEAM_COLLABORATION_FAILED", "CONVERSATION", conversationId, "Team review failed after any persisted partial responses: ${error.message.orEmpty().take(300)}")
+                _snackbar.value = error.message ?: "Team collaboration failed; review the conversation for completed responses."
+            }
+        }
+    }
+
+    fun openDepartmentChannel(departmentId: String, onCreated: (String) -> Unit) {
+        viewModelScope.launch {
+            runCatching { communicationManager.createDepartmentChannel(departmentId, CompanySeeder.OWNER_ID) }
+                .onSuccess { onCreated(it.id) }
+                .onFailure { _snackbar.value = it.message ?: "Could not open department channel." }
+        }
+    }
+
+    fun openProjectChannel(projectId: String, onCreated: (String) -> Unit) {
+        viewModelScope.launch {
+            runCatching { communicationManager.createProjectChannel(projectId, CompanySeeder.OWNER_ID) }
+                .onSuccess { onCreated(it.id) }
+                .onFailure { _snackbar.value = it.message ?: "Could not open project channel." }
+        }
+    }
+
+    fun openTaskDiscussion(taskId: String, onCreated: (String) -> Unit) {
+        viewModelScope.launch {
+            runCatching { communicationManager.createTaskDiscussion(taskId, CompanySeeder.OWNER_ID) }
+                .onSuccess { onCreated(it.id) }
+                .onFailure { _snackbar.value = it.message ?: "Could not open task discussion." }
+        }
+    }
+
+    fun createGroupConversation(title: String, participantIds: List<String>, onCreated: (String) -> Unit) {
+        viewModelScope.launch {
+            runCatching {
+                val companyId = _uiState.value.company?.id ?: CompanySeeder.DEFAULT_COMPANY_ID
+                communicationManager.createGroup(companyId, title, CompanySeeder.OWNER_ID, participantIds)
+            }.onSuccess { conversation ->
+                audit("CONVERSATION_CREATED", "CONVERSATION", conversation.id, "Created group conversation ${conversation.title}.")
+                _snackbar.value = "Group conversation created."
+                onCreated(conversation.id)
+            }.onFailure { _snackbar.value = it.message ?: "Could not create group conversation." }
+        }
+    }
+
+    fun attachFileToConversation(conversation: ConversationEntity, uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                val attachment = fileManager.importConversationAttachment(uri, CompanySeeder.OWNER_ID, conversation.id)
+                db.knowledgeDao().upsertDeliverable(attachment)
+                communicationManager.sendOwnerMessage(
+                    conversation.id,
+                    "Attachment: ${attachment.title}",
+                    attachmentDeliverableId = attachment.id
+                )
+                audit("MESSAGE_ATTACHMENT_ADDED", "CONVERSATION", conversation.id, "Attached ${attachment.fileName} (${attachment.sizeBytes} bytes).")
+            }.onSuccess { _snackbar.value = "Attachment sent." }
+                .onFailure { _snackbar.value = it.message ?: "Could not attach file." }
+        }
+    }
+
+    fun openConversationAttachment(deliverableId: String) {
+        viewModelScope.launch {
+            runCatching {
+                val attachment = db.knowledgeDao().getDeliverable(deliverableId)
+                    ?: throw IllegalArgumentException("Attachment not found.")
+                require(attachment.format == "ATTACHMENT") { "This message does not contain an attachment." }
+                fileManager.readStoredBytes(attachment)
+                val uri = fileManager.getShareUri(attachment)
+                val mime = attachment.validationNotes.substringAfter("MIME:", "application/octet-stream").substringBefore(";")
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, mime)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                app.startActivity(intent)
+            }.onFailure { _snackbar.value = it.message ?: "Could not open attachment." }
+        }
+    }
+
+    fun markConversationRead(conversationId: String) {
+        viewModelScope.launch {
+            runCatching { communicationManager.markRead(conversationId, CompanySeeder.OWNER_ID) }
+        }
+    }
+
+    fun observeConversationMembers(conversationId: String): Flow<List<ConversationMemberEntity>> =
+        db.communicationDao().observeMembers(conversationId)
+
+    fun addConversationMember(conversationId: String, employeeId: String) {
+        viewModelScope.launch {
+            runCatching { communicationManager.addEmployee(conversationId, CompanySeeder.OWNER_ID, employeeId) }
+                .onSuccess { audit("CONVERSATION_MEMBER_ADDED", "CONVERSATION", conversationId, "Added employee $employeeId.") }
+                .onFailure { _snackbar.value = it.message ?: "Could not add member." }
+        }
+    }
+
+    fun removeConversationMember(conversationId: String, employeeId: String) {
+        viewModelScope.launch {
+            runCatching { communicationManager.removeParticipant(conversationId, CompanySeeder.OWNER_ID, employeeId) }
+                .onSuccess { audit("CONVERSATION_MEMBER_REMOVED", "CONVERSATION", conversationId, "Removed employee $employeeId.") }
+                .onFailure { _snackbar.value = it.message ?: "Could not remove member." }
+        }
+    }
+
+    fun toggleConversationArchive(conversationId: String, archived: Boolean) {
+        viewModelScope.launch {
+            runCatching { communicationManager.setArchived(conversationId, CompanySeeder.OWNER_ID, archived) }
+                .onSuccess { audit("CONVERSATION_ARCHIVE_CHANGED", "CONVERSATION", conversationId, "Archived=$archived.") }
+                .onFailure { _snackbar.value = it.message ?: "Could not update archive state." }
+        }
+    }
+
+    fun toggleConversationMute(conversationId: String, muted: Boolean) {
+        viewModelScope.launch {
+            runCatching { communicationManager.setMuted(conversationId, CompanySeeder.OWNER_ID, muted) }
+                .onSuccess { audit("CONVERSATION_MUTE_CHANGED", "CONVERSATION", conversationId, "Notifications muted=$muted.") }
+                .onFailure { _snackbar.value = it.message ?: "Could not update notification preference." }
+        }
+    }
+
+    fun renameConversation(conversationId: String, title: String) {
+        viewModelScope.launch {
+            runCatching { communicationManager.renameConversation(conversationId, CompanySeeder.OWNER_ID, title) }
+                .onSuccess { audit("CONVERSATION_RENAMED", "CONVERSATION", conversationId, "Renamed conversation to $title.") }
+                .onFailure { _snackbar.value = it.message ?: "Could not rename conversation." }
+        }
+    }
+
+    fun observeMessageReactions(messageId: String): Flow<List<MessageReactionEntity>> =
+        db.communicationDao().observeReactions(messageId)
+
+    fun reactToMessage(messageId: String, reaction: String) {
+        viewModelScope.launch {
+            runCatching { communicationManager.toggleReaction(messageId, CompanySeeder.OWNER_ID, reaction) }
+                .onFailure { _snackbar.value = it.message ?: "Could not update reaction." }
+        }
+    }
+
+    fun editChatMessage(messageId: String, body: String) {
+        viewModelScope.launch {
+            runCatching { communicationManager.editOwnMessage(messageId, CompanySeeder.OWNER_ID, body) }
+                .onFailure { _snackbar.value = it.message ?: "Could not edit message." }
+        }
+    }
+
+    fun deleteChatMessage(messageId: String) {
+        viewModelScope.launch {
+            runCatching { communicationManager.deleteOwnMessage(messageId, CompanySeeder.OWNER_ID) }
+                .onFailure { _snackbar.value = it.message ?: "Could not delete message." }
+        }
+    }
+
+    fun pinChatMessage(messageId: String, pinned: Boolean) {
+        viewModelScope.launch {
+            runCatching { communicationManager.setPinned(messageId, CompanySeeder.OWNER_ID, pinned) }
+                .onFailure { _snackbar.value = it.message ?: "Could not update pin." }
         }
     }
 
     fun startOrCreateDirectChat(employee: EmployeeEntity, onOpen: (String) -> Unit) {
         viewModelScope.launch {
-            val convId = "conv-dm-${employee.id}"
-            if (db.communicationDao().getConversation(convId) == null) {
-                db.communicationDao().upsertConversation(ConversationEntity(convId, employee.companyId, "${employee.name} (${employee.jobTitle})", "PRIVATE", employee.departmentId, null, null, "${CompanySeeder.OWNER_ID},${employee.id}", "Direct line ready."))
-            }
-            onOpen(convId)
+            runCatching { communicationManager.ensureDirectConversation(employee) }
+                .onSuccess(onOpen)
+                .onFailure { _snackbar.value = it.message ?: "Could not open employee conversation." }
         }
     }
 
@@ -659,10 +931,11 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun endMeeting(meeting: MeetingEntity) {
+    fun endMeeting(meeting: MeetingEntity, ownerSummary: String = meeting.summary) {
         viewModelScope.launch {
-            orchestrator.completeMeeting(meeting)
-            _snackbar.value = "Meeting concluded."
+            runCatching { orchestrator.completeMeeting(meeting, ownerSummary) }
+                .onSuccess { _snackbar.value = "Meeting concluded. Invitation channel updated with the summary." }
+                .onFailure { _snackbar.value = it.message ?: "Could not conclude meeting." }
         }
     }
 

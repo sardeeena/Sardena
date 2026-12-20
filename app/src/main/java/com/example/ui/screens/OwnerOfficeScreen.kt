@@ -37,7 +37,7 @@ fun OwnerOfficeScreen(
     onExecuteApproved: (ApprovalEntity) -> Unit,
     onEmergencyStop: () -> Unit,
     onResumeOps: () -> Unit,
-    onEndMeeting: (MeetingEntity) -> Unit,
+    onEndMeeting: (MeetingEntity, String) -> Unit,
     onLockSession: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -293,13 +293,19 @@ fun OwnerOfficeScreen(
         if (activeMeetings.isNotEmpty()) {
             item { Text("Active Meetings", style = MaterialTheme.typography.titleLarge) }
             items(activeMeetings, key = { it.id }) { mtg ->
+                var meetingSummary by remember(mtg.id) { mutableStateOf(mtg.summary) }
                 Surface(modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
-                    Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(mtg.title, style = MaterialTheme.typography.titleMedium)
-                            Text("Zone: ${mtg.roomZone}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        OutlinedButton(onClick = { onEndMeeting(mtg) }) { Text("End") }
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(mtg.title, style = MaterialTheme.typography.titleMedium)
+                        Text("Zone: ${mtg.roomZone}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        OutlinedTextField(
+                            value = meetingSummary,
+                            onValueChange = { meetingSummary = it.take(8_000) },
+                            label = { Text("Meeting summary (optional)") },
+                            minLines = 2,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedButton(onClick = { onEndMeeting(mtg, meetingSummary) }, modifier = Modifier.align(Alignment.End)) { Text("End & post summary") }
                     }
                 }
             }

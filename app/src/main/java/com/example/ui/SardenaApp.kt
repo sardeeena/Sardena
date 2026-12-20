@@ -1,6 +1,10 @@
 package com.example.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.Manifest
+import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
@@ -51,15 +55,23 @@ val ALL_DESTINATIONS = listOf(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SardenaApp(viewModel: SardenaViewModel) {
+fun SardenaApp(viewModel: SardenaViewModel, initialConversationId: String? = null) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val officeEvents by viewModel.officeEvents.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        scope.launch {
+            snackbarHostState.showSnackbar(
+                if (granted) "Message notifications enabled."
+                else "Notifications are still disabled. Enable Sardena notifications in Android app settings."
+            )
+        }
+    }
 
-    var currentRoute by remember { mutableStateOf("hq") }
-    var activeConversationId by remember { mutableStateOf<String?>(null) }
+    var currentRoute by remember { mutableStateOf(if (initialConversationId == null) "hq" else "messages") }
+    var activeConversationId by remember { mutableStateOf(initialConversationId) }
     var selectedProfileEmployeeId by remember { mutableStateOf<String?>(null) }
     var showNotifications by remember { mutableStateOf(false) }
 
@@ -280,7 +292,10 @@ fun SardenaApp(viewModel: SardenaViewModel) {
                         tasks = state.tasks,
                         onCreateDepartment = viewModel::createDepartment,
                         onTogglePause = viewModel::toggleDepartmentPause,
-                        onDeleteDepartment = viewModel::deleteDepartment
+                        onDeleteDepartment = viewModel::deleteDepartment,
+                        onOpenDepartmentChannel = { department ->
+                            viewModel.openDepartmentChannel(department.id) { id -> activeConversationId = id; currentRoute = "messages" }
+                        }
                     )
                     "employees" -> EmployeesScreen(
                         employees = state.employees,
@@ -316,7 +331,13 @@ fun SardenaApp(viewModel: SardenaViewModel) {
                         onRunTaskNow = viewModel::runTaskNow,
                         onRetryTask = viewModel::retryTask,
                         onCancelTask = viewModel::cancelTask,
-                        onMoveTaskStatus = viewModel::moveTaskStatus
+                        onMoveTaskStatus = viewModel::moveTaskStatus,
+                        onOpenProjectChannel = { project ->
+                            viewModel.openProjectChannel(project.id) { id -> activeConversationId = id; currentRoute = "messages" }
+                        },
+                        onOpenTaskDiscussion = { task ->
+                            viewModel.openTaskDiscussion(task.id) { id -> activeConversationId = id; currentRoute = "messages" }
+                        }
                     )
                     "tasks" -> ProjectsTasksScreen(
                         projects = state.projects,
@@ -332,13 +353,42 @@ fun SardenaApp(viewModel: SardenaViewModel) {
                         onRunTaskNow = viewModel::runTaskNow,
                         onRetryTask = viewModel::retryTask,
                         onCancelTask = viewModel::cancelTask,
-                        onMoveTaskStatus = viewModel::moveTaskStatus
+                        onMoveTaskStatus = viewModel::moveTaskStatus,
+                        onOpenProjectChannel = { project ->
+                            viewModel.openProjectChannel(project.id) { id -> activeConversationId = id; currentRoute = "messages" }
+                        },
+                        onOpenTaskDiscussion = { task ->
+                            viewModel.openTaskDiscussion(task.id) { id -> activeConversationId = id; currentRoute = "messages" }
+                        }
                     )
                     "messages" -> MessagesScreen(
                         conversations = state.conversations,
                         initialConversationId = activeConversationId,
                         observeMessages = viewModel::observeMessages,
-                        onSendMessage = viewModel::sendChatMessage
+                        searchMessages = viewModel::searchMessages,
+                        onSendMessage = viewModel::sendChatMessage,
+                        employees = state.employees,
+                        onCreateGroup = viewModel::createGroupConversation,
+                        onMarkRead = viewModel::markConversationRead,
+                        observeUnreadCount = viewModel::observeConversationUnreadCount,
+                        observeMembers = viewModel::observeConversationMembers,
+                        onAddMember = viewModel::addConversationMember,
+                        onRemoveMember = viewModel::removeConversationMember,
+                        onRenameConversation = viewModel::renameConversation,
+                        onToggleMute = viewModel::toggleConversationMute,
+                        onToggleArchive = viewModel::toggleConversationArchive,
+                        onEditMessage = viewModel::editChatMessage,
+                        onDeleteMessage = viewModel::deleteChatMessage,
+                        onPinMessage = viewModel::pinChatMessage,
+                        onReact = viewModel::reactToMessage,
+                        observeReactions = viewModel::observeMessageReactions,
+                        onAttachFile = viewModel::attachFileToConversation,
+                        onOpenAttachment = viewModel::openConversationAttachment,
+                        onRequestNotificationPermission = {
+                            if (Build.VERSION.SDK_INT >= 33) notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        },
+                        onRequestAgentCollaboration = viewModel::requestAgentCollaboration,
+                        onRequestTeamCollaboration = viewModel::requestTeamCollaboration
                     )
                     "reports" -> ReportsDeliverablesScreen(
                         deliverables = state.deliverables,

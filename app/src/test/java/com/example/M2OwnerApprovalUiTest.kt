@@ -75,7 +75,7 @@ class M2OwnerApprovalUiTest {
                     onExecuteApproved = { executedApprovalId = it.id },
                     onEmergencyStop = {},
                     onResumeOps = {},
-                    onEndMeeting = {},
+                    onEndMeeting = { _, _ -> },
                     onLockSession = {}
                 )
             }

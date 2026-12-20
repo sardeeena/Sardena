@@ -338,7 +338,7 @@ data class ConversationEntity(
 
 @Entity(
     tableName = "messages",
-    indices = [Index("conversationId"), Index("senderId"), Index("timestamp")]
+    indices = [Index("conversationId"), Index("senderId"), Index("timestamp"), Index("replyToMessageId")]
 )
 data class MessageEntity(
     @PrimaryKey val id: String,
@@ -355,7 +355,12 @@ data class MessageEntity(
     val timestamp: Long = System.currentTimeMillis(),
     // M3 structured inter-agent thread metadata
     val senderRole: String = "",
-    val threadType: String = "CHAT" // CHAT, CLARIFICATION, DELEGATION, HANDOFF, ESCALATION, REVIEW, BRIEFING
+    val threadType: String = "CHAT", // CHAT, CLARIFICATION, DELEGATION, HANDOFF, ESCALATION, REVIEW, BRIEFING
+    val replyToMessageId: String? = null,
+    val editedAt: Long? = null,
+    val deletedAt: Long? = null,
+    val isPinned: Boolean = false,
+    val mentionedParticipantIdsCsv: String = ""
 )
 
 @Entity(
@@ -672,3 +677,34 @@ data class AgentPerformanceRecordEntity(
     val recordedAt: Long = System.currentTimeMillis()
 )
 
+
+
+/** Normalized participant membership for M5 conversations. */
+@Entity(
+    tableName = "conversation_members",
+    primaryKeys = ["conversationId", "participantId"],
+    indices = [Index("participantId"), Index("membershipStatus"), Index("lastReadAt")]
+)
+data class ConversationMemberEntity(
+    val conversationId: String,
+    val participantId: String,
+    val participantType: String,
+    val memberRole: String = "MEMBER",
+    val joinedAt: Long = System.currentTimeMillis(),
+    val lastReadAt: Long = 0L,
+    val isMuted: Boolean = false,
+    val isArchived: Boolean = false,
+    val membershipStatus: String = "ACTIVE"
+)
+
+@Entity(
+    tableName = "message_reactions",
+    primaryKeys = ["messageId", "participantId", "reaction"],
+    indices = [Index("messageId"), Index("participantId")]
+)
+data class MessageReactionEntity(
+    val messageId: String,
+    val participantId: String,
+    val reaction: String,
+    val createdAt: Long = System.currentTimeMillis()
+)

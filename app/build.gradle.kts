@@ -71,7 +71,7 @@ android {
       // canonical endpoint to avoid the rate-limited alias.
       all {
         it.systemProperty("robolectric.dependency.repo.id", "maven-central")
-        it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+        it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
       }
     }
   }

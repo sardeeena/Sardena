@@ -42,6 +42,8 @@ fun ProjectsTasksScreen(
     onRetryTask: (taskId: String) -> Unit,
     onCancelTask: (taskId: String) -> Unit,
     onMoveTaskStatus: (TaskEntity, String) -> Unit,
+    onOpenProjectChannel: (ProjectEntity) -> Unit = {},
+    onOpenTaskDiscussion: (TaskEntity) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var tab by remember { mutableIntStateOf(if (initialShowTasks) 1 else 0) }
@@ -76,6 +78,7 @@ fun ProjectsTasksScreen(
                                             StatusBadgeForState(proj.status)
                                         }
                                         Text(proj.objective, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3)
+                                        TextButton(onClick = { onOpenProjectChannel(proj) }) { Text("Open project channel") }
                                         LinearProgressIndicator(progress = { proj.progressPercent / 100f }, modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)))
                                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                             Text("${dept?.name ?: "Operations"} • $doneCount/${projTasks.size} completed", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -96,7 +99,10 @@ fun ProjectsTasksScreen(
                             items(tasks, key = { it.id }) { task ->
                                 val assignee = employees.firstOrNull { it.id == task.assigneeId }
                                 val dept = departments.firstOrNull { it.id == task.departmentId }
-                                TaskRowCard(task, assignee?.name ?: "Unassigned", dept?.code ?: "DEPT", { inspectingTask = task }, onRunTaskNow, onRetryTask, onCancelTask)
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    TaskRowCard(task, assignee?.name ?: "Unassigned", dept?.code ?: "DEPT", { inspectingTask = task }, onRunTaskNow, onRetryTask, onCancelTask)
+                                    TextButton(onClick = { onOpenTaskDiscussion(task) }) { Text("Open task discussion") }
+                                }
                             }
                         }
                         item { Spacer(Modifier.height(72.dp)) }

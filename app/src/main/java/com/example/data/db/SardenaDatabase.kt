@@ -25,6 +25,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TaskExecutionEntity::class,
         ConversationEntity::class,
         MessageEntity::class,
+        ConversationMemberEntity::class,
+        MessageReactionEntity::class,
         MeetingEntity::class,
         DeliverableEntity::class,
         CompanyMemoryEntity::class,
@@ -43,7 +45,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         DeliverableVersionEntity::class,
         AgentPerformanceRecordEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class SardenaDatabase : RoomDatabase() {
@@ -252,6 +254,78 @@ abstract class SardenaDatabase : RoomDatabase() {
             }
         }
 
+
+        /** M5: normalized membership and reactions; legacy messages remain untouched. */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS conversation_members (
+                        conversationId TEXT NOT NULL,
+                        participantId TEXT NOT NULL,
+                        participantType TEXT NOT NULL,
+                        memberRole TEXT NOT NULL DEFAULT 'MEMBER',
+                        joinedAt INTEGER NOT NULL,
+                        lastReadAt INTEGER NOT NULL DEFAULT 0,
+                        isMuted INTEGER NOT NULL DEFAULT 0,
+                        isArchived INTEGER NOT NULL DEFAULT 0,
+                        membershipStatus TEXT NOT NULL DEFAULT 'ACTIVE',
+                        PRIMARY KEY(conversationId, participantId)
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_conversation_members_participantId ON conversation_members(participantId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_conversation_members_membershipStatus ON conversation_members(membershipStatus)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_conversation_members_lastReadAt ON conversation_members(lastReadAt)")
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS message_reactions (
+                        messageId TEXT NOT NULL,
+                        participantId TEXT NOT NULL,
+                        reaction TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL,
+                        PRIMARY KEY(messageId, participantId, reaction)
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_message_reactions_messageId ON message_reactions(messageId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_message_reactions_participantId ON message_reactions(participantId)")
+
+                db.execSQL("ALTER TABLE messages ADD COLUMN replyToMessageId TEXT")
+                db.execSQL("ALTER TABLE messages ADD COLUMN editedAt INTEGER")
+                db.execSQL("ALTER TABLE messages ADD COLUMN deletedAt INTEGER")
+                db.execSQL("ALTER TABLE messages ADD COLUMN isPinned INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE messages ADD COLUMN mentionedParticipantIdsCsv TEXT NOT NULL DEFAULT ''")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_messages_replyToMessageId ON messages(replyToMessageId)")
+
+                db.query("SELECT id, companyId, participantIdsCsv, lastMessageAt FROM conversations").use { cursor ->
+                    val idCol = cursor.getColumnIndexOrThrow("id")
+                    val companyCol = cursor.getColumnIndexOrThrow("companyId")
+                    val participantsCol = cursor.getColumnIndexOrThrow("participantIdsCsv")
+                    val timeCol = cursor.getColumnIndexOrThrow("lastMessageAt")
+                    while (cursor.moveToNext()) {
+                        val conversationId = cursor.getString(idCol)
+                        val companyId = cursor.getString(companyCol)
+                        val rawParticipants = cursor.getString(participantsCol)
+                            .split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                        val participants = if ("ALL" in rawParticipants) {
+                            val ids = mutableListOf("owner-human-primary")
+                            db.query("SELECT id FROM employees WHERE companyId = ? AND status = 'ACTIVE'", arrayOf(companyId)).use { employeeCursor ->
+                                val employeeIdCol = employeeCursor.getColumnIndexOrThrow("id")
+                                while (employeeCursor.moveToNext()) ids.add(employeeCursor.getString(employeeIdCol))
+                            }
+                            ids.distinct()
+                        } else rawParticipants
+                        val joinedAt = cursor.getLong(timeCol)
+                        participants.forEach { participantId ->
+                            val type = if (participantId == "owner-human-primary") "OWNER" else "EMPLOYEE"
+                            val role = if (type == "OWNER") "OWNER" else "MEMBER"
+                            db.execSQL(
+                                "INSERT OR IGNORE INTO conversation_members (conversationId, participantId, participantType, memberRole, joinedAt, lastReadAt, isMuted, isArchived, membershipStatus) VALUES (?, ?, ?, ?, ?, 0, 0, 0, 'ACTIVE')",
+                                arrayOf(conversationId, participantId, type, role, joinedAt)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         fun getInstance(context: Context): SardenaDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -259,7 +333,7 @@ abstract class SardenaDatabase : RoomDatabase() {
                     SardenaDatabase::class.java,
                     "sardena_ops.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }
