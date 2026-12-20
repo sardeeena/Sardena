@@ -73,7 +73,8 @@ class DeliverableFileManager(private val context: Context) {
         validateAttachmentSignature(mimeType.lowercase(), bytes)
         val ext = displayName.substringAfterLast('.', "").lowercase().replace(Regex("[^a-z0-9]"), "").take(8)
             .ifBlank { extensionForMime(mimeType) }
-        val fileName = sanitizeFileName(displayName.substringBeforeLast('.', displayName), ext)
+        val uniqueBase = "${displayName.substringBeforeLast('.', displayName)}_${UUID.randomUUID().toString().take(8)}"
+        val fileName = sanitizeFileName(uniqueBase, ext)
         val file = safeResolve(fileName)
         file.writeBytes(bytes)
         return DeliverableEntity(
