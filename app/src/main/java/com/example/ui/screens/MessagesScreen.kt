@@ -40,6 +40,7 @@ fun MessagesScreen(
     conversations: List<ConversationEntity>,
     initialConversationId: String?,
     observeMessages: (String) -> Flow<List<MessageEntity>>,
+    searchMessages: (String) -> Flow<List<MessageEntity>> = { flowOf(emptyList()) },
     onSendMessage: (ConversationEntity, String, String?) -> Unit,
     employees: List<EmployeeEntity> = emptyList(),
     onCreateGroup: (String, List<String>, (String) -> Unit) -> Unit = { _, _, _ -> },
@@ -74,6 +75,7 @@ fun MessagesScreen(
         if (uri != null && target != null) onAttachFile(target, uri)
         attachmentConversationId = null
     }
+    val searchMessageResults by searchMessages(search).collectAsStateWithLifecycle(initialValue = emptyList())
 
     val activeConv = conversations.firstOrNull { it.id == activeConvId }
     if (activeConv != null) {
@@ -451,6 +453,26 @@ fun MessagesScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                }
+            }
+            if (search.isNotBlank()) {
+                item { Text("Matching messages (${searchMessageResults.size})", style = MaterialTheme.typography.titleSmall) }
+                if (searchMessageResults.isEmpty()) {
+                    item { Text("No matching messages found.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                } else {
+                    items(searchMessageResults, key = { "message-search-${it.id}" }) { message ->
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().clickable { activeConvId = message.conversationId },
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text("${message.senderName} · ${formatTimeShort(message.timestamp)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                Text(message.body.take(220), style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
                 }
             }
             items(filtered, key = { it.id }) { conv ->
