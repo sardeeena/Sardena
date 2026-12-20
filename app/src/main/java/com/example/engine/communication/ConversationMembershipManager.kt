@@ -88,6 +88,103 @@ class ConversationMembershipManager(private val db: SardenaDatabase) {
         conversation
     }
 
+    suspend fun createDepartmentChannel(departmentId: String, actorId: String): ConversationEntity = db.withTransaction {
+        requireOwner(actorId)
+        val department = db.departmentDao().getById(departmentId)
+            ?: throw IllegalArgumentException("Department not found.")
+        val employees = db.employeeDao().getByDepartment(departmentId).filter { it.status == "ACTIVE" }
+        createScopedConversation(
+            id = "conv-dept-$departmentId",
+            companyId = department.companyId,
+            title = "${department.name} — Team Channel",
+            type = "DEPARTMENT",
+            departmentId = departmentId,
+            employeeIds = employees.map { it.id }
+        )
+    }
+
+    suspend fun createProjectChannel(projectId: String, actorId: String): ConversationEntity = db.withTransaction {
+        requireOwner(actorId)
+        val project = db.projectDao().getById(projectId)
+            ?: throw IllegalArgumentException("Project not found.")
+        val members = db.projectDao().getMembers(projectId).map { it.employeeId }.toMutableSet()
+        project.ownerEmployeeId?.let { members.add(it) }
+        createScopedConversation(
+            id = "conv-project-$projectId",
+            companyId = project.companyId,
+            title = "${project.title} — Project Channel",
+            type = "PROJECT",
+            departmentId = project.leadDepartmentId,
+            projectId = projectId,
+            employeeIds = members.toList()
+        )
+    }
+
+    suspend fun createTaskDiscussion(taskId: String, actorId: String): ConversationEntity = db.withTransaction {
+        requireOwner(actorId)
+        val task = db.taskDao().getById(taskId)
+            ?: throw IllegalArgumentException("Task not found.")
+        val participants = listOf(task.assigneeId, task.creatorId)
+            .filter { it != CompanySeeder.OWNER_ID }
+            .distinct()
+        createScopedConversation(
+            id = "conv-task-$taskId",
+            companyId = task.companyId,
+            title = "${task.title} — Discussion",
+            type = "TASK",
+            departmentId = task.departmentId,
+            projectId = task.projectId,
+            taskId = taskId,
+            employeeIds = participants
+        )
+    }
+
+    private suspend fun createScopedConversation(
+        id: String,
+        companyId: String,
+        title: String,
+        type: String,
+        departmentId: String? = null,
+        projectId: String? = null,
+        taskId: String? = null,
+        employeeIds: List<String>
+    ): ConversationEntity {
+        val company = db.companyDao().getPrimaryCompany()
+            ?: throw IllegalStateException("Company is not initialized.")
+        require(company.id == companyId) { "Scoped conversation belongs to another company." }
+        val activeIds = employeeIds.distinct().filter { id ->
+            val employee = db.employeeDao().getById(id)
+            employee != null && employee.companyId == companyId && employee.status == "ACTIVE"
+        }
+        val ids = (listOf(CompanySeeder.OWNER_ID) + activeIds).distinct()
+        val now = System.currentTimeMillis()
+        val existing = db.communicationDao().getConversation(id)
+        val conversation = ConversationEntity(
+            id = id,
+            companyId = companyId,
+            title = title,
+            conversationType = type,
+            departmentId = departmentId,
+            projectId = projectId,
+            taskId = taskId,
+            participantIdsCsv = ids.joinToString(","),
+            lastMessagePreview = existing?.lastMessagePreview ?: "Channel created",
+            lastMessageAt = existing?.lastMessageAt ?: now
+        )
+        db.communicationDao().upsertConversation(conversation)
+        db.communicationDao().insertConversationMembers(ids.map { participantId ->
+            ConversationMemberEntity(
+                conversationId = id,
+                participantId = participantId,
+                participantType = if (participantId == CompanySeeder.OWNER_ID) "OWNER" else "EMPLOYEE",
+                memberRole = if (participantId == CompanySeeder.OWNER_ID) "OWNER" else "MEMBER",
+                joinedAt = now,
+                lastReadAt = now
+            )
+        })
+        return conversation
+    }
+
     suspend fun addEmployee(
         conversationId: String,
         actorId: String,
