@@ -25,6 +25,7 @@ var _throttle_accum := 0.0
 var _ambient_walk := false
 var _waypoints: Array[Vector3] = []
 var _seated_pose := false
+var _bubble_revision := 0
 
 func configure(avatar: Dictionary, world_pos: Vector3, show_labels: bool) -> void:
 	employee_id = str(avatar.get("employeeId", ""))
@@ -91,6 +92,16 @@ func set_activity_bubble(activity_text: String) -> void:
 		add_child(_activity_bubble)
 	_activity_bubble.text = activity_text.left(72)
 	_activity_bubble.visible = lod_tier != "MARKER" and not activity_text.is_empty()
+
+func show_conversation_bubble(sender_name: String, message_body: String, duration_seconds := 8.0) -> void:
+	_bubble_revision += 1
+	var revision := _bubble_revision
+	var clean_sender := sender_name.strip_edges().left(28)
+	var clean_body := message_body.strip_edges().replace("\\n", " ").replace("\\r", " ").left(120)
+	set_activity_bubble(clean_sender + ": " + clean_body)
+	await get_tree().create_timer(maxf(2.0, duration_seconds)).timeout
+	if is_inside_tree() and revision == _bubble_revision and _activity_bubble != null:
+		_activity_bubble.visible = false
 
 func face_world_point(target: Vector3) -> void:
 	var direction := target - global_position
