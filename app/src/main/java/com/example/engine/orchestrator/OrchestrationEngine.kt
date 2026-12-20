@@ -2231,8 +2231,8 @@ class OrchestrationEngine(
      * assignments and approvals remain unchanged pending an authorized decision.
      */
     private suspend fun coordinateDependencyBlocker(task: TaskEntity, prerequisite: TaskEntity): Boolean {
-        val company = db.companyDao().getPrimaryCompany() ?: return
-        if (company.isPaused) return
+        val company = db.companyDao().getPrimaryCompany() ?: return false
+        if (company.isPaused) return false
         val now = System.currentTimeMillis()
         try {
             val membership = ConversationMembershipManager(db)
