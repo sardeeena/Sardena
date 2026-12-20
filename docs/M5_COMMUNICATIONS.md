@@ -25,6 +25,7 @@
 - Department, project and task screens provide direct links to their scoped discussion channels.
 - Owner can initiate a two-agent collaboration in a shared channel. The initiating employee generates a provider-backed handoff, then the selected colleague generates a separate response; both are persisted and threaded. Both agents must be active members with MSG_SEND, and Emergency Stop blocks the workflow.
 - Owner can launch a bounded multi-agent quality roundtable with 2–24 active channel members. Every selected agent completes an independent-review round and a cross-review round, with provider-backed messages persisted in the shared thread; failures stop the run and are not reported as completion.
+- Group creation includes a one-tap Select all active agents action, allowing the Owner to establish a company-wide discussion channel for the current workforce before launching a team review.
 - Team reviews record a completion audit event, re-check Emergency Stop between agent calls, require active same-company membership and MSG_SEND for every participant, and never grant external-action or approval authority. The UI supports selecting all eligible channel agents or a subset.
 - Encrypted backup schema v6 exports membership, reactions, message metadata and validated attachment bytes (64 MB total cap). Legacy v1–v5 restores remain supported; v1–v4 membership is reconstructed from the old participant CSV.
 
