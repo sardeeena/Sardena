@@ -197,6 +197,11 @@ class BackupManager(private val db: SardenaDatabase) {
                         put("relatedProjectId", m.relatedProjectId ?: JSONObject.NULL)
                         put("attachmentDeliverableId", m.attachmentDeliverableId ?: JSONObject.NULL)
                         put("senderRole", m.senderRole); put("threadType", m.threadType)
+                        put("replyToMessageId", m.replyToMessageId ?: JSONObject.NULL)
+                        put("editedAt", m.editedAt ?: JSONObject.NULL)
+                        put("deletedAt", m.deletedAt ?: JSONObject.NULL)
+                        put("isPinned", m.isPinned)
+                        put("mentionedParticipantIdsCsv", m.mentionedParticipantIdsCsv)
                     })
                 }
             })
@@ -659,7 +664,12 @@ class BackupManager(private val db: SardenaDatabase) {
                     attachmentDeliverableId = if (o.isNull("attachmentDeliverableId")) null else o.optString("attachmentDeliverableId"),
                     timestamp = o.optLong("timestamp", System.currentTimeMillis()),
                     senderRole = o.optString("senderRole"),
-                    threadType = o.optString("threadType", "CHAT")
+                    threadType = o.optString("threadType", "CHAT"),
+                    replyToMessageId = if (o.isNull("replyToMessageId")) null else o.optString("replyToMessageId"),
+                    editedAt = if (o.isNull("editedAt")) null else o.optLong("editedAt"),
+                    deletedAt = if (o.isNull("deletedAt")) null else o.optLong("deletedAt"),
+                    isPinned = o.optBoolean("isPinned", false),
+                    mentionedParticipantIdsCsv = o.optString("mentionedParticipantIdsCsv")
                 )
             })
         }
