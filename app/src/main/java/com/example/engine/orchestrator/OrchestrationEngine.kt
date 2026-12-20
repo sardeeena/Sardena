@@ -2302,6 +2302,7 @@ class OrchestrationEngine(
                         timestamp = now, senderRole = "C_LEVEL", threadType = "ESCALATION"
                     )
                 )
+                false
             }
             db.governanceDao().insertAuditLog(
                 AuditLogEntity(
