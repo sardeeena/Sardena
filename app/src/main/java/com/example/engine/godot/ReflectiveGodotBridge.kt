@@ -38,7 +38,7 @@ class ReflectiveGodotBridge(
 
         pckAssetPresent = runCatching {
             val assets = context.assets.list("")?.toSet().orEmpty()
-            assets.contains("sardena_hq.pck") || assets.contains("godot_hq.pck")
+            assets.contains("project.godot") || assets.contains("sardena_hq.pck") || assets.contains("godot_hq.pck")
         }.getOrDefault(false)
     }
 
@@ -129,10 +129,10 @@ class ReflectiveGodotBridge(
         val detail = when {
             lastRuntimeError != null -> "Godot runtime error: $lastRuntimeError. Native fallback active."
             activePluginInstance != null -> "Godot 4.x Android engine attached and streaming live events."
-            godotClassPresent && pckAssetPresent -> "Godot 4.x AAR & PCK detected; waiting for host activity attachment."
-            godotClassPresent && !pckAssetPresent -> "Godot AAR found, but exported assets/sardena_hq.pck is missing. Native fallback active."
-            !godotClassPresent && pckAssetPresent -> "PCK asset found, but org.godotengine:godot AAR is not bundled. Native fallback active."
-            else -> "Godot 4.x AAR and exported .pck are not bundled in this build (Godot editor/export templates & NDK unavailable in cloud builder). Native interactive HQ fallback active."
+            godotClassPresent && pckAssetPresent -> "Godot 4.x Android runtime and HQ project assets detected; waiting for the immersive host activity."
+            godotClassPresent && !pckAssetPresent -> "Godot AAR found, but embedded project.godot / exported PCK assets are missing. Native fallback active."
+            !godotClassPresent && pckAssetPresent -> "Godot project asset found, but org.godotengine:godot AAR is not bundled. Native fallback active."
+            else -> "Godot 4.x runtime or project assets are not bundled in this build. Native interactive HQ fallback active."
         }
         return GodotRuntimeDiagnostics(
             availability = availability,
