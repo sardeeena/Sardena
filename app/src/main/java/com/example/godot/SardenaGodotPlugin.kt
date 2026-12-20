@@ -16,6 +16,7 @@ class SardenaGodotPlugin(
 ) : GodotPlugin(godot) {
 
     private var engineReady = false
+    private var latestSnapshot: String = initialSnapshot
     private var pendingSnapshot: String? = null
     private val pendingEvents = ArrayDeque<String>()
 
@@ -42,10 +43,22 @@ class SardenaGodotPlugin(
     @UsedByGodot
     fun onGodotIntent(payload: String) {
         val action = runCatching { JSONObject(payload).optString("action").uppercase() }.getOrDefault("")
-        if (action == "REQUEST_RESYNC") dispatchFullSyncJson(initialSnapshot)
+        when (action) {
+            "REQUEST_RESYNC" -> dispatchFullSyncJson(latestSnapshot)
+            "SELECT_EMPLOYEE", "SELECT_DEPARTMENT", "SELECT_MEETING", "CAMERA_CHANGED", "RENDER_ERROR" -> {
+                getActivity()?.let { activity ->
+                    activity.sendBroadcast(
+                        android.content.Intent(GodotHQActivity.ACTION_GODOT_INTENT)
+                            .setPackage(activity.packageName)
+                            .putExtra(GodotHQActivity.EXTRA_SYNC_PAYLOAD, payload)
+                    )
+                }
+            }
+        }
     }
 
     fun dispatchFullSyncJson(snapshotJson: String) {
+        latestSnapshot = snapshotJson
         if (engineReady) emitSignal("sardena_full_sync", snapshotJson) else pendingSnapshot = snapshotJson
     }
 
