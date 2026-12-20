@@ -54,6 +54,7 @@ fun MessagesScreen(
     onReact: (String, String) -> Unit = { _, _ -> },
     onAttachFile: (ConversationEntity, Uri) -> Unit = { _, _ -> },
     onOpenAttachment: (String) -> Unit = {},
+    onRequestNotificationPermission: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var activeConvId by remember(initialConversationId) { mutableStateOf(initialConversationId) }
@@ -102,6 +103,7 @@ fun MessagesScreen(
                     if (activeConv.conversationType in setOf("GROUP", "DEPARTMENT", "PROJECT", "TASK")) {
                         TextButton(onClick = { showMembers = true }) { Text("Members") }
                     }
+                    TextButton(onClick = onRequestNotificationPermission) { Text("Enable alerts") }
                 }
             }
 
