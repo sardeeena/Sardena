@@ -21,7 +21,9 @@
 - Added an AStarGrid2D navigation layer rebuilt from the current generated office layout. It marks room boundaries, door openings and desk / boardroom furniture as obstacles and computes routed waypoints between zones.
 - Idle employees can roam within their own rooms using the route grid; busy, paused, waiting and suspended employees are not randomly reassigned.
 - Active meeting participants are routed to distinct boardroom seats, face the room and transition into seated poses; presenters use a presentation pose.
-- Real collaboration links from the Room-backed snapshot bring collaborating agents together in the collaboration lounge and orient them toward one another.
+- Agents in real active work states are routed to generated workstation/chair positions and use seated typing, reading or thinking poses.
+- Real collaboration links from shared project work and the Room-backed snapshot bring collaborating agents together in the collaboration lounge and orient them toward one another.
+- Walking agents receive periodic local separation steering to reduce crowd overlap while preserving AStarGrid2D route waypoints.
 - Context bubbles display verified meeting titles, collaboration labels and actual office-event labels. The 3D scene does not invent dialogue or imply that a message was sent when no message record exists.
 
 ## Validation and remaining limitations
