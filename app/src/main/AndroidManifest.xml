@@ -20,6 +20,15 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.SardenaOPS">
         <activity
+            android:name=".godot.GodotHQActivity"
+            android:exported="false"
+            android:process=":godot"
+            android:launchMode="singleTask"
+            android:screenOrientation="fullSensor"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
+            android:theme="@style/Theme.SardenaOPS" />
+
+        <activity
             android:name=".MainActivity"
             android:exported="true"
             android:label="@string/app_name"
