@@ -84,7 +84,7 @@ class BackupManager(private val db: SardenaDatabase, private val fileManager: De
         var attachmentBytesTotal = 0L
 
         val root = JSONObject().apply {
-            put("schemaVersion", 5)
+            put("schemaVersion", 6)
             put("exportedAt", System.currentTimeMillis())
             put("company", JSONObject().apply {
                 put("id", company.id); put("name", company.name); put("tagline", company.tagline)
