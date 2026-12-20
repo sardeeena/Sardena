@@ -2,7 +2,9 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable\nimport androidx.compose.foundation.rememberScrollState\nimport androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -60,7 +62,8 @@ fun MessagesScreen(
     onAttachFile: (ConversationEntity, Uri) -> Unit = { _, _ -> },
     onOpenAttachment: (String) -> Unit = {},
     onRequestNotificationPermission: () -> Unit = {},
-    onRequestAgentCollaboration: (String, String, String, String) -> Unit = { _, _, _, _ -> },\n    onRequestTeamCollaboration: (String, List<String>, String) -> Unit = { _, _, _ -> },
+    onRequestAgentCollaboration: (String, String, String, String) -> Unit = { _, _, _, _ -> },
+    onRequestTeamCollaboration: (String, List<String>, String) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var activeConvId by remember(initialConversationId) { mutableStateOf(initialConversationId) }
@@ -93,7 +96,10 @@ fun MessagesScreen(
         var showCollaborate by remember { mutableStateOf(false) }
         var collaborationSenderId by remember(activeConv.id) { mutableStateOf("") }
         var collaborationRecipientId by remember(activeConv.id) { mutableStateOf("") }
-        var collaborationObjective by remember(activeConv.id) { mutableStateOf("") }\n        var showTeamReview by remember { mutableStateOf(false) }\n        var teamReviewObjective by remember(activeConv.id) { mutableStateOf("") }\n        var selectedTeamIds by remember(activeConv.id) { mutableStateOf(emptySet<String>()) }
+        var collaborationObjective by remember(activeConv.id) { mutableStateOf("") }
+        var showTeamReview by remember { mutableStateOf(false) }
+        var teamReviewObjective by remember(activeConv.id) { mutableStateOf("") }
+        var selectedTeamIds by remember(activeConv.id) { mutableStateOf(emptySet<String>()) }
         var senderMenuOpen by remember { mutableStateOf(false) }
         var recipientMenuOpen by remember { mutableStateOf(false) }
         val members by observeMembers(activeConv.id).collectAsStateWithLifecycle(initialValue = emptyList())
@@ -124,7 +130,13 @@ fun MessagesScreen(
                                 collaborationRecipientId = eligible.getOrNull(1)?.id.orEmpty()
                                 showCollaborate = true
                             }
-                        ) { Text("Collaborate") }\n                        TextButton(onClick = {\n                            selectedTeamIds = members.filter { it.participantType == "EMPLOYEE" && it.membershipStatus == "ACTIVE" }\n                                .mapNotNull { member -> employees.firstOrNull { it.id == member.participantId && it.status == "ACTIVE" && it.toolsCsv.split(",").map { it.trim() }.contains("MSG_SEND") } }\n                                .map { it.id }.toSet()\n                            showTeamReview = true\n                        }) { Text("Team review") }
+                        ) { Text("Collaborate") }
+                        TextButton(onClick = {
+                            selectedTeamIds = members.filter { it.participantType == "EMPLOYEE" && it.membershipStatus == "ACTIVE" }
+                                .mapNotNull { member -> employees.firstOrNull { it.id == member.participantId && it.status == "ACTIVE" && it.toolsCsv.split(",").map { it.trim() }.contains("MSG_SEND") } }
+                                .map { it.id }.toSet()
+                            showTeamReview = true
+                        }) { Text("Team review") }
                     }
                     TextButton(onClick = onRequestNotificationPermission) { Text("Enable alerts") }
                 }
