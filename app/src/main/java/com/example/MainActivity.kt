@@ -12,6 +12,7 @@ import com.example.ui.SardenaViewModel
 import com.example.ui.theme.SardenaOpsTheme
 
 class MainActivity : ComponentActivity() {
+    companion object { const val EXTRA_CONVERSATION_ID = "sardena.conversation_id" }
     private val viewModel: SardenaViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -20,7 +21,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
             SardenaOpsTheme(darkTheme = state.isDarkTheme) {
-                SardenaApp(viewModel = viewModel)
+                SardenaApp(viewModel = viewModel, initialConversationId = intent.getStringExtra(EXTRA_CONVERSATION_ID))
             }
         }
     }
