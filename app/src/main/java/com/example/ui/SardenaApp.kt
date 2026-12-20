@@ -375,7 +375,8 @@ fun SardenaApp(viewModel: SardenaViewModel) {
                         onOpenAttachment = viewModel::openConversationAttachment,
                         onRequestNotificationPermission = {
                             if (Build.VERSION.SDK_INT >= 33) notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        }
+                        },
+                        onRequestAgentCollaboration = viewModel::requestAgentCollaboration
                     )
                     "reports" -> ReportsDeliverablesScreen(
                         deliverables = state.deliverables,
