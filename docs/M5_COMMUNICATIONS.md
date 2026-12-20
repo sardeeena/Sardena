@@ -9,10 +9,12 @@
 - Message reactions are stored in `message_reactions`, keyed by message, participant and reaction to prevent duplicates.
 - Messages support reply references, edit timestamps, soft-delete timestamps, pin state and mentioned participant IDs.
 - Owner can create group conversations and scoped department, project and task discussion channels through `ConversationMembershipManager`.
+- Owner can rename managed conversations, add/remove participants, and inspect membership through the Messages participant dialog.
 - Owner can add/remove participants, mark a conversation read, mute it, react, edit/delete their own messages and pin/unpin messages.
 - Direct employee conversations receive normalized Owner/employee membership without resetting existing member preferences.
 - Group delivery is explicit: only active members named using `@Employee Name` or `@employee-id` are routed to the existing agent response pipeline, and only when the employee has `MSG_SEND`.
 - Group message persistence and membership changes use Room transactions.
+- The composer includes an explicit employee mention picker; routing still targets only selected active members.
 - Employee replies are persisted only after the existing AI provider pipeline returns; provider failures remain visible as failure messages.
 - Employee message receipt/sent events are emitted to the existing read-only office bridge.
 - Owner receives an in-app notification for employee replies unless the conversation is muted.
