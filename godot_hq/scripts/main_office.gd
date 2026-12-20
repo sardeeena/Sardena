@@ -107,6 +107,7 @@ func _sync_avatars(snapshot: Dictionary) -> void:
 	var world_h := float(snapshot.get("worldHeight", 10.0)) * OfficeGenerator.CELL_SCALE
 	var incoming: Array = snapshot.get("avatars", [])
 	var alive_ids: Dictionary = {}
+	var workstation_slots: Dictionary = {}
 	for raw in incoming:
 		if typeof(raw) != TYPE_DICTIONARY:
 			continue
@@ -116,10 +117,20 @@ func _sync_avatars(snapshot: Dictionary) -> void:
 			continue
 		alive_ids[emp_id] = true
 		var world_pos := _generator.grid_to_world(float(avatar_data.get("gx", 0.0)), float(avatar_data.get("gy", 0.0)), world_w, world_h, 0.05)
+		var animation_state := str(avatar_data.get("animationState", "IDLE")).to_upper()
+		var zone_id := str(avatar_data.get("zoneId", ""))
+		if animation_state in ["TYPING", "READING", "THINKING"]:
+			var seat_index := int(workstation_slots.get(zone_id, 0))
+			workstation_slots[zone_id] = seat_index + 1
+			if seat_index < _generator.get_workstation_capacity(zone_id):
+				world_pos = _generator.get_workstation_world_position(zone_id, seat_index)
 		if _avatars.has(emp_id):
 			var existing: AvatarController = _avatars[emp_id]
 			_ambient_until.erase(emp_id)
-			existing.set_target(world_pos, str(avatar_data.get("animationState", "IDLE")), str(avatar_data.get("lodTier", "FULL")))
+			if existing.position.distance_to(world_pos) > 0.45:
+				existing.set_path(_navigation.find_path(existing.position, world_pos), animation_state, str(avatar_data.get("lodTier", "FULL")))
+			else:
+				existing.set_target(world_pos, animation_state, str(avatar_data.get("lodTier", "FULL")))
 		else:
 			var controller: AvatarController = AvatarControllerScript.new()
 			add_child(controller)
