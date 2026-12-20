@@ -2,11 +2,13 @@
 
 ## Implemented
 
-### Godot runtime in the Android app
-- Added the official Godot 4.8.0 Android runtime AAR from Maven Central and a dedicated `:godot` Android process / `GodotActivity` host. The isolated process respects Godot's one-engine-instance-per-process constraint.
-- Gradle copies the first-party `godot_hq` project files to the Android assets root for the runtime; the app no longer depends on an externally supplied PCK file.
+### Official Godot Android project export and runtime
+- Added a Godot 4.8 Android export preset configured for Gradle-based **AAR** output (not a raw source-file copy).
+- Android CI installs the official Godot 4.8 editor and export templates, configures the Android SDK/JDK, and exports `godot_hq` into `app/libs/sardena_hq.aar` before running Android tests, lint and APK packaging.
+- The Android app depends on both the official Godot runtime Maven AAR and the exported first-party HQ AAR. Gradle fails closed if the exported project archive is missing.
+- Added a dedicated GodotActivity host in an isolated `:godot` Android process, in line with Godot's one-engine-instance-per-process constraint.
 - Added a narrow `SardenaGodotPlugin` bridge. The Virtual tab launches the immersive Godot scene with a Room-backed snapshot; subsequent snapshots and office events are broadcast into the running Godot process.
-- Godot can send only allow-listed selection / camera / diagnostics intents back to the Compose app. It cannot write Room data, execute tasks, approve actions, or access secrets.
+- Godot can send only allow-listed selection / camera / diagnostics intents back to Compose. It cannot write Room data, execute tasks, approve actions, or access secrets.
 - The native Compose HQ remains available as a fallback and for richer record inspection.
 
 ### Articulated employee characters
@@ -22,11 +24,10 @@
 - Real collaboration links from the Room-backed snapshot bring collaborating agents together in the collaboration lounge and orient them toward one another.
 - Context bubbles display verified meeting titles, collaboration labels and actual office-event labels. The 3D scene does not invent dialogue or imply that a message was sent when no message record exists.
 
-## Validation status and limitations
-
-- Godot headless import / script parse / main-scene smoke test is required on Godot 4.8 stable.
-- Android unit/Robolectric tests, lint and debug APK build must pass before merge.
-- The Godot runtime is wired into the Android APK build and launch flow, but physical-device launch, touch, GPU/thermal and lifecycle checks are still required. CI cannot substitute for testing on the owner's Android device.
-- The current Godot bridge streams Room-backed office snapshots and office events. It does not yet stream full persisted chat-message bodies into speech bubbles; actual chat remains available in the Communications UI.
-- Procedural bone-attached characters are articulated but not yet authored high-detail skinned assets. Collision-aware routing currently uses a grid approximation of room/furniture footprints rather than a baked NavigationMesh; dynamic crowd avoidance and route reservations remain future refinements.
-- Godot selection callbacks are allow-listed and return to Compose; domain mutation remains exclusively in the Android application layer.
+## Validation and remaining limitations
+- Godot headless import / script parse / main-scene smoke test and Android unit/Robolectric, lint and debug APK build run in CI.
+- Physical Android-device launch, touch, GPU/thermal, memory and lifecycle checks are still required. CI cannot substitute for testing on the owner's device.
+- The character system is articulated procedural geometry, not a high-detail authored skinned character pack.
+- Navigation uses a collision-aware grid approximation; baked NavigationMesh and dynamic crowd avoidance remain future refinements.
+- The current bridge streams Room-backed office snapshots and office events. It does not yet stream full persisted chat-message bodies into speech bubbles; actual chat remains available in the Communications UI.
+- Domain mutation remains exclusively in the Android application layer.
