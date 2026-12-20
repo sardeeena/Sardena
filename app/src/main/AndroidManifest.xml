@@ -24,7 +24,7 @@
             android:exported="false"
             android:process=":godot"
             android:launchMode="singleTask"
-            android:screenOrientation="fullSensor"
+            android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
             android:theme="@style/Theme.SardenaOPS" />
 
