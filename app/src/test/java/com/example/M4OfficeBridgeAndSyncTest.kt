@@ -308,6 +308,6 @@ class M4OfficeBridgeAndSyncTest {
         val diag = bridge.diagnostics()
         assertTrue(diag.godotClassFound)
         assertTrue(diag.pckAssetFound)
-        assertTrue(diag.detail.contains("project assets", ignoreCase = true))
+        assertTrue(diag.detail.contains("exported HQ archive", ignoreCase = true))
     }
 }
