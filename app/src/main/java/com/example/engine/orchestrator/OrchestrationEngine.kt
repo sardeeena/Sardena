@@ -694,13 +694,14 @@ class OrchestrationEngine(
             val prereq = db.taskDao().getById(dep.dependsOnTaskId)
             when (prereq?.status) {
                 TaskStatus.FAILED.name, TaskStatus.CANCELLED.name -> {
-                    coordinateDependencyBlocker(task, prereq)
+                    val blockerReviewCompleted = coordinateDependencyBlocker(task, prereq)
                     if (db.companyDao().getPrimaryCompany()?.isPaused == true) {
                         transitionTask(task, TaskStatus.PAUSED, summary = "Emergency Stop activated during dependency blocker coordination.")
                         return Result.failure(IllegalStateException("Emergency Stop activated; blocker coordination halted."))
                     }
-                    transitionTask(task, TaskStatus.FAILED, summary = "Dependency failed: ${prereq.title}. Cross-agent blocker review was requested.", lastError = "Prerequisite ${prereq.id} failed", origin = ExecutionOrigin.FAILED)
-                    return Result.failure(IllegalStateException("Prerequisite task failed; cross-agent blocker review recorded."))
+                    val coordinationNote = if (blockerReviewCompleted) "Independent blocker review completed." else "Independent blocker review could not be convened; Owner intervention is required."
+                    transitionTask(task, TaskStatus.FAILED, summary = "Dependency failed: ${prereq.title}. $coordinationNote", lastError = "Prerequisite ${prereq.id} failed", origin = ExecutionOrigin.FAILED)
+                    return Result.failure(IllegalStateException("Prerequisite task failed. $coordinationNote"))
                 }
                 TaskStatus.COMPLETED.name -> Unit
                 else -> {
@@ -2225,7 +2226,7 @@ class OrchestrationEngine(
      * prerequisite fails. Agents diagnose recovery options; the dependency graph,
      * assignments and approvals remain unchanged pending an authorized decision.
      */
-    private suspend fun coordinateDependencyBlocker(task: TaskEntity, prerequisite: TaskEntity) {
+    private suspend fun coordinateDependencyBlocker(task: TaskEntity, prerequisite: TaskEntity): Boolean {
         val company = db.companyDao().getPrimaryCompany() ?: return
         if (company.isPaused) return
         val now = System.currentTimeMillis()
@@ -2244,7 +2245,7 @@ class OrchestrationEngine(
                     membership.addEmployee(channel.id, CompanySeeder.OWNER_ID, agent.id)
                 }
             }
-            if (candidates.size >= 2) {
+            val reviewCompleted = if (candidates.size >= 2) {
                 requestTeamCollaboration(
                     channel.id, candidates.take(2).map { it.id },
                     """
@@ -2257,6 +2258,7 @@ class OrchestrationEngine(
                     An authorized CEO workflow or the Owner must approve any graph or assignment change.
                     """.trimIndent()
                 )
+                true
             } else {
                 db.communicationDao().insertMessage(
                     MessageEntity(
@@ -2278,6 +2280,7 @@ class OrchestrationEngine(
                     severity = "WARN", timestamp = now
                 )
             )
+            reviewCompleted
         } catch (error: Throwable) {
             if (error is CancellationException) throw error
             db.governanceDao().insertAuditLog(
@@ -2289,6 +2292,7 @@ class OrchestrationEngine(
                     severity = "ERROR", timestamp = System.currentTimeMillis()
                 )
             )
+            false
         }
     }
 
