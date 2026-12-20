@@ -1928,6 +1928,119 @@ class OrchestrationEngine(
     }
 
     /**
+     * Runs a bounded, multi-agent quality roundtable in a shared company channel.
+     * Every selected active member contributes an independent review, then reviews
+     * the combined findings. No agent can approve its own external actions.
+     */
+    suspend fun requestTeamCollaboration(
+        conversationId: String,
+        participantEmployeeIds: List<String>,
+        objective: String
+    ): List<MessageEntity> {
+        require(objective.isNotBlank() && objective.length <= 4_000) {
+            "Collaboration objective must contain 1–4,000 characters."
+        }
+        val participantIds = participantEmployeeIds.distinct()
+        require(participantIds.size in 2..12) {
+            "Select between 2 and 12 distinct agents for a bounded team review."
+        }
+        val company = db.companyDao().getPrimaryCompany() ?: error("Company is not initialized.")
+        require(!company.isPaused) { "Collaboration is paused by Emergency Stop." }
+        val conversation = db.communicationDao().getConversation(conversationId)
+            ?: throw IllegalArgumentException("Conversation not found.")
+        require(conversation.companyId == company.id &&
+            conversation.conversationType in setOf("GROUP", "DEPARTMENT", "PROJECT", "TASK", "MEETING")) {
+            "Team collaboration is only available in company group and scoped channels."
+        }
+        val agents = participantIds.map { id ->
+            db.employeeDao().getById(id) ?: throw IllegalArgumentException("Agent not found: $id")
+        }
+        agents.forEach { agent ->
+            require(agent.companyId == company.id && agent.status == "ACTIVE") {
+                "${agent.name} is not an active employee in this company."
+            }
+            require(agent.toolsCsv.split(",").map { it.trim() }.contains("MSG_SEND")) {
+                "${agent.name} does not have the MSG_SEND capability."
+            }
+            require(db.communicationDao().getMember(conversationId, agent.id)?.membershipStatus == "ACTIVE") {
+                "${agent.name} is not an active member of this conversation."
+            }
+        }
+
+        val owner = db.ownerDao().getOwner()
+        val ownerName = owner?.displayName ?: "Owner"
+        val outputs = mutableListOf<MessageEntity>()
+        val transcript = mutableListOf<String>()
+        val rounds = listOf(
+            "INDEPENDENT REVIEW" to "Independently analyze the objective. Identify concrete risks, missing evidence, dependencies, and tests. Separate verified facts from assumptions.",
+            "CROSS-REVIEW" to "Review the other agents' findings critically. Confirm what is supported, challenge weak reasoning, identify contradictions, and propose concrete verification steps. Do not agree merely to create consensus."
+        )
+
+        rounds.forEachIndexed { roundIndex, (roundName, instruction) ->
+            agents.forEachIndexed { agentIndex, agent ->
+                if (db.companyDao().getPrimaryCompany()?.isPaused == true) {
+                    throw IllegalStateException("Emergency Stop activated; team collaboration stopped.")
+                }
+                val prior = if (roundIndex == 0) {
+                    "No colleague findings have been supplied yet. Work independently."
+                } else {
+                    transcript.joinToString("\n\n").takeLast(12_000)
+                }
+                val prompt = """
+                    You are participating as ${agent.name}, ${agent.jobTitle}, in Sardena OPS.
+                    This is round ${roundIndex + 1}/2: $roundName.
+                    $instruction
+
+                    Shared objective:
+                    $objective
+
+                    Colleague discussion so far:
+                    $prior
+
+                    Respond with: (1) your findings, (2) evidence or assumptions,
+                    (3) issues another agent should challenge, and (4) specific tests
+                    or acceptance checks. Do not claim tests were run unless they were.
+                    Do not perform or authorize external actions. Keep the response concise.
+                """.trimIndent()
+                val sender = if (roundIndex == 0 && agentIndex == 0) null
+                    else agents[if (agentIndex == 0) agents.lastIndex else agentIndex - 1]
+                val response = sendDirectMessage(
+                    conversationId = conversationId,
+                    senderId = sender?.id ?: CompanySeeder.OWNER_ID,
+                    senderName = sender?.name ?: ownerName,
+                    body = prompt,
+                    replyByEmployee = agent,
+                    persistOwnerMessage = true,
+                    replyToMessageId = outputs.lastOrNull()?.id,
+                    senderThreadType = "COLLABORATION"
+                ) ?: throw IllegalStateException("${agent.name} did not produce a team review.")
+                if (response.body.startsWith("[FAILED]")) {
+                    throw IllegalStateException("${agent.name}'s provider failed; team review is incomplete.")
+                }
+                outputs += response
+                transcript += "${agent.name} — $roundName:\n${response.body}"
+            }
+        }
+
+        val now = System.currentTimeMillis()
+        db.governanceDao().insertAuditLog(
+            AuditLogEntity(
+                id = UUID.randomUUID().toString(),
+                companyId = company.id,
+                actorId = CompanySeeder.OWNER_ID,
+                actorName = ownerName,
+                action = "TEAM_COLLABORATION_COMPLETED",
+                targetType = "CONVERSATION",
+                targetId = conversationId,
+                details = "Completed 2 rounds across ${agents.size} agents; ${outputs.size} provider-backed responses. Objective: ${objective.take(300)}",
+                severity = "INFO",
+                timestamp = now
+            )
+        )
+        return outputs
+    }
+
+    /**
      * Owner-initiated, two-agent consultation inside a shared conversation.
      * Both agents generate their own messages through their configured providers;
      * no external action, task execution, or approval is bypassed.
