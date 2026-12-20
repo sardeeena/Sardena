@@ -2255,13 +2255,19 @@ class OrchestrationEngine(
         return try {
             val membership = ConversationMembershipManager(db)
             val channel = membership.createTaskDiscussion(task.id, CompanySeeder.OWNER_ID)
-            val possibleAgents = listOf(task.assigneeId, prerequisite.assigneeId)
-                .distinct()
-                .mapNotNull { db.employeeDao().getById(it) }
-                .filter {
-                    it.companyId == company.id && it.status == "ACTIVE" &&
-                        it.toolsCsv.split(",").map(String::trim).contains("MSG_SEND")
+            val primaryAssigneeIds = setOf(task.assigneeId, prerequisite.assigneeId)
+            val possibleAgents = db.employeeDao().getAll()
+                .filter { agent ->
+                    agent.companyId == company.id &&
+                        agent.id != CompanySeeder.OWNER_ID &&
+                        agent.status == "ACTIVE" &&
+                        agent.toolsCsv.split(",").map(String::trim).contains("MSG_SEND")
                 }
+                .sortedWith(
+                    compareBy<EmployeeEntity> { if (it.id in primaryAssigneeIds) 0 else 1 }
+                        .thenByDescending { it.departmentId != task.departmentId }
+                        .thenBy { it.name }
+                )
             val candidates = mutableListOf<EmployeeEntity>()
             for (agent in possibleAgents) {
                 if (hasConfiguredExternalMessageProvider(agent)) candidates += agent
