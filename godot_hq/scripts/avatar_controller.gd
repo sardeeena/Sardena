@@ -102,7 +102,7 @@ func show_conversation_bubble(sender_name: String, message_body: String, duratio
 	_bubble_revision += 1
 	var revision := _bubble_revision
 	var clean_sender := sender_name.strip_edges().left(28)
-	var clean_body := message_body.strip_edges().replace("\\n", " ").replace("\\r", " ").left(120)
+	var clean_body := message_body.strip_edges().replace("\n", " ").replace("\r", " ").left(120)
 	set_activity_bubble(clean_sender + ": " + clean_body)
 	await get_tree().create_timer(maxf(2.0, duration_seconds)).timeout
 	if is_inside_tree() and revision == _bubble_revision and _activity_bubble != null:
