@@ -192,7 +192,7 @@ func _apply_collaboration_choreography(snapshot: Dictionary) -> void:
 		if not zones_by_id.has(zone_id):
 			continue
 		var zone: Dictionary = zones_by_id[zone_id]
-		var group_key := [from_id, to_id].min().join("|")
+		var group_key := from_id + "|" + to_id if from_id < to_id else to_id + "|" + from_id
 		if placed.has(group_key):
 			continue
 		placed[group_key] = true
