@@ -664,7 +664,8 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
                         owner?.displayName ?: "Owner",
                         body.trim(),
                         employee,
-                        persistOwnerMessage = false
+                        persistOwnerMessage = false,
+                        replyToMessageId = replyToMessageId
                     )
                 }
                 if (mentionedAgents.isEmpty()) {
