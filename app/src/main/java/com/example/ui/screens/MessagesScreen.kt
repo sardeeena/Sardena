@@ -592,6 +592,18 @@ fun MessagesScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     Text("Choose active AI employees", style = MaterialTheme.typography.labelLarge)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TextButton(onClick = {
+                            selectedEmployeeIds = employees.filter { employee ->
+                                employee.status == "ACTIVE" &&
+                                    employee.toolsCsv.split(",").map { it.trim() }.contains("MSG_SEND")
+                            }.map { it.id }.toSet()
+                        }) { Text("Select all active agents") }
+                        TextButton(onClick = { selectedEmployeeIds = emptySet() }) { Text("Clear") }
+                    }
                     if (employees.none { it.status == "ACTIVE" }) {
                         Text("No active employees available.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     } else {
