@@ -92,9 +92,18 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p app/libs
-          "$GODOT_BIN" --headless --editor --path godot_hq --quit
-          "$GODOT_BIN" --headless --path godot_hq --export-release "Android" ../app/libs/sardena_hq.aar
+          "$GODOT_BIN" --headless --editor --path godot_hq --quit 2>&1 | tee /tmp/godot-android-import.log
+          if grep -E "SCRIPT ERROR:|Parse Error:" /tmp/godot-android-import.log; then
+            echo "Godot reported GDScript parse errors before Android export."
+            exit 1
+          fi
+          "$GODOT_BIN" --headless --path godot_hq --export-release "Android" ../app/libs/sardena_hq.aar 2>&1 | tee /tmp/godot-aar-export.log
+          if grep -E "SCRIPT ERROR:|Parse Error:" /tmp/godot-aar-export.log; then
+            echo "Godot reported script errors during Android AAR export."
+            exit 1
+          fi
           test -s app/libs/sardena_hq.aar
+          unzip -t app/libs/sardena_hq.aar
           ls -lh app/libs/sardena_hq.aar
 
       - name: Set up Gradle cache
