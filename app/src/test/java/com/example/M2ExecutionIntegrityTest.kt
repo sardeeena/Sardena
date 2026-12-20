@@ -561,7 +561,7 @@ class M2ExecutionIntegrityTest {
         val paused = db.taskDao().getById(task.id)!!
         assertEquals(TaskStatus.PAUSED.name, paused.status)
         assertTrue(paused.lastError.contains("built-in deterministic offline engine", ignoreCase = true))
-        assertTrue(db.governanceDao().getAuditLogs().any { it.targetId == task.id && it.action == "TASK_PEER_QA_PAUSED" })
+        assertTrue(db.governanceDao().getAllAuditLogs().any { it.targetId == task.id && it.action == "TASK_PEER_QA_PAUSED" })
     }
 
     // 16. Actual LLM response labeling
