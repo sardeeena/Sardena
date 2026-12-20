@@ -31,6 +31,7 @@ fun DepartmentsScreen(
     onCreateDepartment: (name: String, code: String, description: String, objectives: String, budget: Double, accentHex: String) -> Unit,
     onTogglePause: (DepartmentEntity) -> Unit,
     onDeleteDepartment: (DepartmentEntity) -> Unit,
+    onOpenDepartmentChannel: (DepartmentEntity) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showCreate by remember { mutableStateOf(false) }
@@ -80,6 +81,7 @@ fun DepartmentsScreen(
                         }
                         Text(dept.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("Objectives: ${dept.objectives}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
+                        TextButton(onClick = { onOpenDepartmentChannel(dept) }) { Text("Open team channel") }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
