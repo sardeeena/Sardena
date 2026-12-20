@@ -18,7 +18,7 @@ jobs:
   verify:
     name: Test, Lint & Build Debug APK
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repository
@@ -161,22 +161,51 @@ jobs:
       - name: Run Android Lint
         run: ./gradlew --no-daemon --stacktrace :app:lintDebug
 
-      - name: Run Godot HQ host on an Android emulator
-        uses: ReactiveCircus/android-emulator-runner@v2
+      - name: Install headless Android emulator image
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager --install "emulator" "system-images;android-35;google_apis;x86_64"
+          echo "no" | avdmanager create avd --force --name sardena-ci --package "system-images;android-35;google_apis;x86_64" --device "pixel_2"
+
+      - name: Run Godot HQ host on a headless Android emulator
+        shell: bash
         env:
-          # GitHub-hosted Ubuntu runners may not expose KVM. Newer emulator
-          # builds refuse to start with -accel off unless TCG is explicitly
-          # opted into; keep the real instrumentation test enabled.
+          # GitHub-hosted Linux runners may not expose KVM. TCG is slower but
+          # permits a real instrumentation run without skipping the emulator test.
           ANDROID_I_WANT_MY_TCG: "yes"
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          profile: pixel_2
-          disable-linux-hw-accel: true
-          emulator-boot-timeout: 900
-          disable-animations: true
-          script: ./gradlew --no-daemon --stacktrace :app:connectedDebugAndroidTest
+        run: |
+          set -euo pipefail
+          emulator -version
+          emulator -avd sardena-ci -port 5554 -no-window -gpu swiftshader_indirect \
+            -no-snapshot -noaudio -no-boot-anim -accel off > "$RUNNER_TEMP/sardena-emulator.log" 2>&1 &
+          EMULATOR_PID=$!
+          cleanup() {
+            adb -s emulator-5554 emu kill >/dev/null 2>&1 || true
+            kill "$EMULATOR_PID" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          adb start-server
+          adb -s emulator-5554 wait-for-device
+          boot_deadline=$((SECONDS + 900))
+          until [ "$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do
+            if [ "$SECONDS" -ge "$boot_deadline" ]; then
+              cat "$RUNNER_TEMP/sardena-emulator.log"
+              echo "Android emulator did not finish booting within 15 minutes."
+              exit 1
+            fi
+            if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
+              cat "$RUNNER_TEMP/sardena-emulator.log"
+              echo "Android emulator process exited before boot completed."
+              exit 1
+            fi
+            sleep 5
+          done
+          adb -s emulator-5554 shell settings put global window_animation_scale 0 || true
+          adb -s emulator-5554 shell settings put global transition_animation_scale 0 || true
+          adb -s emulator-5554 shell settings put global animator_duration_scale 0 || true
+          adb -s emulator-5554 devices
+          ./gradlew --no-daemon --stacktrace :app:connectedDebugAndroidTest
 
       - name: Build Debug APK
         run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
