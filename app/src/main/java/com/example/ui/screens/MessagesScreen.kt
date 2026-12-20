@@ -49,6 +49,7 @@ fun MessagesScreen(
     onRemoveMember: (String, String) -> Unit = { _, _ -> },
     onRenameConversation: (String, String) -> Unit = { _, _ -> },
     onToggleMute: (String, Boolean) -> Unit = { _, _ -> },
+    onToggleArchive: (String, Boolean) -> Unit = { _, _ -> },
     onEditMessage: (String, String) -> Unit = { _, _ -> },
     onDeleteMessage: (String) -> Unit = {},
     onPinMessage: (String, Boolean) -> Unit = { _, _ -> },
@@ -61,6 +62,7 @@ fun MessagesScreen(
 ) {
     var activeConvId by remember(initialConversationId) { mutableStateOf(initialConversationId) }
     var search by remember { mutableStateOf("") }
+    var showArchived by remember { mutableStateOf(false) }
     var showCreateGroup by remember { mutableStateOf(false) }
     var groupTitle by remember { mutableStateOf("") }
     var selectedEmployeeIds by remember { mutableStateOf(setOf<String>()) }
@@ -421,7 +423,10 @@ fun MessagesScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                         Text("Internal Messaging", style = MaterialTheme.typography.headlineMedium)
-                        Button(onClick = { showCreateGroup = true }) { Text("New group") }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { showArchived = !showArchived }) { Text(if (showArchived) "Active" else "Archived") }
+                            Button(onClick = { showCreateGroup = true }) { Text("New group") }
+                        }
                     }
                     OutlinedTextField(
                         value = search,
@@ -435,24 +440,31 @@ fun MessagesScreen(
             }
             items(filtered, key = { it.id }) { conv ->
                 val unreadCount by observeUnreadCount(conv.id).collectAsStateWithLifecycle(initialValue = 0)
-                Surface(
-                    modifier = Modifier.fillMaxWidth().clickable { activeConvId = conv.id },
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text(conv.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                StatusBadge(conv.conversationType, SardenaTheme.extended.gold)
-                                if (unreadCount > 0) {
-                                    Badge { Text(unreadCount.coerceAtMost(99).toString()) }
+                val channelMembers by observeMembers(conv.id).collectAsStateWithLifecycle(initialValue = emptyList())
+                val ownerArchived = channelMembers.firstOrNull { it.participantId == CompanySeeder.OWNER_ID }?.isArchived == true
+                if (ownerArchived == showArchived) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().clickable { activeConvId = conv.id },
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text(conv.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    StatusBadge(conv.conversationType, SardenaTheme.extended.gold)
+                                    if (unreadCount > 0 && !ownerArchived) Badge { Text(unreadCount.coerceAtMost(99).toString()) }
+                                }
+                            }
+                            Text(conv.lastMessagePreview.ifBlank { "No messages yet" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                Text(formatTimeShort(conv.lastMessageAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                TextButton(onClick = { onToggleArchive(conv.id, !ownerArchived) }) {
+                                    Text(if (ownerArchived) "Unarchive" else "Archive")
                                 }
                             }
                         }
-                        Text(conv.lastMessagePreview.ifBlank { "No messages yet" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(formatTimeShort(conv.lastMessageAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
