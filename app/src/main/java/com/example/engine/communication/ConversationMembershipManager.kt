@@ -249,6 +249,7 @@ class ConversationMembershipManager(private val db: SardenaDatabase) {
         body: String,
         replyToMessageId: String? = null,
         mentionedParticipantIds: List<String> = emptyList(),
+        attachmentDeliverableId: String? = null,
         now: Long = System.currentTimeMillis()
     ): MessageEntity =
         db.withTransaction {
@@ -272,8 +273,9 @@ class ConversationMembershipManager(private val db: SardenaDatabase) {
                 recipientId = if (conversation.conversationType == "PRIVATE" || conversation.conversationType == "OWNER_CEO")
                     conversation.participantIdsCsv.split(",").firstOrNull { it != CompanySeeder.OWNER_ID }.orEmpty()
                 else "ALL",
-                messageType = "TEXT",
+                messageType = if (attachmentDeliverableId == null) "TEXT" else "ATTACHMENT",
                 body = body.trim(),
+                attachmentDeliverableId = attachmentDeliverableId,
                 timestamp = now,
                 senderRole = "OWNER",
                 threadType = "CHAT",
