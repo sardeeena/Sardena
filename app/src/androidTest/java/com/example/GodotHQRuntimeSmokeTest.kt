@@ -9,6 +9,7 @@ import com.example.engine.godot.ReflectiveGodotBridge
 import com.example.godot.GodotHQActivity
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -36,12 +37,18 @@ class GodotHQRuntimeSmokeTest {
         }
 
         ActivityScenario.launch<GodotHQActivity>(launchIntent).use { scenario ->
-            SystemClock.sleep(4_000)
-            instrumentation.waitForIdleSync()
-            scenario.onActivity { activity ->
-                assertNotNull("Godot host window was not created", activity.window)
-                assertNotNull("Godot host decor view was not created", activity.window?.decorView)
+            val runtimeReady = AtomicBoolean(false)
+            var attempts = 0
+            while (!runtimeReady.get() && attempts < 40) {
+                scenario.onActivity { activity ->
+                    assertNotNull("Godot host window was not created", activity.window)
+                    assertNotNull("Godot host decor view was not created", activity.window?.decorView)
+                    runtimeReady.set(activity.isGodotRuntimeReady())
+                }
+                if (!runtimeReady.get()) SystemClock.sleep(250)
+                attempts++
             }
+            assertTrue("Godot Android main loop never reported ready", runtimeReady.get())
         }
     }
 }
