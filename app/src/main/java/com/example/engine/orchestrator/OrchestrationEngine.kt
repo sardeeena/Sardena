@@ -2125,14 +2125,21 @@ class OrchestrationEngine(
         }
 
         return try {
-            val eligible = db.employeeDao().getAll()
-                .filter { employee ->
-                    employee.companyId == company.id &&
-                        employee.id != assignee.id &&
-                        employee.id != CompanySeeder.OWNER_ID &&
-                        employee.status == "ACTIVE" &&
-                        employee.toolsCsv.split(",").map { it.trim() }.contains("MSG_SEND")
+            val candidates = db.employeeDao().getAll().filter { employee ->
+                employee.companyId == company.id &&
+                    employee.id != assignee.id &&
+                    employee.id != CompanySeeder.OWNER_ID &&
+                    employee.status == "ACTIVE" &&
+                    employee.toolsCsv.split(",").map { it.trim() }.contains("MSG_SEND")
+            }
+            val eligibleCandidates = mutableListOf<EmployeeEntity>()
+            for (candidate in candidates) {
+                // A deterministic offline template is not an independent AI reviewer.
+                if (modelRouter.resolveForEmployee(candidate).isExternalLlm) {
+                    eligibleCandidates += candidate
                 }
+            }
+            val eligible = eligibleCandidates
                 .sortedWith(
                     compareByDescending<EmployeeEntity> { it.departmentId != assignee.departmentId }
                         .thenBy { if (it.seniority in setOf("C_LEVEL", "DIRECTOR", "MANAGER")) 0 else 1 }
@@ -2141,7 +2148,7 @@ class OrchestrationEngine(
                 .take(2)
 
             if (eligible.size < 2) {
-                val reason = "Two independent active reviewers with MSG_SEND are required; found ${eligible.size}. Add qualified agents or resolve this task manually. Self-review is prohibited."
+                val reason = "Two independent active reviewers with MSG_SEND and an enabled non-local LLM provider are required; found ${eligible.size}. Configure two peer agents or resolve this task manually. Deterministic offline templates cannot issue QA acceptance. Self-review is prohibited."
                 recordGateFailure(reason, paused = true)
                 return Result.failure(IllegalStateException(reason))
             }
@@ -2237,13 +2244,17 @@ class OrchestrationEngine(
         try {
             val membership = ConversationMembershipManager(db)
             val channel = membership.createTaskDiscussion(task.id, CompanySeeder.OWNER_ID)
-            val candidates = listOf(task.assigneeId, prerequisite.assigneeId)
+            val possibleAgents = listOf(task.assigneeId, prerequisite.assigneeId)
                 .distinct()
                 .mapNotNull { db.employeeDao().getById(it) }
                 .filter {
                     it.companyId == company.id && it.status == "ACTIVE" &&
                         it.toolsCsv.split(",").map(String::trim).contains("MSG_SEND")
                 }
+            val candidates = mutableListOf<EmployeeEntity>()
+            for (agent in possibleAgents) {
+                if (modelRouter.resolveForEmployee(agent).isExternalLlm) candidates += agent
+            }
             candidates.forEach { agent ->
                 if (db.communicationDao().getMember(channel.id, agent.id)?.membershipStatus != "ACTIVE") {
                     membership.addEmployee(channel.id, CompanySeeder.OWNER_ID, agent.id)
@@ -2269,7 +2280,7 @@ class OrchestrationEngine(
                         id = UUID.randomUUID().toString(), conversationId = channel.id,
                         senderId = "emp-ceo", senderName = "CEO — Workflow Coordinator",
                         recipientId = task.assigneeId, messageType = "ESCALATION",
-                        body = "Dependency blocker detected: ${prerequisite.title} is ${prerequisite.status}. Fewer than two eligible MSG_SEND agents were available for independent blocker review; Owner intervention is required.",
+                        body = "Dependency blocker detected: ${prerequisite.title} is ${prerequisite.status}. Fewer than two active agents with enabled non-local LLM providers and MSG_SEND were available for independent blocker review; Owner intervention is required.",
                         relatedProjectId = task.projectId, relatedTaskId = task.id,
                         timestamp = now, senderRole = "C_LEVEL", threadType = "ESCALATION"
                     )
