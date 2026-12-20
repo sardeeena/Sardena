@@ -471,6 +471,7 @@ object OfficeStateMapper {
             .filter { it.deletedAt == null && it.body.isNotBlank() }
             .filter { it.deliveryStatus in setOf("DELIVERED", "READ") }
             .filter { it.senderId in activeEmployeeIds }
+            .filter { it.recipientId.isBlank() || it.recipientId in activeEmployeeIds }
             .mapNotNull { message ->
                 val conversation = employeeOnlyConversations[message.conversationId] ?: return@mapNotNull null
                 val participants = conversation.participantIdsCsv.split(",")
