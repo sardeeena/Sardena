@@ -7,14 +7,17 @@ import org.godotengine.godot.plugin.UsedByGodot
 import org.json.JSONObject
 
 /**
- * Narrow read-only bridge for the immersive HQ screen.
- * Room remains authoritative; the activity receives a serialized snapshot and Godot
- * can request that same snapshot again. No domain mutations are exposed to GDScript.
+ * Read-only, bounded bridge for the immersive HQ. The Android Room/domain layer remains
+ * authoritative; Godot can request/resync snapshots and render events but cannot mutate data.
  */
 class SardenaGodotPlugin(
     godot: Godot,
     private val initialSnapshot: String
 ) : GodotPlugin(godot) {
+
+    private var engineReady = false
+    private var pendingSnapshot: String? = null
+    private val pendingEvents = ArrayDeque<String>()
 
     override fun getPluginName(): String = "SardenaGodotPlugin"
 
@@ -26,49 +29,57 @@ class SardenaGodotPlugin(
         SignalInfo("sardena_lifecycle", java.lang.Boolean::class.java)
     )
 
-    @UsedByGodot
-    fun onGodotIntent(payload: String) {
-        val action = runCatching { JSONObject(payload).optString("action").uppercase() }.getOrDefault("")
-        when (action) {
-            "REQUEST_RESYNC" -> emitSignal("sardena_full_sync", initialSnapshot)
-            // Selection intents are deliberately not granted write permissions. The native
-            // fallback remains available for detailed employee/department/task interactions.
-            else -> Unit
+    override fun onGodotMainLoopStarted() {
+        engineReady = true
+        val snapshot = pendingSnapshot ?: initialSnapshot
+        pendingSnapshot = null
+        emitSignal("sardena_full_sync", snapshot)
+        while (pendingEvents.isNotEmpty()) {
+            emitSignal("sardena_event", pendingEvents.removeFirst())
         }
     }
 
     @UsedByGodot
-    fun dispatchFullSyncJson(snapshotJson: String) {
-        emitSignal("sardena_full_sync", snapshotJson)
+    fun onGodotIntent(payload: String) {
+        val action = runCatching { JSONObject(payload).optString("action").uppercase() }.getOrDefault("")
+        if (action == "REQUEST_RESYNC") dispatchFullSyncJson(initialSnapshot)
     }
 
-    @UsedByGodot
+    fun dispatchFullSyncJson(snapshotJson: String) {
+        if (engineReady) emitSignal("sardena_full_sync", snapshotJson) else pendingSnapshot = snapshotJson
+    }
+
     fun dispatchEventJson(eventJson: String) {
-        emitSignal("sardena_event", eventJson)
+        if (engineReady) {
+            emitSignal("sardena_event", eventJson)
+        } else {
+            if (pendingEvents.size >= 128) pendingEvents.removeFirst()
+            pendingEvents.addLast(eventJson)
+        }
     }
 
     @UsedByGodot
     fun setRenderMode(mode: String) {
-        emitSignal("sardena_render_mode", mode)
+        if (engineReady) emitSignal("sardena_render_mode", mode)
     }
 
     @UsedByGodot
     fun focusZone(zoneId: String) {
-        emitSignal("sardena_camera_command", "FOCUS_ZONE", zoneId)
+        if (engineReady) emitSignal("sardena_camera_command", "FOCUS_ZONE", zoneId)
     }
 
     @UsedByGodot
     fun followEmployee(employeeId: String) {
-        emitSignal("sardena_camera_command", "FOLLOW_EMPLOYEE", employeeId)
+        if (engineReady) emitSignal("sardena_camera_command", "FOLLOW_EMPLOYEE", employeeId)
     }
 
     @UsedByGodot
     fun setLifecycleActive(isActive: Boolean) {
-        emitSignal("sardena_lifecycle", isActive)
+        if (engineReady) emitSignal("sardena_lifecycle", isActive)
     }
 
     @UsedByGodot
     fun resetCamera() {
-        emitSignal("sardena_camera_command", "RESET", "")
+        if (engineReady) emitSignal("sardena_camera_command", "RESET", "")
     }
 }
