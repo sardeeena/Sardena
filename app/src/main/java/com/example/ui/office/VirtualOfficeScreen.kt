@@ -617,66 +617,32 @@ fun VirtualOfficeScreen(
                     )
                 }
 
-                // Floating Bottom Camera & Live Event Bar
+                // Camera movement is gesture-driven; the old Orbit slider bar is intentionally removed.
+                // A compact zoom control stays available without covering the office floor.
                 Surface(
-                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(12.dp),
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.93f),
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(14.dp),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
-                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Orbit", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Slider(
-                                value = yawDeg,
-                                onValueChange = { yawDeg = it },
-                                valueRange = -35f..70f,
-                                modifier = Modifier.weight(1f).padding(horizontal = 6.dp)
-                            )
-                            IconButton(onClick = { zoom = (zoom - 0.2f).coerceAtLeast(0.6f) }) {
-                                Icon(Icons.Filled.ZoomOut, contentDescription = "Zoom out")
-                            }
-                            Text("${(zoom * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = SardenaTheme.extended.gold)
-                            IconButton(onClick = { zoom = (zoom + 0.2f).coerceAtMost(2.8f) }) {
-                                Icon(Icons.Filled.ZoomIn, contentDescription = "Zoom in")
-                            }
+                    Row(
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = { zoom = (zoom - 0.2f).coerceAtLeast(0.6f) }) {
+                            Icon(Icons.Filled.ZoomOut, contentDescription = "Zoom out")
                         }
-
-                        val latestEvent = events.firstOrNull()
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Box(Modifier.size(8.dp).clip(CircleShape).background(SardenaTheme.extended.emerald))
-                                Text(
-                                    latestEvent?.let { "#${it.sequenceNumber} ${it.type.name.replace("EMPLOYEE_", "")}: ${it.label}" }
-                                        ?: "Tap avatar or room • ${snapshot.zones.size} zones • ${snapshot.avatars.size} staff",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1
-                                )
-                            }
-                            TextButton(
-                                onClick = {
-                                    val cSuite = employees.filter { it.seniority in setOf("C_LEVEL", "DIRECTOR") }.map { it.id }
-                                    onCallMeeting("Executive Sync", "Align active priorities and blockers.", cSuite)
-                                }
-                            ) {
-                                Text("Call Sync", color = SardenaTheme.extended.gold)
-                            }
+                        Text(
+                            "${(zoom * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = SardenaTheme.extended.gold
+                        )
+                        IconButton(onClick = { zoom = (zoom + 0.2f).coerceAtMost(2.8f) }) {
+                            Icon(Icons.Filled.ZoomIn, contentDescription = "Zoom in")
                         }
                     }
                 }
+
             }
         }
     }
