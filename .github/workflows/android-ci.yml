@@ -55,6 +55,43 @@ jobs:
           test -d "$SDK_DIR/platform-tools"
           sdkmanager --list_installed
 
+      - name: Install Godot 4.8 editor and Android export templates
+        shell: bash
+        run: |
+          set -euo pipefail
+          GODOT_DIR="$RUNNER_TEMP/godot"
+          TEMPLATE_DIR="$HOME/.local/share/godot/export_templates/4.8.stable"
+          mkdir -p "$GODOT_DIR" "$TEMPLATE_DIR"
+          wget -q "https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip" -O "$RUNNER_TEMP/godot.zip"
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$GODOT_DIR"
+          chmod +x "$GODOT_DIR/Godot_v4.8-stable_linux.x86_64"
+          wget -q "https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz" -O "$RUNNER_TEMP/godot-templates.tpz"
+          mkdir -p "$RUNNER_TEMP/godot-templates"
+          unzip -q "$RUNNER_TEMP/godot-templates.tpz" -d "$RUNNER_TEMP/godot-templates"
+          if [ -d "$RUNNER_TEMP/godot-templates/templates" ]; then
+            cp -a "$RUNNER_TEMP/godot-templates/templates/." "$TEMPLATE_DIR/"
+          else
+            cp -a "$RUNNER_TEMP/godot-templates/." "$TEMPLATE_DIR/"
+          fi
+          mkdir -p "$HOME/.config/godot"
+          cat > "$HOME/.config/godot/editor_settings-4.tres" <<EOF
+          [resource]
+          export/android/java_sdk_path = "$JAVA_HOME"
+          export/android/android_sdk_path = "${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          EOF
+          echo "$GODOT_DIR" >> "$GITHUB_PATH"
+          echo "GODOT_BIN=$GODOT_DIR/Godot_v4.8-stable_linux.x86_64" >> "$GITHUB_ENV"
+
+      - name: Export first-party Godot HQ Android AAR
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p app/libs
+          "$GODOT_BIN" --headless --editor --path godot_hq --quit
+          "$GODOT_BIN" --headless --path godot_hq --export-release "Android" ../app/libs/sardena_hq.aar
+          test -s app/libs/sardena_hq.aar
+          ls -lh app/libs/sardena_hq.aar
+
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
