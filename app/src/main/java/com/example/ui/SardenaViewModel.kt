@@ -639,8 +639,39 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             if (conversation.conversationType == "GROUP" || conversation.conversationType == "DEPARTMENT" ||
                 conversation.conversationType == "PROJECT" || conversation.conversationType == "TASK") {
-                runCatching { communicationManager.sendOwnerMessage(conversation.id, body) }
-                    .onFailure { _snackbar.value = it.message ?: "Could not send group message." }
+                val posted = runCatching { communicationManager.sendOwnerMessage(conversation.id, body) }
+                    .getOrElse {
+                        _snackbar.value = it.message ?: "Could not send group message."
+                        return@launch
+                    }
+                // Group delivery is opt-in per recipient: only active members explicitly @mentioned
+                // are routed into the existing single-agent response pipeline.
+                val activeMembers = db.communicationDao().getActiveMembers(conversation.id)
+                val mentionedAgents = activeMembers
+                    .filter { it.participantType == "EMPLOYEE" }
+                    .mapNotNull { member -> db.employeeDao().getById(member.participantId) }
+                    .filter { employee ->
+                        val capabilities = employee.toolsCsv.split(",").map { it.trim() }.toSet()
+                        employee.status == "ACTIVE" && "MSG_SEND" in capabilities &&
+                            (body.contains("@${employee.name}", ignoreCase = true) ||
+                             body.contains("@${employee.id}", ignoreCase = true))
+                    }
+                val owner = (_authGate.value as? AuthGateState.Unlocked)?.owner
+                mentionedAgents.forEach { employee ->
+                    orchestrator.sendDirectMessage(
+                        conversation.id,
+                        owner?.id ?: CompanySeeder.OWNER_ID,
+                        owner?.displayName ?: "Owner",
+                        body.trim(),
+                        employee,
+                        persistOwnerMessage = false
+                    )
+                }
+                if (mentionedAgents.isEmpty()) {
+                    _snackbar.value = "Message saved. Mention an active member with @name to request an AI response."
+                } else {
+                    _snackbar.value = "Message delivered to ${mentionedAgents.size} explicitly mentioned employee(s)."
+                }
                 return@launch
             }
             val owner = (_authGate.value as? AuthGateState.Unlocked)?.owner
@@ -678,11 +709,9 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
 
     fun startOrCreateDirectChat(employee: EmployeeEntity, onOpen: (String) -> Unit) {
         viewModelScope.launch {
-            val convId = "conv-dm-${employee.id}"
-            if (db.communicationDao().getConversation(convId) == null) {
-                db.communicationDao().upsertConversation(ConversationEntity(convId, employee.companyId, "${employee.name} (${employee.jobTitle})", "PRIVATE", employee.departmentId, null, null, "${CompanySeeder.OWNER_ID},${employee.id}", "Direct line ready."))
-            }
-            onOpen(convId)
+            runCatching { communicationManager.ensureDirectConversation(employee) }
+                .onSuccess(onOpen)
+                .onFailure { _snackbar.value = it.message ?: "Could not open employee conversation." }
         }
     }
 
