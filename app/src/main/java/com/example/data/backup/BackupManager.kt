@@ -419,6 +419,25 @@ class BackupManager(private val db: SardenaDatabase, private val fileManager: De
             cipher.init(Cipher.DECRYPT_MODE, deriveKey(password, salt), GCMParameterSpec(128, iv))
             val plain = cipher.doFinal(ct)
             val json = JSONObject(String(plain, Charsets.UTF_8))
+            var inspectedAttachmentBytes = 0L
+            json.optJSONArray("deliverables")?.let { attachments ->
+                for (index in 0 until attachments.length()) {
+                    val item = attachments.getJSONObject(index)
+                    if (item.optString("format") == "ATTACHMENT") {
+                        val manager = fileManager ?: error("Attachment-aware backup inspection requires the private file manager.")
+                        val bytes = Base64.decode(item.getString("attachmentBytesBase64"), Base64.DEFAULT)
+                        inspectedAttachmentBytes += bytes.size
+                        require(inspectedAttachmentBytes <= MAX_BACKUP_ATTACHMENT_BYTES) {
+                            "Backup attachments exceed the 64 MB total limit."
+                        }
+                        val mime = item.optString("attachmentMimeType", "application/octet-stream")
+                        manager.validateConversationAttachmentPayload(mime, bytes)
+                        require(sha256Hex(bytes) == item.optString("sha256")) {
+                            "Attachment checksum mismatch in backup."
+                        }
+                    }
+                }
+            }
             val preview = BackupPreview(
                 schemaVersion = json.optInt("schemaVersion", 1),
                 companyName = json.getJSONObject("company").optString("name", "Sardena Company"),
