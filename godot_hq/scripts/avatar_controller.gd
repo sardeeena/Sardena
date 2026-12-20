@@ -14,6 +14,7 @@ var _body: Node3D
 var _skeleton: Skeleton3D
 var _bone_ids: Dictionary = {}
 var _head: MeshInstance3D
+var _mouth: MeshInstance3D
 var _left_arm: MeshInstance3D
 var _right_arm: MeshInstance3D
 var _left_leg: MeshInstance3D
@@ -237,6 +238,20 @@ func _build_humanoid(avatar: Dictionary, show_labels: bool) -> void:
 	_attach_mesh("Head", ear, Vector3(-0.16, -0.02, 0.0), skin_mat)
 	_attach_mesh("Head", ear, Vector3(0.16, -0.02, 0.0), skin_mat)
 
+	# Face detailing: brows, mouth and collar give the low-poly rig readable expressions.
+	var brow := BoxMesh.new()
+	brow.size = Vector3(0.075, 0.018, 0.025)
+	var brow_l := _attach_mesh("Head", brow, Vector3(-0.073, 0.045, -0.145), hair_mat)
+	brow_l.rotation.z = -0.10
+	var brow_r := _attach_mesh("Head", brow, Vector3(0.073, 0.045, -0.145), hair_mat)
+	brow_r.rotation.z = 0.10
+	var mouth := BoxMesh.new()
+	mouth.size = Vector3(0.075, 0.018, 0.024)
+	_mouth = _attach_mesh("Head", mouth, Vector3(0.0, -0.115, -0.16), _material(Color("#573B3A"), 0.5))
+	var collar := BoxMesh.new()
+	collar.size = Vector3(0.19, 0.075, 0.055)
+	_attach_mesh("Chest", collar, Vector3(0.0, 0.245, -0.205), shirt_mat)
+
 	# Two-segment arms with wrists and hands.
 	var upper_arm := CapsuleMesh.new()
 	upper_arm.radius = 0.078
@@ -389,6 +404,9 @@ func _process(delta: float) -> void:
 		_skeleton.set_bone_pose_rotation(int(_bone_ids[bone_name]), Quaternion.IDENTITY)
 	_skeleton.position.y = 0.0
 
+	if _mouth != null:
+		_mouth.scale.y = 1.0
+
 	var gait := sin(_anim_time * 7.0) * 0.42
 	if not _waypoints.is_empty() or animation_state == "WALKING":
 		_set_bone_x("Thigh_L", gait)
@@ -446,6 +464,8 @@ func _process(delta: float) -> void:
 			_set_bone_x("Shoulder_L", -0.30 + sin(_anim_time * 4.0) * 0.24)
 			_set_bone_x("Shoulder_R", -0.30 - sin(_anim_time * 4.0) * 0.24)
 			_set_bone_y("Head", sin(_anim_time * 2.1) * 0.08)
+			if _mouth != null:
+				_mouth.scale.y = 0.75 + abs(sin(_anim_time * 8.0)) * 1.8
 		"PRESENTING":
 			if _waypoints.is_empty():
 				_set_bone_x("Shoulder_R", -1.45 + sin(_anim_time * 2.8) * 0.16)
