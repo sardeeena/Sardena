@@ -27,7 +27,6 @@ func rebuild(snapshot: Dictionary) -> void:
 		var zone: Dictionary = raw
 		_mark_zone_obstacles(zone)
 
-	_grid.update()
 
 func find_path(from_world: Vector3, to_world: Vector3) -> Array[Vector3]:
 	var result: Array[Vector3] = []
@@ -63,7 +62,7 @@ func meeting_seat(zone: Dictionary, seat_index: int, participant_count: int) -> 
 	var col := int(seat_index / 2)
 	var per_side := maxi(1, ceili(float(count) / 2.0))
 	var x_offset := (float(col) - float(per_side - 1) * 0.5) * minf(1.0, gw * 0.22)
-	var z_offset := (0.32 if row == 0 else -0.32) * gh
+	var z_offset := (0.32 if row == 0 else -0.32) * gh * WORLD_SCALE
 	return _logical_to_world(gx + gw * 0.5 + x_offset / WORLD_SCALE, gy + gh * 0.5 + z_offset / WORLD_SCALE)
 
 func collaboration_spot(zone: Dictionary, index: int, total: int) -> Vector3:
