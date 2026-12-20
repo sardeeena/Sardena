@@ -80,7 +80,7 @@ fun VirtualOfficeScreen(
 
     var zoom by remember { mutableFloatStateOf(1.0f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
-    var yawDeg by remember { mutableFloatStateOf(30f) }
+    val yawDeg = 30f
     var showHierarchy by remember { mutableStateOf(false) }
     var showMinimap by remember { mutableStateOf(true) }
     var selectedEmployeeId by remember { mutableStateOf<String?>(null) }
@@ -168,7 +168,6 @@ fun VirtualOfficeScreen(
     fun resetCameraView() {
         zoom = 1.0f
         panOffset = Offset.Zero
-        yawDeg = 30f
         followEmployeeId = null
         selectedZoneId = null
         onFollowEmployee(null)
