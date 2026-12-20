@@ -580,6 +580,13 @@ object OfficeStateMapper {
                 awaitingApproval = true
             )
         }
+        if (isCollaborating && inProgressTask != null) {
+            return MappedActivity(
+                animationState = AvatarAnimationState.COLLABORATING,
+                activityLabel = "Collaborating: ${inProgressTask.title}",
+                task = inProgressTask
+            )
+        }
         if (inProgressTask != null) {
             val titleLower = inProgressTask.title.lowercase()
             val anim = when {
