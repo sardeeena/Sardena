@@ -346,6 +346,7 @@ fun SardenaApp(viewModel: SardenaViewModel) {
                         observeMembers = viewModel::observeConversationMembers,
                         onAddMember = viewModel::addConversationMember,
                         onRemoveMember = viewModel::removeConversationMember,
+                        onRenameConversation = viewModel::renameConversation,
                         onEditMessage = viewModel::editChatMessage,
                         onDeleteMessage = viewModel::deleteChatMessage,
                         onPinMessage = viewModel::pinChatMessage,
