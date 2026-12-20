@@ -109,6 +109,42 @@ class M5CommunicationManagerTest {
     }
 
     @Test
+    fun scopedDepartmentProjectAndTaskChannelsLinkToRealRecords() = runBlocking {
+        val employee = db.employeeDao().getAll().first { it.seniority != "OWNER" }
+        val department = db.departmentDao().getById(employee.departmentId)!!
+        val departmentChannel = manager.createDepartmentChannel(department.id, CompanySeeder.OWNER_ID)
+        assertEquals("DEPARTMENT", departmentChannel.conversationType)
+        assertEquals(department.id, departmentChannel.departmentId)
+
+        val project = ProjectEntity(
+            id = "m5-project",
+            companyId = CompanySeeder.DEFAULT_COMPANY_ID,
+            title = "M5 Delivery",
+            objective = "Test scoped communication",
+            leadDepartmentId = department.id,
+            ownerEmployeeId = employee.id
+        )
+        db.projectDao().upsert(project)
+        db.projectDao().upsertMembers(listOf(ProjectMemberEntity(project.id, employee.id, "LEAD")))
+        val projectChannel = manager.createProjectChannel(project.id, CompanySeeder.OWNER_ID)
+        assertEquals(project.id, projectChannel.projectId)
+
+        val task = TaskEntity(
+            id = "m5-task",
+            companyId = CompanySeeder.DEFAULT_COMPANY_ID,
+            departmentId = department.id,
+            title = "Prepare report",
+            description = "Test task thread",
+            creatorId = CompanySeeder.OWNER_ID,
+            assigneeId = employee.id
+        )
+        db.taskDao().upsert(task)
+        val taskChannel = manager.createTaskDiscussion(task.id, CompanySeeder.OWNER_ID)
+        assertEquals(task.id, taskChannel.taskId)
+        assertEquals(project.id, projectChannel.projectId)
+    }
+
+    @Test
     fun ownerCanEditPinAndSoftDeleteOwnMessage() = runBlocking {
         val employee = db.employeeDao().getAll().first { it.seniority != "OWNER" }
         val group = manager.createGroup(
