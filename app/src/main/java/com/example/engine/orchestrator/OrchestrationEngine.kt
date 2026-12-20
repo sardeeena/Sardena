@@ -695,6 +695,10 @@ class OrchestrationEngine(
             when (prereq?.status) {
                 TaskStatus.FAILED.name, TaskStatus.CANCELLED.name -> {
                     coordinateDependencyBlocker(task, prereq)
+                    if (db.companyDao().getPrimaryCompany()?.isPaused == true) {
+                        transitionTask(task, TaskStatus.PAUSED, summary = "Emergency Stop activated during dependency blocker coordination.")
+                        return Result.failure(IllegalStateException("Emergency Stop activated; blocker coordination halted."))
+                    }
                     transitionTask(task, TaskStatus.FAILED, summary = "Dependency failed: ${prereq.title}. Cross-agent blocker review was requested.", lastError = "Prerequisite ${prereq.id} failed", origin = ExecutionOrigin.FAILED)
                     return Result.failure(IllegalStateException("Prerequisite task failed; cross-agent blocker review recorded."))
                 }
@@ -2065,7 +2069,21 @@ class OrchestrationEngine(
             membership.createTaskDiscussion(task.id, CompanySeeder.OWNER_ID)
         } catch (error: Throwable) {
             if (error is CancellationException) throw error
-            return Result.failure(IllegalStateException("Could not create the task QA channel: ${error.message}", error))
+            val reason = "Could not create the task QA channel: ${error.message ?: error::class.java.simpleName}"
+            db.taskDao().transitionIfStatus(
+                id = task.id, expectedStatus = TaskStatus.IN_PROGRESS.name,
+                toStatus = TaskStatus.PAUSED.name, summary = "Peer QA paused: $reason",
+                lastError = reason, origin = task.executionOrigin, now = System.currentTimeMillis()
+            )
+            db.governanceDao().insertAuditLog(
+                AuditLogEntity(
+                    id = UUID.randomUUID().toString(), companyId = task.companyId,
+                    actorId = "SYSTEM", actorName = "Independent QA Gate",
+                    action = "TASK_PEER_QA_PAUSED", targetType = "TASK", targetId = task.id,
+                    details = reason, severity = "WARN", timestamp = System.currentTimeMillis()
+                )
+            )
+            return Result.failure(IllegalStateException(reason, error))
         }
 
         suspend fun recordGateFailure(reason: String, paused: Boolean = false) {
