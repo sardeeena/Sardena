@@ -1822,14 +1822,23 @@ class OrchestrationEngine(
         _lastStatusBanner.value = "Ready • Operations active"
     }
 
-    suspend fun sendDirectMessage(conversationId: String, senderId: String, senderName: String, body: String, replyByEmployee: EmployeeEntity?) {
+    suspend fun sendDirectMessage(
+        conversationId: String,
+        senderId: String,
+        senderName: String,
+        body: String,
+        replyByEmployee: EmployeeEntity?,
+        persistOwnerMessage: Boolean = true
+    ) {
         val now = System.currentTimeMillis()
-        db.communicationDao().insertMessage(
-            MessageEntity(UUID.randomUUID().toString(), conversationId, senderId, senderName, replyByEmployee?.id ?: "ALL", "TEXT", body, timestamp = now)
-        )
-        val conv = db.communicationDao().getConversation(conversationId)
-        if (conv != null) {
-            db.communicationDao().upsertConversation(conv.copy(lastMessagePreview = body.take(90), lastMessageAt = now))
+        if (persistOwnerMessage) {
+            db.communicationDao().insertMessage(
+                MessageEntity(UUID.randomUUID().toString(), conversationId, senderId, senderName, replyByEmployee?.id ?: "ALL", "TEXT", body, timestamp = now)
+            )
+            val conv = db.communicationDao().getConversation(conversationId)
+            if (conv != null) {
+                db.communicationDao().upsertConversation(conv.copy(lastMessagePreview = body.take(90), lastMessageAt = now))
+            }
         }
         if (replyByEmployee != null && db.companyDao().getPrimaryCompany()?.isPaused != true) {
             val dept = db.departmentDao().getById(replyByEmployee.departmentId)
