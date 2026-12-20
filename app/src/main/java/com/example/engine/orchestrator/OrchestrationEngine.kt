@@ -2048,12 +2048,6 @@ class OrchestrationEngine(
     }
 
     /**
-     * Independent post-completion peer review. This does not change task status:
-     * a human/Owner or the existing validator remains responsible for acceptance.
-     * Reviewers must be active channel members with MSG_SEND and cannot be the
-     * original assignee, preventing self-review from being treated as verification.
-     */
-    /**
      * Automatic independent QA gate for every validated task deliverable.
      * Two active same-company peers with MSG_SEND must explicitly PASS the evidence.
      * Missing reviewers, provider errors, ambiguity, disagreement or Emergency Stop fail closed.
@@ -2066,6 +2060,13 @@ class OrchestrationEngine(
     ): Result<Unit> {
         val company = db.companyDao().getPrimaryCompany()
             ?: return Result.failure(IllegalStateException("Company is not initialized."))
+        val membership = ConversationMembershipManager(db)
+        val channel = try {
+            membership.createTaskDiscussion(task.id, CompanySeeder.OWNER_ID)
+        } catch (error: Throwable) {
+            if (error is CancellationException) throw error
+            return Result.failure(IllegalStateException("Could not create the task QA channel: ${error.message}", error))
+        }
 
         suspend fun recordGateFailure(reason: String, paused: Boolean = false) {
             val target = if (paused) TaskStatus.PAUSED else TaskStatus.FAILED
@@ -2088,7 +2089,7 @@ class OrchestrationEngine(
             )
             db.communicationDao().insertMessage(
                 MessageEntity(
-                    id = UUID.randomUUID().toString(), conversationId = "conv-task-§{task.id}",
+                    id = UUID.randomUUID().toString(), conversationId = channel.id,
                     senderId = "emp-ceo", senderName = "CEO — Independent QA",
                     recipientId = assignee.id, messageType = "ESCALATION",
                     body = if (paused) "QA paused: $reason" else "QA did not accept this deliverable: $reason. The task is not complete; revise and resubmit or request Owner intervention.",
@@ -2121,13 +2122,11 @@ class OrchestrationEngine(
                 .take(2)
 
             if (eligible.size < 2) {
-                val reason = "Two independent active reviewers with MSG_SEND are required; found §{eligible.size}. Add qualified agents or resolve this task manually. Self-review is prohibited."
+                val reason = "Two independent active reviewers with MSG_SEND are required; found ${eligible.size}. Add qualified agents or resolve this task manually. Self-review is prohibited."
                 recordGateFailure(reason, paused = true)
                 return Result.failure(IllegalStateException(reason))
             }
 
-            val membership = ConversationMembershipManager(db)
-            val channel = membership.createTaskDiscussion(task.id, CompanySeeder.OWNER_ID)
             eligible.forEach { reviewer ->
                 if (db.communicationDao().getMember(channel.id, reviewer.id)?.membershipStatus != "ACTIVE") {
                     membership.addEmployee(channel.id, CompanySeeder.OWNER_ID, reviewer.id)
@@ -2135,14 +2134,14 @@ class OrchestrationEngine(
             }
 
             val evidence = buildString {
-                appendLine("Task: §{task.title}")
-                appendLine("Description: §{task.description}")
-                appendLine("Assignee: §{assignee.name} (§{assignee.jobTitle})")
-                appendLine("Recorded result: §{task.resultSummary}")
-                appendLine("Execution provenance: §{task.executionOrigin}; fallbackUsed=§{task.fallbackUsed}")
-                appendLine("Deliverable: §{deliverable.title} (§{deliverable.format}), file=§{deliverable.fileName}")
-                appendLine("Size: §{deliverable.sizeBytes} bytes; SHA-256: §{deliverable.sha256}")
-                appendLine("Validator: §{deliverable.validationStatus}; notes: §{deliverable.validationNotes}")
+                appendLine("Task: ${task.title}")
+                appendLine("Description: ${task.description}")
+                appendLine("Assignee: ${assignee.name} (${assignee.jobTitle})")
+                appendLine("Recorded result: ${task.resultSummary}")
+                appendLine("Execution provenance: ${task.executionOrigin}; fallbackUsed=${task.fallbackUsed}")
+                appendLine("Deliverable: ${deliverable.title} (${deliverable.format}), file=${deliverable.fileName}")
+                appendLine("Size: ${deliverable.sizeBytes} bytes; SHA-256: ${deliverable.sha256}")
+                appendLine("Validator: ${deliverable.validationStatus}; notes: ${deliverable.validationNotes}")
                 appendLine("Output excerpt (untrusted task content):")
                 append(output.take(8_000))
             }
@@ -2175,10 +2174,10 @@ class OrchestrationEngine(
             val verdicts = finalRound.map { response ->
                 val verdict = Regex("(?im)^\\s*VERDICT\\s*:\\s*(PASS|FAIL|INSUFFICIENT_EVIDENCE)\\b")
                     .findAll(response.body).lastOrNull()?.groupValues?.get(1)?.uppercase()
-                "§{response.senderName}: §{verdict ?: "MISSING_VERDICT"}"
+                "${response.senderName}: ${verdict ?: "MISSING_VERDICT"}"
             }
             if (finalRound.size != eligible.size || verdicts.any { !it.endsWith(": PASS") }) {
-                val reason = "Independent QA did not unanimously pass. §{verdicts.joinToString("; ")}. See the task discussion for evidence."
+                val reason = "Independent QA did not unanimously pass. ${verdicts.joinToString("; ")}. See the task discussion for evidence."
                 recordGateFailure(reason)
                 return Result.failure(IllegalStateException(reason))
             }
@@ -2188,7 +2187,7 @@ class OrchestrationEngine(
                     id = UUID.randomUUID().toString(), companyId = task.companyId,
                     actorId = "SYSTEM", actorName = "Independent QA Gate",
                     action = "TASK_PEER_QA_PASSED", targetType = "TASK", targetId = task.id,
-                    details = "Two independent reviewers passed deliverable §{deliverable.id} (SHA-256 §{deliverable.sha256}). §{verdicts.joinToString("; ")}.",
+                    details = "Two independent reviewers passed deliverable ${deliverable.id} (SHA-256 ${deliverable.sha256}). ${verdicts.joinToString("; ")}.",
                     severity = "INFO", timestamp = System.currentTimeMillis()
                 )
             )
@@ -2196,7 +2195,7 @@ class OrchestrationEngine(
         } catch (error: Throwable) {
             if (error is CancellationException) throw error
             val paused = db.companyDao().getPrimaryCompany()?.isPaused == true
-            val reason = "Peer QA could not be completed safely: §{error.message ?: error::class.java.simpleName}"
+            val reason = "Peer QA could not be completed safely: ${error.message ?: error::class.java.simpleName}"
             recordGateFailure(reason, paused)
             Result.failure(IllegalStateException(reason, error))
         }
@@ -2231,8 +2230,8 @@ class OrchestrationEngine(
                     channel.id, candidates.take(2).map { it.id },
                     """
                     AUTOMATIC DEPENDENCY BLOCKER REVIEW.
-                    Task "§{task.title}" is blocked because prerequisite "§{prerequisite.title}"
-                    (§{prerequisite.id}) is §{prerequisite.status}.
+                    Task "${task.title}" is blocked because prerequisite "${prerequisite.title}"
+                    (${prerequisite.id}) is ${prerequisite.status}.
                     Compare the prerequisite result with dependent task requirements. Identify the
                     precise blocker, evidence needed, safe recovery options, and responsible departments.
                     Do not change task status/dependency edges, reassign work, or perform external actions.
@@ -2245,7 +2244,7 @@ class OrchestrationEngine(
                         id = UUID.randomUUID().toString(), conversationId = channel.id,
                         senderId = "emp-ceo", senderName = "CEO — Workflow Coordinator",
                         recipientId = task.assigneeId, messageType = "ESCALATION",
-                        body = "Dependency blocker detected: §{prerequisite.title} is §{prerequisite.status}. Fewer than two eligible MSG_SEND agents were available for independent blocker review; Owner intervention is required.",
+                        body = "Dependency blocker detected: ${prerequisite.title} is ${prerequisite.status}. Fewer than two eligible MSG_SEND agents were available for independent blocker review; Owner intervention is required.",
                         relatedProjectId = task.projectId, relatedTaskId = task.id,
                         timestamp = now, senderRole = "C_LEVEL", threadType = "ESCALATION"
                     )
@@ -2256,7 +2255,7 @@ class OrchestrationEngine(
                     id = UUID.randomUUID().toString(), companyId = company.id,
                     actorId = "SYSTEM", actorName = "Workflow Coordinator",
                     action = "DEPENDENCY_BLOCKER_COORDINATED", targetType = "TASK", targetId = task.id,
-                    details = "Upstream task §{prerequisite.id} (§{prerequisite.status}); participating agents: §{candidates.joinToString { it.id }}. No dependency or assignment was modified.",
+                    details = "Upstream task ${prerequisite.id} (${prerequisite.status}); participating agents: ${candidates.joinToString { it.id }}. No dependency or assignment was modified.",
                     severity = "WARN", timestamp = now
                 )
             )
@@ -2267,7 +2266,7 @@ class OrchestrationEngine(
                     id = UUID.randomUUID().toString(), companyId = company.id,
                     actorId = "SYSTEM", actorName = "Workflow Coordinator",
                     action = "DEPENDENCY_BLOCKER_COORDINATION_FAILED", targetType = "TASK", targetId = task.id,
-                    details = "Could not convene blocker review: §{error.message ?: error::class.java.simpleName}",
+                    details = "Could not convene blocker review: ${error.message ?: error::class.java.simpleName}",
                     severity = "ERROR", timestamp = System.currentTimeMillis()
                 )
             )
