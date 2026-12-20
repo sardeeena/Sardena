@@ -197,7 +197,7 @@ jobs:
           emulator -version
           emulator -avd sardena-ci -port 5554 -no-window -gpu swiftshader_indirect \
             -no-snapshot-load -no-snapshot-save -wipe-data -noaudio -no-boot-anim \
-            -accel off -memory 2048 -cores 2 > "$RUNNER_TEMP/sardena-emulator.log" 2>&1 &
+            -accel off -memory 4096 -cores 4 -partition-size 4096 > "$RUNNER_TEMP/sardena-emulator.log" 2>&1 &
           EMULATOR_PID=$!
           cleanup() {
             adb -s emulator-5554 emu kill >/dev/null 2>&1 || true
