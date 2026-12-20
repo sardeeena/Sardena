@@ -373,6 +373,7 @@ fun SardenaApp(viewModel: SardenaViewModel, initialConversationId: String? = nul
                         onDeleteMessage = viewModel::deleteChatMessage,
                         onPinMessage = viewModel::pinChatMessage,
                         onReact = viewModel::reactToMessage,
+                        observeReactions = viewModel::observeMessageReactions,
                         onAttachFile = viewModel::attachFileToConversation,
                         onOpenAttachment = viewModel::openConversationAttachment,
                         onRequestNotificationPermission = {
