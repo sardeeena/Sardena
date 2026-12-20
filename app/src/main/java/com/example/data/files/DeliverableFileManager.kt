@@ -88,7 +88,7 @@ class DeliverableFileManager(private val context: Context) {
             summary = "Conversation attachment for $conversationId",
             sha256 = sha256(bytes),
             validationStatus = "VALID",
-            validationNotes = "MIME allowlist and file signature validated."
+            validationNotes = "MIME:$mimeType; allowlist and file signature validated."
         )
     }
 
@@ -106,7 +106,6 @@ class DeliverableFileManager(private val context: Context) {
     ): DeliverableEntity {
         require(sha256(bytes) == expectedSha256) { "Backup attachment checksum mismatch." }
         val stored = storeConversationAttachment(fileName, mimeType, bytes, createdByEmployeeId, "RESTORE")
-        val target = safeResolve(stored.fileName)
         return stored.copy(
             id = id, companyId = companyId, title = title, createdAt = createdAt,
             sha256 = expectedSha256, summary = "Restored conversation attachment"
