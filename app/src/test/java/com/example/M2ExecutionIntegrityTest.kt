@@ -35,6 +35,7 @@ class M2ExecutionIntegrityTest {
     private lateinit var engine: OrchestrationEngine
 
     private var fakeProviderBehavior: (suspend (AiRequest, AiModelEntity) -> AiResponse)? = null
+    private var qaProviderBehavior: (suspend (AiRequest, AiModelEntity) -> AiResponse)? = null
 
     @Before
     fun setUp() {
@@ -45,6 +46,7 @@ class M2ExecutionIntegrityTest {
         prefs = SecurityPreferences(context)
         files = DeliverableFileManager(context)
         fakeProviderBehavior = null
+        qaProviderBehavior = null
         engine = OrchestrationEngine(
             db = db,
             prefs = prefs,
@@ -56,17 +58,18 @@ class M2ExecutionIntegrityTest {
                     override val providerLabel: String = entity.name
                     override suspend fun generate(request: AiRequest, model: AiModelEntity): AiResponse {
                         if (request.userPrompt.contains("AUTOMATIC INDEPENDENT QA ACCEPTANCE GATE", ignoreCase = true)) {
-                            return AiResponse.Success(
-                                content = "VERDICT: PASS",
-                                modelUsed = model.modelIdentifier,
-                                providerId = entity.id,
-                                providerLabel = entity.name,
-                                executionOrigin = ExecutionOrigin.LLM_GENERATED,
-                                promptTokensEst = 8,
-                                completionTokensEst = 18,
-                                durationMs = 1,
-                                isDeterministicFallback = false
-                            )
+                            return qaProviderBehavior?.invoke(request, model)
+                                ?: AiResponse.Success(
+                                    content = "VERDICT: PASS",
+                                    modelUsed = model.modelIdentifier,
+                                    providerId = entity.id,
+                                    providerLabel = entity.name,
+                                    executionOrigin = ExecutionOrigin.LLM_GENERATED,
+                                    promptTokensEst = 8,
+                                    completionTokensEst = 18,
+                                    durationMs = 1,
+                                    isDeterministicFallback = false
+                                )
                         }
                         return fakeProviderBehavior?.invoke(request, model)
                             ?: AiResponse.Failure("No fake provider behavior configured")
@@ -543,6 +546,53 @@ class M2ExecutionIntegrityTest {
         assertTrue(updated.fallbackReason.contains("External Down LLM"))
         assertEquals(ExecutionOrigin.DETERMINISTIC_OFFLINE.name, updated.executionOrigin)
         assertEquals("UNREACHABLE", db.aiRegistryDao().getProvider(extProv.id)?.healthStatus)
+    }
+
+    @Test
+    fun automaticPeerQa_rejectsExplicitReviewerFailure() = runTest {
+        seedCompany()
+        qaProviderBehavior = { request, model ->
+            AiResponse.Success(
+                content = "VERDICT: FAIL\\nThe deliverable does not meet the acceptance criteria.",
+                modelUsed = model.modelIdentifier,
+                providerId = "prov-qa-test",
+                providerLabel = "QA Test LLM",
+                executionOrigin = ExecutionOrigin.LLM_GENERATED,
+                promptTokensEst = 8,
+                completionTokensEst = 18,
+                durationMs = 1,
+                isDeterministicFallback = false
+            )
+        }
+        val task = seedTask("t-qa-fail")
+        val result = engine.runTaskNow(task.id)
+        assertTrue(result.isFailure)
+        assertEquals(TaskStatus.FAILED.name, db.taskDao().getById(task.id)?.status)
+        assertTrue(db.governanceDao().getAllAuditLogs().any { it.targetId == task.id && it.action == "TASK_PEER_QA_REJECTED" })
+    }
+
+    @Test
+    fun automaticPeerQa_pausesWhenEmergencyStopActivatesDuringReview() = runTest {
+        seedCompany()
+        qaProviderBehavior = { request, model ->
+            engine.emergencyStopAll("QA Emergency Stop Test")
+            AiResponse.Success(
+                content = "VERDICT: PASS",
+                modelUsed = model.modelIdentifier,
+                providerId = "prov-qa-test",
+                providerLabel = "QA Test LLM",
+                executionOrigin = ExecutionOrigin.LLM_GENERATED,
+                promptTokensEst = 8,
+                completionTokensEst = 18,
+                durationMs = 1,
+                isDeterministicFallback = false
+            )
+        }
+        val task = seedTask("t-qa-stop")
+        val result = engine.runTaskNow(task.id)
+        assertTrue(result.isFailure)
+        assertEquals(TaskStatus.PAUSED.name, db.taskDao().getById(task.id)?.status)
+        assertTrue(db.governanceDao().getAllAuditLogs().any { it.targetId == task.id && it.action == "TASK_PEER_QA_PAUSED" })
     }
 
     @Test
