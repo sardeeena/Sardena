@@ -14,6 +14,7 @@ import com.example.engine.orchestrator.OrchestrationEngine
 import com.example.engine.orchestrator.TaskStateMachine
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.*
@@ -63,7 +64,9 @@ class M2ExecutionIntegrityTest {
     }
 
     @After
-    fun tearDown() {
+    fun tearDown() = runBlocking {
+        // Project scheduler jobs are owned by the engine and must finish before Room closes.
+        engine.shutdown()
         db.close()
     }
 
