@@ -1858,6 +1858,14 @@ class OrchestrationEngine(
         }
         if (replyByEmployee != null && db.companyDao().getPrimaryCompany()?.isPaused != true) {
             val dept = db.departmentDao().getById(replyByEmployee.departmentId)
+            emitOfficeEvent(
+                OfficeEventType.EMPLOYEE_MESSAGE_RECEIVED,
+                replyByEmployee.id,
+                dept?.floorZone ?: "OPEN_PLAN",
+                "Received a message",
+                targetEmployeeId = senderId,
+                departmentId = replyByEmployee.departmentId
+            )
             val model = db.aiRegistryDao().getModel(replyByEmployee.modelId)
                 ?: AiModelEntity("local-deterministic-v1", "prov-local-engine", "Sardena Structured Workflow v1", "sardena-workflow-v1", "GENERAL", "Built-in", true)
             val prov = db.aiRegistryDao().getProvider(model.providerId)
