@@ -124,6 +124,9 @@ jobs:
           test -s app/libs/sardena_hq.aar
           unzip -t app/libs/sardena_hq.aar
           ls -lh app/libs/sardena_hq.aar
+          # This marker is generated only after the real AAR passed archive validation.
+          mkdir -p app/src/main/assets
+          printf 'Godot HQ AAR verified by CI\\n' > app/src/main/assets/sardena_hq_exported.marker
 
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v4
