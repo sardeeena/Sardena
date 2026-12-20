@@ -6,7 +6,7 @@
 - Non-destructive migration 4→5.
 - Conversation membership is normalized into `conversation_members`, keyed by conversation and participant.
 - Migration backfills participant IDs from the legacy conversation CSV.
-- Message reactions are stored in `message_reactions`, keyed by message, participant and reaction to prevent duplicates.
+- Message reactions are stored in `message_reactions`, keyed by message, participant and reaction to prevent duplicates; owners can toggle quick reactions and see per-message counts.
 - Messages support reply references, edit timestamps, soft-delete timestamps, pin state and mentioned participant IDs.
 - Owner can create group conversations and scoped department, project and task discussion channels through `ConversationMembershipManager`.
 - Owner can rename managed conversations, add/remove participants, and inspect membership through the Messages participant dialog.
@@ -15,6 +15,7 @@
 - Group delivery is explicit: only active members named using `@Employee Name` or `@employee-id` are routed to the existing agent response pipeline, and only when the employee has `MSG_SEND`.
 - Group message persistence and membership changes use Room transactions.
 - The composer includes an explicit employee mention picker; routing still targets only selected active members.
+- Message search scans full persisted conversation history (up to 100 matches per query), includes sender names and message text, and excludes soft-deleted messages.
 - Employee replies are persisted only after the existing AI provider pipeline returns; provider failures remain visible as failure messages.
 - Employee message receipt/sent events are emitted to the existing read-only office bridge.
 - Owner receives in-app and Android system notifications for unmuted employee replies. Android 13+ permission is requested only after the Owner taps Enable alerts; notification taps deep-link into the relevant conversation.
@@ -34,7 +35,7 @@
 
 ## Remaining validation and polish
 
-- Rich reaction summaries and full-history search need more UI polish.
+- Reaction summaries and message search are implemented; search results currently cap at 100 matches per query.
 - Meeting scheduling remains initiated by the existing meeting command flow; a dedicated calendar/planning interface is outside this M5 slice.
 - Expand migration/backup fixtures for large attachment sets and interrupted restore recovery.
 - Run the final CI suite, inspect the generated APK and test on a physical Android device, including Android 13+ notification permission and external attachment viewers.
