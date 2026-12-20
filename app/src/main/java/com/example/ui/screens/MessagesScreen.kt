@@ -147,6 +147,9 @@ fun MessagesScreen(
                 border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
                 Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (activeConv.conversationType in setOf("GROUP", "DEPARTMENT", "PROJECT", "TASK")) {
+                        Text("Mention an active employee with @Name to request an AI reply.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     if (replyToMessage != null) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Replying to ${replyToMessage?.senderName}: ${replyToMessage?.body?.take(70)}", modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
