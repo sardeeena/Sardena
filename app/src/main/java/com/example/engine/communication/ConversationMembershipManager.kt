@@ -185,6 +185,18 @@ class ConversationMembershipManager(private val db: SardenaDatabase) {
         return conversation
     }
 
+    suspend fun renameConversation(conversationId: String, actorId: String, title: String) = db.withTransaction {
+        requireOwner(actorId)
+        require(title.isNotBlank() && title.length <= 100) { "Conversation name must contain 1–100 characters." }
+        val conversation = db.communicationDao().getConversation(conversationId)
+            ?: throw IllegalArgumentException("Conversation not found.")
+        require(conversation.conversationType in setOf("GROUP", "DEPARTMENT", "PROJECT", "TASK")) {
+            "This system conversation cannot be renamed."
+        }
+        val changed = db.communicationDao().renameConversation(conversationId, title.trim())
+        require(changed == 1) { "Conversation could not be renamed." }
+    }
+
     suspend fun addEmployee(
         conversationId: String,
         actorId: String,
