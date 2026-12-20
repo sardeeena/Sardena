@@ -12,6 +12,7 @@ import com.example.engine.godot.GodotRuntimeDiagnostics
 import com.example.engine.godot.OfficeEvent
 import com.example.engine.godot.OfficeEventType
 import com.example.engine.godot.OfficeStateMapper
+import com.example.engine.communication.ConversationMembershipManager
 import com.example.engine.godot.OfficeWorldSnapshot
 import com.example.engine.orchestrator.CeoExecutiveAgent
 import com.example.engine.orchestrator.TaskStateMachine
@@ -74,6 +75,7 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
     private val prefs = app.securityPrefs
     val fileManager = app.fileManager
     val orchestrator = app.orchestrator
+    private val communicationManager = ConversationMembershipManager(db)
 
     private val _authGate = MutableStateFlow<AuthGateState>(AuthGateState.Loading)
     private val _snackbar = MutableStateFlow<String?>(null)
@@ -635,10 +637,42 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
     // --- Messaging & Meetings ---
     fun sendChatMessage(conversation: ConversationEntity, body: String) {
         viewModelScope.launch {
+            if (conversation.conversationType == "GROUP" || conversation.conversationType == "DEPARTMENT" ||
+                conversation.conversationType == "PROJECT" || conversation.conversationType == "TASK") {
+                runCatching { communicationManager.sendOwnerMessage(conversation.id, body) }
+                    .onFailure { _snackbar.value = it.message ?: "Could not send group message." }
+                return@launch
+            }
             val owner = (_authGate.value as? AuthGateState.Unlocked)?.owner
             val targetEmpId = conversation.participantIdsCsv.split(",").firstOrNull { it != CompanySeeder.OWNER_ID && it != "ALL" && it.isNotBlank() }
             val replyEmp = targetEmpId?.let { db.employeeDao().getById(it) }
             orchestrator.sendDirectMessage(conversation.id, owner?.id ?: CompanySeeder.OWNER_ID, owner?.displayName ?: "Owner", body.trim(), replyEmp)
+        }
+    }
+
+    fun createGroupConversation(title: String, participantIds: List<String>, onCreated: (String) -> Unit) {
+        viewModelScope.launch {
+            runCatching {
+                val companyId = _uiState.value.company?.id ?: CompanySeeder.DEFAULT_COMPANY_ID
+                communicationManager.createGroup(companyId, title, CompanySeeder.OWNER_ID, participantIds)
+            }.onSuccess { conversation ->
+                audit("CONVERSATION_CREATED", "CONVERSATION", conversation.id, "Created group conversation ${conversation.title}.")
+                _snackbar.value = "Group conversation created."
+                onCreated(conversation.id)
+            }.onFailure { _snackbar.value = it.message ?: "Could not create group conversation." }
+        }
+    }
+
+    fun markConversationRead(conversationId: String) {
+        viewModelScope.launch {
+            runCatching { communicationManager.markRead(conversationId, CompanySeeder.OWNER_ID) }
+        }
+    }
+
+    fun reactToMessage(messageId: String, reaction: String) {
+        viewModelScope.launch {
+            runCatching { communicationManager.react(messageId, CompanySeeder.OWNER_ID, reaction) }
+                .onFailure { _snackbar.value = it.message ?: "Could not add reaction." }
         }
     }
 
