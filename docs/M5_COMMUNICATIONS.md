@@ -27,6 +27,8 @@
 - Owner can launch a bounded multi-agent quality roundtable with 2–24 active channel members. Every selected agent completes an independent-review round and a cross-review round, with provider-backed messages persisted in the shared thread; failures stop the run and are not reported as completion.
 - Group creation includes a one-tap Select all active agents action, allowing the Owner to establish a company-wide discussion channel for the current workforce before launching a team review.
 - Team reviews record a completion audit event, re-check Emergency Stop between agent calls, require active same-company membership and MSG_SEND for every participant, and never grant external-action or approval authority. The UI supports selecting all eligible channel agents or a subset.
+- Completed tasks can enter an independent peer-verification round in their task channel. The original assignee is excluded, 2–24 active same-company channel reviewers with MSG_SEND are required, deliverable metadata and recorded execution provenance are supplied as evidence, and reviewers must return PASS/FAIL/INSUFFICIENT_EVIDENCE with reasons.
+- Peer verification is advisory and auditable: success/failure is recorded, disagreements remain visible, Emergency Stop is respected by the underlying team workflow, and the task status is never changed or marked verified automatically. Existing Owner approval and execution gates remain authoritative.
 - Encrypted backup schema v6 exports membership, reactions, message metadata and validated attachment bytes (64 MB total cap). Legacy v1–v5 restores remain supported; v1–v4 membership is reconstructed from the old participant CSV.
 
 ## Security boundaries
