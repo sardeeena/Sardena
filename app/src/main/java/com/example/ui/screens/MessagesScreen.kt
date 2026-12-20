@@ -115,7 +115,7 @@ fun MessagesScreen(
                         TextButton(
                             onClick = {
                                 val eligible = members.filter { it.participantType == "EMPLOYEE" && it.membershipStatus == "ACTIVE" }
-                                    .mapNotNull { member -> employees.firstOrNull { it.id == member.participantId && it.status == "ACTIVE" && it.toolsCsv.split(",").map(String::trim).contains("MSG_SEND") } }
+                                    .mapNotNull { member -> employees.firstOrNull { it.id == member.participantId && it.status == "ACTIVE" && it.toolsCsv.split(",").map { it.trim() }.contains("MSG_SEND") } }
                                 collaborationSenderId = eligible.firstOrNull()?.id.orEmpty()
                                 collaborationRecipientId = eligible.getOrNull(1)?.id.orEmpty()
                                 showCollaborate = true
@@ -263,7 +263,7 @@ fun MessagesScreen(
             }
             if (showCollaborate) {
                 val eligibleCollaborators = members.filter { it.participantType == "EMPLOYEE" && it.membershipStatus == "ACTIVE" }
-                    .mapNotNull { member -> employees.firstOrNull { it.id == member.participantId && it.status == "ACTIVE" && it.toolsCsv.split(",").map(String::trim).contains("MSG_SEND") } }
+                    .mapNotNull { member -> employees.firstOrNull { it.id == member.participantId && it.status == "ACTIVE" && it.toolsCsv.split(",").map { it.trim() }.contains("MSG_SEND") } }
                 AlertDialog(
                     onDismissRequest = { showCollaborate = false },
                     title = { Text("AI employee collaboration") },
