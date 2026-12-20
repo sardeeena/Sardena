@@ -338,7 +338,10 @@ fun SardenaApp(viewModel: SardenaViewModel) {
                         conversations = state.conversations,
                         initialConversationId = activeConversationId,
                         observeMessages = viewModel::observeMessages,
-                        onSendMessage = viewModel::sendChatMessage
+                        onSendMessage = viewModel::sendChatMessage,
+                        employees = state.employees,
+                        onCreateGroup = viewModel::createGroupConversation,
+                        onMarkRead = viewModel::markConversationRead
                     )
                     "reports" -> ReportsDeliverablesScreen(
                         deliverables = state.deliverables,
