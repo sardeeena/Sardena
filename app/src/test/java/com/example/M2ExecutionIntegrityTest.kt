@@ -545,6 +545,25 @@ class M2ExecutionIntegrityTest {
         assertEquals("UNREACHABLE", db.aiRegistryDao().getProvider(extProv.id)?.healthStatus)
     }
 
+    @Test
+    fun offlineOnlyPeerAgents_cannotFabricateIndependentQaAcceptance() = runTest {
+        seedCompany()
+        db.employeeDao().getAll()
+            .filter { it.id != CompanySeeder.OWNER_ID }
+            .forEach { employee ->
+                db.employeeDao().update(employee.copy(modelId = "local-deterministic-v1"))
+            }
+
+        val task = seedTask("t-offline-qa")
+        val result = engine.runTaskNow(task.id)
+
+        assertTrue("Offline templates must not impersonate independent AI reviewers", result.isFailure)
+        val paused = db.taskDao().getById(task.id)!!
+        assertEquals(TaskStatus.PAUSED.name, paused.status)
+        assertTrue(paused.lastError.contains("built-in deterministic offline engine", ignoreCase = true))
+        assertTrue(db.governanceDao().getAuditLogs().any { it.targetId == task.id && it.action == "TASK_PEER_QA_PAUSED" })
+    }
+
     // 16. Actual LLM response labeling
     @Test
     fun externalProviderSuccess_labelsOutputAsLlmGenerated() = runTest {
