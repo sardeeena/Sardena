@@ -551,7 +551,7 @@ class M2ExecutionIntegrityTest {
     @Test
     fun automaticPeerQa_rejectsExplicitReviewerFailure() = runTest {
         seedCompany()
-        qaProviderBehavior = { request, model ->
+        qaProviderBehavior = { _, model ->
             AiResponse.Success(
                 content = "VERDICT: FAIL\\nThe deliverable does not meet the acceptance criteria.",
                 modelUsed = model.modelIdentifier,
