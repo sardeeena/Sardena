@@ -69,6 +69,8 @@ fun VirtualOfficeScreen(
     tasks: List<TaskEntity> = emptyList(),
     meetings: List<MeetingEntity> = emptyList(),
     deliverables: List<DeliverableEntity> = emptyList(),
+    conversations: List<ConversationEntity> = emptyList(),
+    recentMessages: List<MessageEntity> = emptyList(),
     snapshotOverride: OfficeWorldSnapshot? = null,
     bridgeStats: BridgeSyncStats = BridgeSyncStats(),
     bridgeDiagnostics: GodotRuntimeDiagnostics? = null,
@@ -124,7 +126,7 @@ fun VirtualOfficeScreen(
     }
 
     // Build authoritative world snapshot from real Room state (zero hardcoded zones/employees!)
-    val snapshot = remember(snapshotOverride, departments, employees, tasks, meetings, deliverables, officeConfig, isCompanyPaused, zoom) {
+    val snapshot = remember(snapshotOverride, departments, employees, tasks, meetings, deliverables, conversations, recentMessages, officeConfig, isCompanyPaused, zoom) {
         snapshotOverride ?: OfficeStateMapper.buildSnapshot(
             company = CompanyEntity("primary", "Sardena OPS", "", "", "", isPaused = isCompanyPaused),
             departments = departments,
@@ -133,7 +135,9 @@ fun VirtualOfficeScreen(
             meetings = meetings,
             deliverables = deliverables,
             officeConfig = officeConfig,
-            cameraZoom = zoom
+            cameraZoom = zoom,
+            conversations = conversations,
+            recentMessages = recentMessages
         )
     }
 
