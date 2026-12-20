@@ -323,7 +323,8 @@ class M4OfficeBridgeAndSyncTest {
             MessageEntity("m1", "team", "e1", "Agent One", "", "TEXT", "Reviewed the new implementation.", deliveryStatus = "DELIVERED", timestamp = 10L),
             MessageEntity("m2", "owner-chat", "e1", "Agent One", "owner", "TEXT", "Private owner update.", deliveryStatus = "DELIVERED", timestamp = 11L),
             MessageEntity("m3", "team", "e2", "Agent Two", "e1", "TEXT", "This deleted content must stay hidden.", deliveryStatus = "DELIVERED", timestamp = 12L, deletedAt = 13L),
-            MessageEntity("m4", "team", "e2", "Agent Two", "e1", "TEXT", "Not delivered yet.", deliveryStatus = "PENDING", timestamp = 14L)
+            MessageEntity("m4", "team", "e2", "Agent Two", "e1", "TEXT", "Not delivered yet.", deliveryStatus = "PENDING", timestamp = 14L),
+            MessageEntity("m5", "team", "e1", "Agent One", "owner", "TEXT", "Owner-directed content must stay hidden.", deliveryStatus = "DELIVERED", timestamp = 15L)
         )
 
         val snapshot = OfficeStateMapper.buildSnapshot(
