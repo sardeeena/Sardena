@@ -1941,8 +1941,8 @@ class OrchestrationEngine(
             "Collaboration objective must contain 1–4,000 characters."
         }
         val participantIds = participantEmployeeIds.distinct()
-        require(participantIds.size in 2..12) {
-            "Select between 2 and 12 distinct agents for a bounded team review."
+        require(participantIds.size in 2..24) {
+            "Select between 2 and 24 distinct agents for a bounded team review."
         }
         val company = db.companyDao().getPrimaryCompany() ?: error("Company is not initialized.")
         require(!company.isPaused) { "Collaboration is paused by Emergency Stop." }
