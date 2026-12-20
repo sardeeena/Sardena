@@ -294,14 +294,24 @@ abstract class SardenaDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE messages ADD COLUMN mentionedParticipantIdsCsv TEXT NOT NULL DEFAULT ''")
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_messages_replyToMessageId ON messages(replyToMessageId)")
 
-                db.query("SELECT id, participantIdsCsv, lastMessageAt FROM conversations").use { cursor ->
+                db.query("SELECT id, companyId, participantIdsCsv, lastMessageAt FROM conversations").use { cursor ->
                     val idCol = cursor.getColumnIndexOrThrow("id")
+                    val companyCol = cursor.getColumnIndexOrThrow("companyId")
                     val participantsCol = cursor.getColumnIndexOrThrow("participantIdsCsv")
                     val timeCol = cursor.getColumnIndexOrThrow("lastMessageAt")
                     while (cursor.moveToNext()) {
                         val conversationId = cursor.getString(idCol)
-                        val participants = cursor.getString(participantsCol)
-                            .split(",").map { it.trim() }.filter { it.isNotEmpty() && it != "ALL" }.distinct()
+                        val companyId = cursor.getString(companyCol)
+                        val rawParticipants = cursor.getString(participantsCol)
+                            .split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                        val participants = if ("ALL" in rawParticipants) {
+                            val ids = mutableListOf("owner-human-primary")
+                            db.query("SELECT id FROM employees WHERE companyId = ? AND status = 'ACTIVE'", arrayOf(companyId)).use { employeeCursor ->
+                                val employeeIdCol = employeeCursor.getColumnIndexOrThrow("id")
+                                while (employeeCursor.moveToNext()) ids.add(employeeCursor.getString(employeeIdCol))
+                            }
+                            ids.distinct()
+                        } else rawParticipants
                         val joinedAt = cursor.getLong(timeCol)
                         participants.forEach { participantId ->
                             val type = if (participantId == "owner-human-primary") "OWNER" else "EMPLOYEE"
