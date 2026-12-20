@@ -195,6 +195,10 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
     fun observeMessages(conversationId: String): Flow<List<MessageEntity>> =
         db.communicationDao().observeMessages(conversationId)
 
+    fun searchMessages(query: String): Flow<List<MessageEntity>> = flow {
+        emit(if (query.isBlank()) emptyList() else db.communicationDao().searchMessages(query.trim()))
+    }
+
     fun observeConversationUnreadCount(conversationId: String): Flow<Int> =
         db.communicationDao().observeConversationUnreadCount(conversationId, CompanySeeder.OWNER_ID)
 
