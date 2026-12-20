@@ -341,7 +341,11 @@ fun SardenaApp(viewModel: SardenaViewModel) {
                         onSendMessage = viewModel::sendChatMessage,
                         employees = state.employees,
                         onCreateGroup = viewModel::createGroupConversation,
-                        onMarkRead = viewModel::markConversationRead
+                        onMarkRead = viewModel::markConversationRead,
+                        onEditMessage = viewModel::editChatMessage,
+                        onDeleteMessage = viewModel::deleteChatMessage,
+                        onPinMessage = viewModel::pinChatMessage,
+                        onReact = viewModel::reactToMessage
                     )
                     "reports" -> ReportsDeliverablesScreen(
                         deliverables = state.deliverables,
