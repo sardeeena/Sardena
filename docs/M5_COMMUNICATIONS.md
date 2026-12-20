@@ -23,9 +23,9 @@
 - Provider failures stop the run and are not reported as completion.
 - Completed tasks retain the Owner-initiated advisory peer-verification action; the original assignee is excluded and evidence/provenance is supplied to reviewers.
 - Automatic dependency-blocker coordination now convenes the dependent assignee and upstream task assignee in a task-scoped channel when a prerequisite fails. Agents produce evidence-based recovery suggestions. The workflow does not silently edit dependency edges, reassign work, or authorize external actions.
-- Every validated task deliverable now passes an automatic independent QA gate before it can be marked COMPLETED or proceed to Owner approval. Two active same-company peers with MSG_SEND review the persisted deliverable in the task channel; the assignee is excluded.
+- Every validated task deliverable now passes an automatic independent QA gate before it can be marked COMPLETED or proceed to Owner approval. Two active same-company peers with MSG_SEND and an enabled non-local LLM provider review the persisted deliverable in the task channel; the assignee is excluded. Deterministic offline templates are never treated as independent AI reviewers.
 - The QA prompt requires an explicit final verdict. Only one unambiguous VERDICT: PASS from each reviewer permits completion. FAIL, INSUFFICIENT_EVIDENCE, missing/ambiguous verdicts, provider errors, insufficient reviewer capacity, or Emergency Stop fail closed.
-- QA rejection moves the in-progress task to FAILED; missing reviewer capacity or Emergency Stop moves it to PAUSED. The outcome is recorded in the audit log and task discussion. Existing Owner approval remains a separate gate for sensitive actions.
+- QA rejection moves the in-progress task to FAILED; missing reviewer capacity (including offline-only agents without two configured LLM peers) or Emergency Stop moves it to PAUSED. The Owner must configure qualified peer models or intervene; offline mode does not fabricate an AI QA pass. The outcome is recorded in the audit log and task discussion. Existing Owner approval remains a separate gate for sensitive actions.
 - Strict verdict parsing is covered by local unit tests.
 
 ## Security boundaries
@@ -41,7 +41,7 @@
 
 - Latest code changes require a fresh CI run against the final PR head; previous passing CI runs do not validate subsequent commits.
 - Run the generated APK on a physical Android device, including Android 13+ notification permission, deep links, SAF providers, external attachment viewers and encrypted backup/restore.
-- Exercise QA with real configured providers: unanimous PASS, one reviewer FAIL, missing verdict, provider timeout, Emergency Stop during review, and fewer than two eligible reviewers.
+- Exercise QA with real configured providers: unanimous PASS, one reviewer FAIL, missing verdict, provider timeout, Emergency Stop during review, fewer than two eligible reviewers, and offline-only configuration (which must pause rather than fabricate a pass).
 - Expand large-attachment and interrupted-restore fixtures before claiming complete recovery coverage.
 - Review provider cost/latency with representative task volumes: each automatic QA currently uses a two-agent, two-round collaboration.
 
