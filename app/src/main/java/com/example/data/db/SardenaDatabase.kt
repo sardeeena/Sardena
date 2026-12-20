@@ -287,6 +287,13 @@ abstract class SardenaDatabase : RoomDatabase() {
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_message_reactions_messageId ON message_reactions(messageId)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_message_reactions_participantId ON message_reactions(participantId)")
 
+                db.execSQL("ALTER TABLE messages ADD COLUMN replyToMessageId TEXT")
+                db.execSQL("ALTER TABLE messages ADD COLUMN editedAt INTEGER")
+                db.execSQL("ALTER TABLE messages ADD COLUMN deletedAt INTEGER")
+                db.execSQL("ALTER TABLE messages ADD COLUMN isPinned INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE messages ADD COLUMN mentionedParticipantIdsCsv TEXT NOT NULL DEFAULT ''")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_messages_replyToMessageId ON messages(replyToMessageId)")
+
                 db.query("SELECT id, participantIdsCsv, lastMessageAt FROM conversations").use { cursor ->
                     val idCol = cursor.getColumnIndexOrThrow("id")
                     val participantsCol = cursor.getColumnIndexOrThrow("participantIdsCsv")
