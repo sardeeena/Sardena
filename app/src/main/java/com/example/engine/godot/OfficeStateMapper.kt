@@ -671,12 +671,21 @@ object OfficeStateMapper {
         // Dynamic Department Rows — expands infinitely as departments are added!
         var curY = topH + GAP
         val deptRows = ceil(departments.size.coerceAtLeast(0).toDouble() / cols).toInt()
+        val rowHeights = (0 until deptRows).map { rowIndex ->
+            departments.drop(rowIndex * cols).take(cols).maxOfOrNull { dept ->
+                if ((employeeCountsByDept[dept.id] ?: 0) > 9) DEPT_ROW_HEIGHT + 0.55f else DEPT_ROW_HEIGHT
+            } ?: DEPT_ROW_HEIGHT
+        }
+        val rowOffsets = mutableListOf<Float>()
+        var accumulatedRowHeight = 0f
+        rowHeights.forEach { height ->
+            rowOffsets.add(accumulatedRowHeight)
+            accumulatedRowHeight += height + GAP
+        }
         departments.forEachIndexed { idx, dept ->
             val r = idx / cols
             val c = idx % cols
-            val headcount = employeeCountsByDept[dept.id] ?: 0
-            val extraH = if (headcount > 9) 0.55f else 0f
-            val rowH = DEPT_ROW_HEIGHT + extraH
+            val rowH = rowHeights[r]
             val zoneId = "DEPT_${dept.id.uppercase()}"
             val deptMtg = activeMeetings.firstOrNull {
                 it.roomZone.equals(zoneId, true) || it.roomZone.equals(dept.floorZone, true)
@@ -688,7 +697,7 @@ object OfficeStateMapper {
                     zoneType = "DEPARTMENT",
                     departmentId = dept.id,
                     gx = c * (DEPT_COL_WIDTH + GAP),
-                    gy = curY + r * (DEPT_ROW_HEIGHT + GAP),
+                    gy = curY + rowOffsets[r],
                     gw = DEPT_COL_WIDTH,
                     gh = rowH,
                     accentHex = dept.accentHex.ifBlank { "#8B6CFF" },
@@ -697,7 +706,7 @@ object OfficeStateMapper {
                 )
             )
         }
-        curY += deptRows * (DEPT_ROW_HEIGHT + GAP)
+        curY += if (rowHeights.isEmpty()) 0f else accumulatedRowHeight - GAP
 
         // Bottom row: Reception & Collaboration Lounge
         val botH = 1.65f
