@@ -190,6 +190,20 @@ class M5CommunicationManagerTest {
     }
 
     @Test
+    fun fullHistorySearchFindsOlderMessagesAndExcludesSoftDeletedOnes() = runBlocking {
+        val employee = db.employeeDao().getAll().first { it.seniority != "OWNER" }
+        val group = manager.createGroup(
+            CompanySeeder.DEFAULT_COMPANY_ID, "Searchable", CompanySeeder.OWNER_ID, listOf(employee.id)
+        )
+        val oldMessage = manager.sendOwnerMessage(group.id, "Unique quarterly forecast keyword")
+        val deletedMessage = manager.sendOwnerMessage(group.id, "Unique deleted keyword")
+        manager.deleteOwnMessage(deletedMessage.id, CompanySeeder.OWNER_ID)
+        val matches = db.communicationDao().searchMessages("Unique")
+        assertTrue(matches.any { it.id == oldMessage.id })
+        assertFalse(matches.any { it.id == deletedMessage.id })
+    }
+
+    @Test
     fun ownerMuteAndArchivePreferencesPersistPerConversation() = runBlocking {
         val employee = db.employeeDao().getAll().first { it.seniority != "OWNER" }
         val group = manager.createGroup(
