@@ -48,6 +48,7 @@ fun MessagesScreen(
     onAddMember: (String, String) -> Unit = { _, _ -> },
     onRemoveMember: (String, String) -> Unit = { _, _ -> },
     onRenameConversation: (String, String) -> Unit = { _, _ -> },
+    onToggleMute: (String, Boolean) -> Unit = { _, _ -> },
     onEditMessage: (String, String) -> Unit = { _, _ -> },
     onDeleteMessage: (String) -> Unit = {},
     onPinMessage: (String, Boolean) -> Unit = { _, _ -> },
@@ -335,6 +336,10 @@ fun MessagesScreen(
                                     enabled = renameDraft.isNotBlank() && renameDraft != activeConv.title
                                 ) { Text("Save name") }
                             }
+                            val ownerMembership = members.firstOrNull { it.participantId == CompanySeeder.OWNER_ID }
+                            TextButton(
+                                onClick = { onToggleMute(activeConv.id, ownerMembership?.isMuted != true) }
+                            ) { Text(if (ownerMembership?.isMuted == true) "Unmute notifications" else "Mute notifications") }
                             members.filter { it.membershipStatus == "ACTIVE" }.forEach { member ->
                                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                     Column(modifier = Modifier.weight(1f)) {
