@@ -2011,7 +2011,7 @@ class OrchestrationEngine(
                     body = prompt,
                     replyByEmployee = agent,
                     persistOwnerMessage = true,
-                    replyToMessageId = outputs.lastOrNull()?.id,
+                    replyToMessageId = if (roundIndex == 0) null else outputs.lastOrNull()?.id,
                     senderThreadType = "COLLABORATION"
                 ) ?: throw IllegalStateException("${agent.name} did not produce a team review.")
                 if (response.body.startsWith("[FAILED]")) {
