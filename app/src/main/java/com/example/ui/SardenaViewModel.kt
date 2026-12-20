@@ -826,6 +826,14 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun toggleConversationArchive(conversationId: String, archived: Boolean) {
+        viewModelScope.launch {
+            runCatching { communicationManager.setArchived(conversationId, CompanySeeder.OWNER_ID, archived) }
+                .onSuccess { audit("CONVERSATION_ARCHIVE_CHANGED", "CONVERSATION", conversationId, "Archived=$archived.") }
+                .onFailure { _snackbar.value = it.message ?: "Could not update archive state." }
+        }
+    }
+
     fun toggleConversationMute(conversationId: String, muted: Boolean) {
         viewModelScope.launch {
             runCatching { communicationManager.setMuted(conversationId, CompanySeeder.OWNER_ID, muted) }
