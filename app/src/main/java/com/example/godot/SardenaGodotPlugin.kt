@@ -22,6 +22,8 @@ class SardenaGodotPlugin(
 
     override fun getPluginName(): String = "SardenaGodotPlugin"
 
+    fun isEngineReady(): Boolean = engineReady
+
     override fun getPluginSignals(): Set<SignalInfo> = setOf(
         SignalInfo("sardena_full_sync", String::class.java),
         SignalInfo("sardena_event", String::class.java),
