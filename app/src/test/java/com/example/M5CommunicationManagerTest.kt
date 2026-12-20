@@ -109,6 +109,35 @@ class M5CommunicationManagerTest {
     }
 
     @Test
+    fun mutedConversationSuppressesEmployeeReplyNotification() = runBlocking {
+        val employee = db.employeeDao().getAll().first { it.seniority != "OWNER" }
+        val group = manager.createGroup(
+            CompanySeeder.DEFAULT_COMPANY_ID,
+            "Muted Team",
+            CompanySeeder.OWNER_ID,
+            listOf(employee.id)
+        )
+        manager.setMuted(group.id, CompanySeeder.OWNER_ID, true)
+        val body = "@${employee.name} send a quick status."
+        manager.sendOwnerMessage(group.id, body)
+        val engine = OrchestrationEngine(
+            db = db,
+            prefs = prefs,
+            files = files,
+            godotBridge = UnavailableGodotBridge()
+        ).also(engines::add)
+        engine.sendDirectMessage(
+            group.id,
+            CompanySeeder.OWNER_ID,
+            "Owner",
+            body,
+            employee,
+            persistOwnerMessage = false
+        )
+        assertFalse(db.governanceDao().observeNotifications().first().any { it.category == "MESSAGE" && it.relatedId == group.id })
+    }
+
+    @Test
     fun scopedDepartmentProjectAndTaskChannelsLinkToRealRecords() = runBlocking {
         val employee = db.employeeDao().getAll().first { it.seniority != "OWNER" }
         val department = db.departmentDao().getById(employee.departmentId)!!
