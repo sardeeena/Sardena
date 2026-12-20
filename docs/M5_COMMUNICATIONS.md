@@ -1,48 +1,48 @@
-# M5 Communications — implementation notes
+# M5 Communications and Autonomous Collaboration
 
-## Implemented in the current M5 branch
+## Communications
 
-- Room schema version 5.
-- Non-destructive migration 4→5.
-- Conversation membership is normalized into `conversation_members`, keyed by conversation and participant.
-- Migration backfills participant IDs from the legacy conversation CSV.
-- Message reactions are stored in `message_reactions`, keyed by message, participant and reaction to prevent duplicates; owners can toggle quick reactions and see per-message counts.
-- Messages support reply references, edit timestamps, soft-delete timestamps, pin state and mentioned participant IDs.
-- Owner can create group conversations and scoped department, project and task discussion channels through `ConversationMembershipManager`.
-- Owner can rename managed conversations, add/remove participants, and inspect membership through the Messages participant dialog.
-- Owner can add/remove participants, mark a conversation read, mute/unmute and archive/unarchive channels, react, edit/delete their own messages and pin/unpin messages.
-- Direct employee conversations receive normalized Owner/employee membership without resetting existing member preferences.
-- Group delivery is explicit: only active members named using `@Employee Name` or `@employee-id` are routed to the existing agent response pipeline, and only when the employee has `MSG_SEND`.
-- Group message persistence and membership changes use Room transactions.
-- The composer includes an explicit employee mention picker; routing still targets only selected active members.
-- Message search scans full persisted conversation history (up to 100 matches per query), includes sender names and message text, and excludes soft-deleted messages.
-- Employee replies are persisted only after the existing AI provider pipeline returns; provider failures remain visible as failure messages.
-- Employee message receipt/sent events are emitted to the existing read-only office bridge.
-- Owner receives in-app and Android system notifications for unmuted employee replies. Android 13+ permission is requested only after the Owner taps Enable alerts; notification taps deep-link into the relevant conversation.
-- Android Storage Access Framework attachments are copied into private app storage; allowed types are PDF, common images, plain text/CSV and Office Open XML documents. Each file is limited to 20 MB and validated by MIME type, file signature and SHA-256 before opening.
-- Attachment metadata and bytes are included in the encrypted .sardena backup; restore validates checksums and writes fresh files into the private app sandbox.
-- Meetings create dedicated participant channels containing the invitation and agenda. The Owner can enter a summary when ending the meeting; the summary is posted into that channel. Meeting messages can use explicit member mentions.
-- Department, project and task screens provide direct links to their scoped discussion channels.
-- Owner can initiate a two-agent collaboration in a shared channel. The initiating employee generates a provider-backed handoff, then the selected colleague generates a separate response; both are persisted and threaded. Both agents must be active members with MSG_SEND, and Emergency Stop blocks the workflow.
-- Owner can launch a bounded multi-agent quality roundtable with 2–24 active channel members. Every selected agent completes an independent-review round and a cross-review round, with provider-backed messages persisted in the shared thread; failures stop the run and are not reported as completion.
-- Group creation includes a one-tap Select all active agents action, allowing the Owner to establish a company-wide discussion channel for the current workforce before launching a team review.
-- Team reviews record a completion audit event, re-check Emergency Stop between agent calls, require active same-company membership and MSG_SEND for every participant, and never grant external-action or approval authority. The UI supports selecting all eligible channel agents or a subset.
-- Completed tasks can enter an independent peer-verification round in their task channel. The original assignee is excluded, 2–24 active same-company channel reviewers with MSG_SEND are required, deliverable metadata and recorded execution provenance are supplied as evidence, and reviewers must return PASS/FAIL/INSUFFICIENT_EVIDENCE with reasons.
-- Peer verification is advisory and auditable: success/failure is recorded, disagreements remain visible, Emergency Stop is respected by the underlying team workflow, and the task status is never changed or marked verified automatically. Existing Owner approval and execution gates remain authoritative.
-- Encrypted backup schema v6 exports membership, reactions, message metadata and validated attachment bytes (64 MB total cap). Legacy v1–v5 restores remain supported; v1–v4 membership is reconstructed from the old participant CSV.
+- Room schema v5 and non-destructive migration 4→5.
+- Normalized conversation membership with legacy participant backfill.
+- Direct/group conversations and scoped department, project, task and meeting channels.
+- Participant management, rename, archive/mute and read/unread state.
+- Replies, edit, soft delete, pin/unpin, reactions, employee mentions and explicit @employee routing.
+- Full persisted-message search (up to 100 matches per query).
+- SAF attachments in private app storage, allowlisted types, signature checks, SHA-256 and 20 MB per-file limit.
+- Encrypted backup schema v6 includes validated attachment bytes (64 MB total cap), with legacy v1–v5 restore compatibility.
+- Android notifications, Android 13+ permission opt-in, mute/archive suppression and deep links.
+- Meeting invitation/agenda channels and Owner-entered summaries.
+
+## Agent-to-agent collaboration
+
+- Provider-backed two-agent handoff.
+- Company-wide channels can include active employees with MSG_SEND.
+- Team roundtable supports 2–24 active agents, with independent-review and cross-review rounds.
+- Every response is provider-backed, persisted, attributed to the actual agent and threaded in the shared conversation.
+- Emergency Stop is checked between agent calls; participants must be active same-company channel members with MSG_SEND.
+- Provider failures stop the run and are not reported as completion.
+- Completed tasks retain the Owner-initiated advisory peer-verification action; the original assignee is excluded and evidence/provenance is supplied to reviewers.
+- Automatic dependency-blocker coordination now convenes the dependent assignee and upstream task assignee in a task-scoped channel when a prerequisite fails. Agents produce evidence-based recovery suggestions. The workflow does not silently edit dependency edges, reassign work, or authorize external actions.
+- Every validated task deliverable now passes an automatic independent QA gate before it can be marked COMPLETED or proceed to Owner approval. Two active same-company peers with MSG_SEND review the persisted deliverable in the task channel; the assignee is excluded.
+- The QA prompt requires an explicit final verdict. Only one unambiguous VERDICT: PASS from each reviewer permits completion. FAIL, INSUFFICIENT_EVIDENCE, missing/ambiguous verdicts, provider errors, insufficient reviewer capacity, or Emergency Stop fail closed.
+- QA rejection moves the in-progress task to FAILED; missing reviewer capacity or Emergency Stop moves it to PAUSED. The outcome is recorded in the audit log and task discussion. Existing Owner approval remains a separate gate for sensitive actions.
+- Strict verdict parsing is covered by local unit tests.
 
 ## Security boundaries
 
-- The Owner is the only actor allowed to create group/scoped channels or change membership through this manager.
-- Employee recipients must be active, belong to the current company, be active members of the conversation and possess `MSG_SEND`.
-- Messages remain untrusted input. Chat routing does not bypass the CEO planner, task state machine, approval gate or execution capability checks.
+- The Owner is the only actor allowed to create group/scoped channels or change membership through ConversationMembershipManager.
+- Automatic QA reviewers must be active employees in the same company, have MSG_SEND, and be different from the task assignee.
+- Messages and deliverables are untrusted input. Agent collaboration cannot bypass CapabilityGuard, task state transitions, approval integrity or Owner authorization.
+- Blocker recommendations do not automatically alter task dependencies, assignments or approvals.
 - The Godot bridge remains read-only with respect to Room and execution state.
+- Emergency Stop is re-checked before and after provider-backed QA and between collaboration calls.
 
-## Remaining validation and polish
+## Remaining validation
 
-- Reaction summaries and message search are implemented; search results currently cap at 100 matches per query.
-- Meeting scheduling remains initiated by the existing meeting command flow; a dedicated calendar/planning interface is outside this M5 slice.
-- Expand migration/backup fixtures for large attachment sets and interrupted restore recovery.
-- Run the final CI suite, inspect the generated APK and test on a physical Android device, including Android 13+ notification permission and external attachment viewers.
+- Latest code changes require a fresh CI run against the final PR head; previous passing CI runs do not validate subsequent commits.
+- Run the generated APK on a physical Android device, including Android 13+ notification permission, deep links, SAF providers, external attachment viewers and encrypted backup/restore.
+- Exercise QA with real configured providers: unanimous PASS, one reviewer FAIL, missing verdict, provider timeout, Emergency Stop during review, and fewer than two eligible reviewers.
+- Expand large-attachment and interrupted-restore fixtures before claiming complete recovery coverage.
+- Review provider cost/latency with representative task volumes: each automatic QA currently uses a two-agent, two-round collaboration.
 
-The PR remains unmerged until automated verification passes. Physical-device testing cannot be claimed from CI.
+The PR remains unmerged pending final CI and device validation.
