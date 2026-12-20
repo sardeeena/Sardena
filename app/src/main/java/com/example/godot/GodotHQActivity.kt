@@ -54,6 +54,16 @@ class GodotHQActivity : GodotActivity() {
         return setOf(plugin)
     }
 
+    override fun onResume() {
+        super.onResume()
+        godotPlugin?.setLifecycleActive(true)
+    }
+
+    override fun onPause() {
+        godotPlugin?.setLifecycleActive(false)
+        super.onPause()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         intent.getStringExtra(EXTRA_INITIAL_SNAPSHOT)?.takeIf { it.isNotBlank() }?.let {
