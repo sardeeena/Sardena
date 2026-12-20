@@ -55,6 +55,10 @@ android {
       signingConfig = signingConfigs.getByName("debugConfig")
     }
   }
+  // Preserve Godot hidden import metadata in the merged APK assets.
+  androidResources {
+    ignoreAssetsPattern = "!.svn:!.git:!.gitignore:!.ds_store:!*.scc:<dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~"
+  }
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_11
     targetCompatibility = JavaVersion.VERSION_11
