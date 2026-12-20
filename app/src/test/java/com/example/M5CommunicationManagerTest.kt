@@ -45,6 +45,18 @@ class M5CommunicationManagerTest {
     fun tearDown() = runBlocking { engines.forEach { it.shutdown() }; db.close() }
 
     @Test
+    fun freshSeedCreatesNormalizedOwnerCeoExecutiveAndAnnouncementMembership() = runBlocking {
+        val employees = db.employeeDao().getAll().filter { it.status == "ACTIVE" }
+        val announcements = db.communicationDao().getActiveMembers("conv-announcements")
+        val ownerCeo = db.communicationDao().getActiveMembers("conv-owner-ceo")
+        val executive = db.communicationDao().getActiveMembers("conv-exec-room")
+        assertEquals(employees.size + 1, announcements.size)
+        assertTrue(ownerCeo.any { it.participantId == CompanySeeder.OWNER_ID })
+        assertTrue(ownerCeo.any { it.participantId == "emp-ceo" })
+        assertTrue(executive.any { it.participantId == CompanySeeder.OWNER_ID })
+    }
+
+    @Test
     fun createGroup_persistsOwnerAndActiveEmployeeMembership() = runBlocking {
         val employee = db.employeeDao().getAll().first { it.seniority != "OWNER" }
         val group = manager.createGroup(
