@@ -640,6 +640,14 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     // --- Messaging & Meetings ---
+    private suspend fun notifyOwnerOfEmployeeReply(conversationId: String, employee: EmployeeEntity) {
+        val ownerMembership = db.communicationDao().getMember(conversationId, CompanySeeder.OWNER_ID)
+        if (ownerMembership?.isMuted == true || ownerMembership?.membershipStatus != "ACTIVE") return
+        val reply = db.communicationDao().getRecentMessagesInConversation(conversationId, 1).firstOrNull()
+            ?.takeIf { it.senderId == employee.id } ?: return
+        app.showConversationNotification("${employee.name} replied", reply.body, conversationId)
+    }
+
     fun sendChatMessage(conversation: ConversationEntity, body: String, replyToMessageId: String? = null) {
         viewModelScope.launch {
             if (conversation.conversationType == "GROUP" || conversation.conversationType == "DEPARTMENT" ||
@@ -682,6 +690,7 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
                         persistOwnerMessage = false,
                         replyToMessageId = replyToMessageId
                     )
+                    notifyOwnerOfEmployeeReply(conversation.id, employee)
                 }
                 if (mentionedAgents.isEmpty()) {
                     _snackbar.value = "Message saved. Mention an active member with @name to request an AI response."
@@ -694,6 +703,7 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
             val targetEmpId = conversation.participantIdsCsv.split(",").firstOrNull { it != CompanySeeder.OWNER_ID && it != "ALL" && it.isNotBlank() }
             val replyEmp = targetEmpId?.let { db.employeeDao().getById(it) }
             orchestrator.sendDirectMessage(conversation.id, owner?.id ?: CompanySeeder.OWNER_ID, owner?.displayName ?: "Owner", body.trim(), replyEmp)
+            if (replyEmp != null) notifyOwnerOfEmployeeReply(conversation.id, replyEmp)
         }
     }
 
