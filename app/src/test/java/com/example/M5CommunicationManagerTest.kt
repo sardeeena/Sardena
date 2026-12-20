@@ -232,15 +232,53 @@ class M5CommunicationManagerTest {
             CompanySeeder.OWNER_ID,
             listOf(employee.id)
         )
-        val message = manager.sendOwnerMessage(group.id, "Preserve this communication")
+        val attachmentBytes = "%PDF-1.4\\nM5 attachment backup test".toByteArray()
+        val attachment = files.storeConversationAttachment(
+            "brief.pdf", "application/pdf", attachmentBytes, CompanySeeder.OWNER_ID, group.id
+        )
+        db.knowledgeDao().upsertDeliverable(attachment)
+        val message = manager.sendOwnerMessage(
+            group.id, "Attachment: ${attachment.title}", attachmentDeliverableId = attachment.id
+        )
         manager.react(message.id, employee.id, "🎉")
-        val backupManager = BackupManager(db)
+        val backupManager = BackupManager(db, files)
         val (archive, _) = backupManager.createEncryptedBackupBytes("secure-test-password")
         val preview = (backupManager.inspectAndDecrypt(archive, "secure-test-password") as com.example.data.backup.RestoreResult.Success).preview
         assertEquals(5, preview.schemaVersion)
         backupManager.applyRestore(preview, "Test Owner")
         assertTrue(db.communicationDao().getActiveMembers(group.id).any { it.participantId == employee.id })
         assertTrue(db.communicationDao().getAllReactions().any { it.messageId == message.id && it.reaction == "🎉" })
+        val restored = db.knowledgeDao().getDeliverable(attachment.id)!!
+        assertArrayEquals(attachmentBytes, files.readStoredBytes(restored))
+    }
+
+    @Test
+    fun attachmentStorageRejectsUnsupportedTypesOversizedAndInvalidSignatures() {
+        assertTrue(runCatching {
+            files.storeConversationAttachment("bad.exe", "application/octet-stream", byteArrayOf(1), CompanySeeder.OWNER_ID, "c")
+        }.isFailure)
+        assertTrue(runCatching {
+            files.storeConversationAttachment("bad.pdf", "application/pdf", "not a pdf".toByteArray(), CompanySeeder.OWNER_ID, "c")
+        }.isFailure)
+        assertTrue(runCatching {
+            files.storeConversationAttachment("large.txt", "text/plain", ByteArray(20 * 1024 * 1024 + 1), CompanySeeder.OWNER_ID, "c")
+        }.isFailure)
+    }
+
+    @Test
+    fun meetingCreatesInvitationChannelAndPostsOwnerSummaryOnCompletion() = runBlocking {
+        val employee = db.employeeDao().getAll().first { it.seniority != "OWNER" && it.status == "ACTIVE" }
+        val engine = OrchestrationEngine(
+            db = db, prefs = prefs, files = files, godotBridge = UnavailableGodotBridge()
+        ).also(engines::add)
+        val meeting = engine.scheduleMeeting("M5 Planning", "Review milestones and blockers.", listOf(employee.id))
+        val channel = db.communicationDao().getConversation("conv-meeting-${meeting.id}")!!
+        assertEquals("MEETING", channel.conversationType)
+        assertTrue(db.communicationDao().getActiveMembers(channel.id).any { it.participantId == employee.id })
+        assertTrue(db.communicationDao().getRecentMessagesInConversation(channel.id, 5).any { it.messageType == "MEETING_INVITATION" })
+        engine.completeMeeting(meeting, "Decision: proceed after CI is green.")
+        val summary = db.communicationDao().getRecentMessagesInConversation(channel.id, 5).first { it.messageType == "MEETING_SUMMARY" }
+        assertTrue(summary.body.contains("Decision: proceed"))
     }
 
     @Test
