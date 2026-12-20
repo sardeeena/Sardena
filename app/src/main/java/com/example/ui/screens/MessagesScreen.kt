@@ -28,6 +28,7 @@ import com.example.data.db.ConversationEntity
 import com.example.data.db.MessageEntity
 import com.example.data.db.EmployeeEntity
 import com.example.data.db.ConversationMemberEntity
+import com.example.data.db.MessageReactionEntity
 import com.example.ui.components.StatusBadge
 import com.example.ui.components.formatTimeShort
 import com.example.ui.theme.SardenaTheme
