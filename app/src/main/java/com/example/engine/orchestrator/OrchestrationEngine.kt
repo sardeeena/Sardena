@@ -2002,7 +2002,7 @@ class OrchestrationEngine(
                     or acceptance checks. Do not claim tests were run unless they were.
                     Do not perform or authorize external actions. Keep the response concise.
                 """.trimIndent()
-                val sender = if (roundIndex == 0 && agentIndex == 0) null
+                val sender = if (roundIndex == 0) null
                     else agents[if (agentIndex == 0) agents.lastIndex else agentIndex - 1]
                 val response = sendDirectMessage(
                     conversationId = conversationId,
