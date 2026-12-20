@@ -1,0 +1,41 @@
+name: Godot HQ Validation
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "godot_hq/**"
+      - ".github/workflows/godot-hq-validation.yml"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "godot_hq/**"
+      - ".github/workflows/godot-hq-validation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  godot-parse:
+    name: Godot 4.3 Headless Import & Scene Smoke Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download official Godot 4.3 stable
+        shell: bash
+        run: |
+          set -euo pipefail
+          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip -O /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          chmod +x /tmp/godot/Godot_v4.3-stable_linux.x86_64
+          echo "/tmp/godot" >> "$GITHUB_PATH"
+
+      - name: Import project and parse all scripts
+        run: Godot_v4.3-stable_linux.x86_64 --headless --editor --path godot_hq --quit
+
+      - name: Run main scene smoke test
+        run: Godot_v4.3-stable_linux.x86_64 --headless --path godot_hq --quit-after 3

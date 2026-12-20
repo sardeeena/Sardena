@@ -81,6 +81,8 @@ func _build_zone(z: Dictionary, world_w: float, world_h: float, render_mode: Str
 	var w := gw * CELL_SCALE
 	var h := gh * CELL_SCALE
 	root.position = grid_to_world(gx + gw * 0.5, gy + gh * 0.5, world_w, world_h, 0.0)
+	root.set_meta("zone_width", w)
+	root.set_meta("zone_depth", h)
 
 	# Zone floor plate
 	var floor_mi := MeshInstance3D.new()
@@ -136,6 +138,9 @@ func _build_zone(z: Dictionary, world_w: float, world_h: float, render_mode: Str
 	desk.material_override = dmat
 	root.add_child(desk)
 
+	# Rich room dressing: workstations, meeting seating, plants, storage, screens and lighting.
+	_decorate_zone(root, w, h, zone_type, accent, render_mode)
+
 	# Interactive collision area for raycast department selection
 	var area := Area3D.new()
 	area.set_meta("kind", "DEPARTMENT")
@@ -159,3 +164,93 @@ func _build_zone(z: Dictionary, world_w: float, world_h: float, render_mode: Str
 		root.add_child(lbl)
 
 	return root
+
+func get_random_walk_point(zone_id: String) -> Vector3:
+	if not _zone_nodes.has(zone_id):
+		return Vector3.ZERO
+	var zone: Node3D = _zone_nodes[zone_id]
+	var half_w := float(zone.get_meta("zone_width", 4.0)) * 0.34
+	var half_d := float(zone.get_meta("zone_depth", 4.0)) * 0.30
+	return zone.position + Vector3(randf_range(-half_w, half_w), 0.04, randf_range(-half_d, half_d))
+
+func _make_box(parent: Node3D, size: Vector3, at: Vector3, color: Color, metallic: float = 0.0, emission: bool = false) -> MeshInstance3D:
+	var item := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	item.mesh = mesh
+	item.position = at
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.roughness = 0.48
+	mat.metallic = metallic
+	if emission:
+		mat.emission_enabled = true
+		mat.emission = color
+		mat.emission_energy_multiplier = 0.65
+	item.material_override = mat
+	parent.add_child(item)
+	return item
+
+func _make_plant(parent: Node3D, at: Vector3, scale_factor: float = 1.0) -> void:
+	var pot := MeshInstance3D.new()
+	var pot_mesh := CylinderMesh.new()
+	pot_mesh.top_radius = 0.22 * scale_factor
+	pot_mesh.bottom_radius = 0.18 * scale_factor
+	pot_mesh.height = 0.34 * scale_factor
+	pot.mesh = pot_mesh
+	pot.position = at + Vector3(0.0, 0.17 * scale_factor, 0.0)
+	var pot_mat := StandardMaterial3D.new()
+	pot_mat.albedo_color = Color(0.16, 0.13, 0.20)
+	pot_mat.roughness = 0.7
+	pot.material_override = pot_mat
+	parent.add_child(pot)
+	var stem := MeshInstance3D.new()
+	var leaf_mesh := SphereMesh.new()
+	leaf_mesh.radius = 0.38 * scale_factor
+	leaf_mesh.height = 0.72 * scale_factor
+	stem.mesh = leaf_mesh
+	stem.position = at + Vector3(0.0, 0.62 * scale_factor, 0.0)
+	var leaf_mat := StandardMaterial3D.new()
+	leaf_mat.albedo_color = Color(0.12, 0.38, 0.29)
+	leaf_mat.roughness = 0.8
+	stem.material_override = leaf_mat
+	parent.add_child(stem)
+
+func _decorate_zone(root: Node3D, w: float, h: float, zone_type: String, accent: Color, render_mode: String) -> void:
+	var dark_wood := Color(0.12, 0.10, 0.16)
+	var metal := Color(0.23, 0.21, 0.29)
+	var screen_glow := Color(0.20, 0.52, 0.72)
+	var is_meeting := zone_type == "MEETING_ROOM"
+	var table_count := 3 if is_meeting else clampi(int(w / 3.8), 1, 4)
+	var spacing := minf(w / float(table_count + 1), 3.2)
+	for i in range(table_count):
+		var x := (float(i) - float(table_count - 1) * 0.5) * spacing
+		var z := -h * 0.06 if is_meeting else h * 0.12
+		var desk_width := minf(2.25, w / float(table_count + 1))
+		_make_box(root, Vector3(desk_width, 0.12, 0.95 if is_meeting else 0.72), Vector3(x, 0.76, z), dark_wood, 0.22)
+		_make_box(root, Vector3(0.035, 0.68, 0.035), Vector3(x - desk_width * 0.40, 0.38, z - 0.28), metal)
+		_make_box(root, Vector3(0.035, 0.68, 0.035), Vector3(x + desk_width * 0.40, 0.38, z - 0.28), metal)
+		if not is_meeting:
+			_make_box(root, Vector3(0.72, 0.48, 0.055), Vector3(x, 1.12, z - 0.27), Color(0.035, 0.045, 0.075), 0.15)
+			_make_box(root, Vector3(0.58, 0.32, 0.025), Vector3(x, 1.12, z - 0.235), screen_glow, 0.0, true)
+			_make_box(root, Vector3(0.38, 0.025, 0.25), Vector3(x, 0.84, z + 0.06), metal)
+			# Ergonomic chair behind each workstation.
+			_make_box(root, Vector3(0.62, 0.12, 0.58), Vector3(x, 0.48, z + 1.05), Color(0.10, 0.09, 0.14))
+			_make_box(root, Vector3(0.62, 0.62, 0.12), Vector3(x, 0.82, z + 1.30), Color(0.14, 0.12, 0.19))
+		else:
+			for side in [-1.0, 1.0]:
+				_make_box(root, Vector3(0.58, 0.12, 0.55), Vector3(x + side * 1.0, 0.48, z + 1.05), Color(0.12, 0.10, 0.17))
+	# Wall storage, glass/window panels and warm architectural lighting.
+	_make_box(root, Vector3(w * 0.36, 1.15, 0.28), Vector3(-w * 0.27, 0.60, h * 0.40), metal)
+	if render_mode != "PERFORMANCE":
+		_make_box(root, Vector3(w * 0.44, 1.35, 0.07), Vector3(w * 0.26, 1.10, -h * 0.48), Color(0.12, 0.22, 0.32, 0.48), 0.15, true)
+		var lamp := OmniLight3D.new()
+		lamp.position = Vector3(0.0, 2.7, 0.0)
+		lamp.light_color = accent
+		lamp.light_energy = 0.45
+		lamp.omni_range = 5.0
+		root.add_child(lamp)
+	_make_plant(root, Vector3(-w * 0.40, 0.04, -h * 0.35), 0.85)
+	_make_plant(root, Vector3(w * 0.40, 0.04, h * 0.35), 0.72)
+	# A small branded accent panel makes each department visually distinct.
+	_make_box(root, Vector3(minf(1.8, w * 0.30), 0.72, 0.08), Vector3(w * 0.40, 1.25, -h * 0.47), accent, 0.25, true)

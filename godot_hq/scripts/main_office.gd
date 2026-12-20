@@ -14,6 +14,9 @@ var _avatars: Dictionary = {}
 var _latest_snapshot: Dictionary = {}
 var _render_mode: String = "BALANCED"
 var _show_labels: bool = true
+var _ambient_clock: float = 0.0
+var _ambient_until: Dictionary = {}
+var _company_paused: bool = false
 
 func _ready() -> void:
 	_setup_environment()
@@ -28,6 +31,41 @@ func _ready() -> void:
 	SardenaBridge.render_mode_changed.connect(_on_render_mode_changed)
 	SardenaBridge.camera_command_received.connect(_on_camera_command)
 	SardenaBridge.lifecycle_changed.connect(_on_lifecycle_changed)
+
+func _process(delta: float) -> void:
+	if _company_paused or _avatars.is_empty():
+		return
+	_ambient_clock += delta
+	var now := Time.get_ticks_msec()
+	for emp_id in _ambient_until.keys():
+		if now >= int(_ambient_until[emp_id]) and _avatars.has(emp_id):
+			var finished: AvatarController = _avatars[emp_id]
+			finished.finish_ambient_walk()
+			_ambient_until.erase(emp_id)
+	if _ambient_clock < 7.5:
+		return
+	_ambient_clock = 0.0
+	# Only genuinely idle agents take short autonomous walks around their own department.
+	# Busy, waiting, paused, suspended, meeting and task states remain entirely domain-driven.
+	var candidates: Array[String] = []
+	for emp_id in _avatars.keys():
+		var avatar: AvatarController = _avatars[emp_id]
+		if avatar.animation_state == "IDLE" and not _ambient_until.has(emp_id):
+			candidates.append(str(emp_id))
+	if candidates.is_empty():
+		return
+	candidates.shuffle()
+	var selected_id := candidates[0]
+	var selected: AvatarController = _avatars[selected_id]
+	var snapshot_avatars: Array = _latest_snapshot.get("avatars", [])
+	for raw in snapshot_avatars:
+		if typeof(raw) == TYPE_DICTIONARY and str(raw.get("employeeId", "")) == selected_id:
+			var zone_id := str(raw.get("zoneId", ""))
+			var destination := _generator.get_random_walk_point(zone_id)
+			if destination != Vector3.ZERO and destination.distance_to(selected.position) > 1.0:
+				selected.set_ambient_target(destination)
+				_ambient_until[selected_id] = now + 4200
+			break
 
 func _setup_environment() -> void:
 	var env := WorldEnvironment.new()
@@ -56,6 +94,7 @@ func _setup_environment() -> void:
 
 func _on_full_sync(snapshot: Dictionary) -> void:
 	_latest_snapshot = snapshot
+	_company_paused = bool(snapshot.get("isCompanyPaused", false))
 	_render_mode = str(snapshot.get("renderMode", _render_mode)).to_upper()
 	_show_labels = bool(snapshot.get("showLabels", true))
 	_generator.rebuild_from_snapshot(snapshot, _render_mode, _show_labels)
@@ -78,6 +117,7 @@ func _sync_avatars(snapshot: Dictionary) -> void:
 		var world_pos := _generator.grid_to_world(float(a.get("gx", 0.0)), float(a.get("gy", 0.0)), world_w, world_h, 0.05)
 		if _avatars.has(emp_id):
 			var existing: AvatarController = _avatars[emp_id]
+			_ambient_until.erase(emp_id)
 			existing.set_target(world_pos, str(a.get("animationState", "IDLE")), str(a.get("lodTier", "FULL")))
 		else:
 			var ctrl: AvatarController = AvatarControllerScript.new()
@@ -91,6 +131,7 @@ func _sync_avatars(snapshot: Dictionary) -> void:
 			var node: Node = _avatars[existing_id]
 			node.queue_free()
 			_avatars.erase(existing_id)
+			_ambient_until.erase(existing_id)
 
 func _on_office_event(evt: Dictionary) -> void:
 	var emp_id := str(evt.get("employeeId", ""))
