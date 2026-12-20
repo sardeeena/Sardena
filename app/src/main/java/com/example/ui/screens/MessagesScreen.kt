@@ -60,7 +60,7 @@ fun MessagesScreen(
     onAttachFile: (ConversationEntity, Uri) -> Unit = { _, _ -> },
     onOpenAttachment: (String) -> Unit = {},
     onRequestNotificationPermission: () -> Unit = {},
-    onRequestAgentCollaboration: (String, String, String, String) -> Unit = { _, _, _, _ -> },
+    onRequestAgentCollaboration: (String, String, String, String) -> Unit = { _, _, _, _ -> },\n    onRequestTeamCollaboration: (String, List<String>, String) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var activeConvId by remember(initialConversationId) { mutableStateOf(initialConversationId) }
@@ -93,7 +93,7 @@ fun MessagesScreen(
         var showCollaborate by remember { mutableStateOf(false) }
         var collaborationSenderId by remember(activeConv.id) { mutableStateOf("") }
         var collaborationRecipientId by remember(activeConv.id) { mutableStateOf("") }
-        var collaborationObjective by remember(activeConv.id) { mutableStateOf("") }
+        var collaborationObjective by remember(activeConv.id) { mutableStateOf("") }\n        var showTeamReview by remember { mutableStateOf(false) }\n        var teamReviewObjective by remember(activeConv.id) { mutableStateOf("") }\n        var selectedTeamIds by remember(activeConv.id) { mutableStateOf(emptySet<String>()) }
         var senderMenuOpen by remember { mutableStateOf(false) }
         var recipientMenuOpen by remember { mutableStateOf(false) }
         val members by observeMembers(activeConv.id).collectAsStateWithLifecycle(initialValue = emptyList())
@@ -124,7 +124,7 @@ fun MessagesScreen(
                                 collaborationRecipientId = eligible.getOrNull(1)?.id.orEmpty()
                                 showCollaborate = true
                             }
-                        ) { Text("Collaborate") }
+                        ) { Text("Collaborate") }\n                        TextButton(onClick = {\n                            selectedTeamIds = members.filter { it.participantType == "EMPLOYEE" && it.membershipStatus == "ACTIVE" }\n                                .mapNotNull { member -> employees.firstOrNull { it.id == member.participantId && it.status == "ACTIVE" && it.toolsCsv.split(",").map { it.trim() }.contains("MSG_SEND") } }\n                                .map { it.id }.toSet()\n                            showTeamReview = true\n                        }) { Text("Team review") }
                     }
                     TextButton(onClick = onRequestNotificationPermission) { Text("Enable alerts") }
                 }
@@ -277,6 +277,64 @@ fun MessagesScreen(
                     }
                     }
                 }
+            }
+            if (showTeamReview) {
+                val eligibleTeam = members.filter { it.participantType == "EMPLOYEE" && it.membershipStatus == "ACTIVE" }
+                    .mapNotNull { member -> employees.firstOrNull { it.id == member.participantId && it.status == "ACTIVE" && it.toolsCsv.split(",").map { it.trim() }.contains("MSG_SEND") } }
+                AlertDialog(
+                    onDismissRequest = { showTeamReview = false },
+                    title = { Text("All-agent quality review") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Selected agents each review the objective independently, then cross-review the team's findings in a second round. Provider usage depends on the number of selected agents.")
+                            Text("${selectedTeamIds.size} of ${eligibleTeam.size} eligible agents selected")
+                            Column(
+                                modifier = Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                eligibleTeam.forEach { employee ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().clickable {
+                                            selectedTeamIds = if (employee.id in selectedTeamIds) selectedTeamIds - employee.id
+                                                else if (selectedTeamIds.size < 12) selectedTeamIds + employee.id else selectedTeamIds
+                                        }.padding(vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Checkbox(
+                                            checked = employee.id in selectedTeamIds,
+                                            onCheckedChange = { checked ->
+                                                selectedTeamIds = if (checked && selectedTeamIds.size < 12) selectedTeamIds + employee.id
+                                                    else selectedTeamIds - employee.id
+                                            }
+                                        )
+                                        Column {
+                                            Text(employee.name, style = MaterialTheme.typography.bodyMedium)
+                                            Text(employee.jobTitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
+                            }
+                            OutlinedTextField(
+                                value = teamReviewObjective,
+                                onValueChange = { teamReviewObjective = it.take(4_000) },
+                                label = { Text("What must the team verify?") },
+                                minLines = 3,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text("The review reports disagreements and unverified assumptions. It cannot guarantee perfection or authorize external actions.", style = MaterialTheme.typography.bodySmall)
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(
+                            enabled = selectedTeamIds.size in 2..12 && teamReviewObjective.isNotBlank(),
+                            onClick = {
+                                onRequestTeamCollaboration(activeConv.id, selectedTeamIds.toList(), teamReviewObjective)
+                                showTeamReview = false
+                            }
+                        ) { Text("Run two-round review") }
+                    },
+                    dismissButton = { TextButton(onClick = { showTeamReview = false }) { Text("Cancel") } }
+                )
             }
             if (showCollaborate) {
                 val eligibleCollaborators = members.filter { it.participantType == "EMPLOYEE" && it.membershipStatus == "ACTIVE" }
