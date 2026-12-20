@@ -99,6 +99,7 @@ func _on_full_sync(snapshot: Dictionary) -> void:
 	_sync_avatars(snapshot)
 	_apply_meeting_choreography(snapshot)
 	_apply_collaboration_choreography(snapshot)
+	_apply_recent_conversation_messages(snapshot)
 
 func _sync_avatars(snapshot: Dictionary) -> void:
 	var world_w := float(snapshot.get("worldWidth", 10.0)) * OfficeGenerator.CELL_SCALE
@@ -129,6 +130,27 @@ func _sync_avatars(snapshot: Dictionary) -> void:
 			node.queue_free()
 			_avatars.erase(existing_id)
 			_ambient_until.erase(existing_id)
+
+func _apply_recent_conversation_messages(snapshot: Dictionary) -> void:
+	# Messages are supplied by the Android Room snapshot and pre-filtered to employee-only
+	# conversations. The 3D layer never fabricates dialogue or reads private owner chats.
+	var recent: Array = snapshot.get("recentMessages", [])
+	for message in recent:
+		if typeof(message) != TYPE_DICTIONARY:
+			continue
+		var sender_id := str(message.get("senderId", ""))
+		if not _avatars.has(sender_id):
+			continue
+		var sender_name := str(message.get("senderName", "Employee"))
+		var body := str(message.get("body", "")).strip_edges()
+		if body.is_empty():
+			continue
+		var participants: Array = message.get("participantIds", [])
+		for participant in participants:
+			var participant_id := str(participant)
+			if _avatars.has(participant_id):
+				var avatar: AvatarController = _avatars[participant_id]
+				avatar.show_conversation_bubble(sender_name, body, 8.0)
 
 func _apply_meeting_choreography(snapshot: Dictionary) -> void:
 	_meeting_by_employee.clear()
