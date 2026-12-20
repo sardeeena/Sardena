@@ -1,5 +1,8 @@
 package com.example.ui.office
 
+import android.content.Intent
+import com.example.godot.GodotHQActivity
+
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -31,6 +34,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -265,6 +269,19 @@ fun VirtualOfficeScreen(
                         Icon(Icons.Filled.CenterFocusStrong, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Overview")
+                    }
+                    val hqContext = LocalContext.current
+                    OutlinedButton(
+                        onClick = {
+                            val launch = Intent(hqContext, GodotHQActivity::class.java)
+                                .putExtra(GodotHQActivity.EXTRA_INITIAL_SNAPSHOT, snapshot.toSnapshotJson())
+                            hqContext.startActivity(launch)
+                        },
+                        modifier = Modifier.testTag("office_open_immersive_hq")
+                    ) {
+                        Icon(Icons.Filled.ViewInAr, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Immersive 3D HQ")
                     }
                 }
 
