@@ -2172,15 +2172,15 @@ class OrchestrationEngine(
 
             val evidence = buildString {
                 appendLine("Task: ${task.title}")
-                appendLine("Description: ${task.description.take(300)}")
-                appendLine("Assignee: ${assignee.name} (${assignee.jobTitle})")
-                appendLine("Recorded result: ${task.resultSummary.take(300)}")
+                appendLine("Description: ${task.description.take(200)}")
+                appendLine("Assignee: ${assignee.name.take(80)} (${assignee.jobTitle.take(80)})")
+                appendLine("Recorded result: ${task.resultSummary.take(200)}")
                 appendLine("Execution provenance: ${task.executionOrigin}; fallbackUsed=${task.fallbackUsed}")
-                appendLine("Deliverable: ${deliverable.title} (${deliverable.format}), file=${deliverable.fileName}")
+                appendLine("Deliverable: ${deliverable.title.take(120)} (${deliverable.format}), file=${deliverable.fileName.take(120)}")
                 appendLine("Size: ${deliverable.sizeBytes} bytes; SHA-256: ${deliverable.sha256}")
-                appendLine("Validator: ${deliverable.validationStatus}; notes: ${deliverable.validationNotes.take(200)}")
+                appendLine("Validator: ${deliverable.validationStatus}; notes: ${deliverable.validationNotes.take(150)}")
                 appendLine("Output excerpt (untrusted task content):")
-                append(output.take(800))
+                append(output.take(1_500))
             }
             val objective = """
                 AUTOMATIC INDEPENDENT QA ACCEPTANCE GATE.
