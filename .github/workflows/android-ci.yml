@@ -181,24 +181,46 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libpulse0
 
-      - name: Run Godot HQ host on a headless Android emulator
+      - name: Assemble app and instrumentation APKs before emulator startup
+        run: ./gradlew --no-daemon --stacktrace :app:assembleDebug :app:assembleDebugAndroidTest
+
+      - name: Run Godot HQ instrumentation with direct ADB installation
         shell: bash
         env:
           # GitHub-hosted Linux runners may not expose KVM. TCG permits a real
-          # instrumentation run, but needs bounded ADB calls and a generous boot window.
+          # instrumentation run without relying on UTP's install-multiple path.
           ANDROID_I_WANT_MY_TCG: "yes"
         run: |
           set -euo pipefail
           SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?ANDROID_HOME is not set}}"
           export PATH="$SDK_DIR/emulator:$SDK_DIR/platform-tools:$SDK_DIR/cmdline-tools/latest/bin:$PATH"
           export ANDROID_AVD_HOME="$RUNNER_TEMP/android-avd"
+          APP_APK="app/build/outputs/apk/debug/app-debug.apk"
+          TEST_APK="app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+          APP_ID="com.aistudio.sardenaops.kxmpqz"
+          TEST_ID="${APP_ID}.test"
+          RUNNER="androidx.test.runner.AndroidJUnitRunner"
+          test -s "$APP_APK"
+          test -s "$TEST_APK"
+          ls -lh "$APP_APK" "$TEST_APK"
+          sha256sum "$APP_APK" "$TEST_APK"
           test -f "$ANDROID_AVD_HOME/sardena-ci.ini"
-          test -x "$SDK_DIR/emulator/emulator"
-          emulator -version
           emulator -avd sardena-ci -port 5554 -no-window -gpu swiftshader_indirect \
             -no-snapshot-load -no-snapshot-save -wipe-data -noaudio -no-boot-anim \
             -accel off -memory 4096 -cores 4 -partition-size 4096 > "$RUNNER_TEMP/sardena-emulator.log" 2>&1 &
           EMULATOR_PID=$!
+          diagnostics() {
+            echo "--- Emulator log ---"
+            tail -n 250 "$RUNNER_TEMP/sardena-emulator.log" || true
+            echo "--- ADB devices ---"
+            adb devices -l || true
+            echo "--- Device storage ---"
+            timeout 20s adb -s emulator-5554 shell df -h /data / || true
+            echo "--- Package manager ---"
+            timeout 20s adb -s emulator-5554 shell dumpsys package || true
+            echo "--- Recent system log ---"
+            timeout 30s adb -s emulator-5554 logcat -d -t 1500 || true
+          }
           cleanup() {
             adb -s emulator-5554 emu kill >/dev/null 2>&1 || true
             kill "$EMULATOR_PID" >/dev/null 2>&1 || true
@@ -208,7 +230,7 @@ jobs:
           device_deadline=$((SECONDS + 180))
           until adb devices | grep -q '^emulator-5554[[:space:]]'; do
             if [ "$SECONDS" -ge "$device_deadline" ] || ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
-              cat "$RUNNER_TEMP/sardena-emulator.log"
+              diagnostics
               echo "Android emulator did not register with ADB."
               exit 1
             fi
@@ -218,7 +240,7 @@ jobs:
           boot_complete=false
           while [ "$SECONDS" -lt "$boot_deadline" ]; do
             if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
-              cat "$RUNNER_TEMP/sardena-emulator.log"
+              diagnostics
               echo "Android emulator process exited before boot completed."
               exit 1
             fi
@@ -230,18 +252,37 @@ jobs:
             sleep 10
           done
           if [ "$boot_complete" != true ]; then
+            diagnostics
             echo "Android emulator did not finish booting within 25 minutes."
-            echo "--- Emulator log (last 250 lines) ---"
-            tail -n 250 "$RUNNER_TEMP/sardena-emulator.log" || true
-            echo "--- ADB device state ---"
-            adb devices -l || true
             exit 1
           fi
+          adb -s emulator-5554 wait-for-device
           adb -s emulator-5554 shell settings put global window_animation_scale 0 || true
           adb -s emulator-5554 shell settings put global transition_animation_scale 0 || true
           adb -s emulator-5554 shell settings put global animator_duration_scale 0 || true
-          adb -s emulator-5554 devices
-          ./gradlew --no-daemon --stacktrace :app:connectedDebugAndroidTest
+          adb -s emulator-5554 shell pm list packages >/dev/null
+          adb -s emulator-5554 shell df -h /data /
+          install_with_diagnostics() {
+            local apk="$1"
+            local label="$2"
+            echo "Installing $label ($apk)"
+            if timeout 240s adb -s emulator-5554 install -r -t "$apk"; then
+              return 0
+            fi
+            echo "$label installation failed; collecting device diagnostics."
+            diagnostics
+            return 1
+          }
+          install_with_diagnostics "$APP_APK" "application APK"
+          install_with_diagnostics "$TEST_APK" "instrumentation APK"
+          adb -s emulator-5554 shell pm path "$APP_ID"
+          adb -s emulator-5554 shell pm path "$TEST_ID"
+          echo "Starting AndroidJUnitRunner directly."
+          if ! timeout 900s adb -s emulator-5554 shell am instrument -w -r "$TEST_ID/$RUNNER"; then
+            diagnostics
+            echo "AndroidJUnitRunner instrumentation failed."
+            exit 1
+          fi
 
       - name: Build Debug APK
         run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
