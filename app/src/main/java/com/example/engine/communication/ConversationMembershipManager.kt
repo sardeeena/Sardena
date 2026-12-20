@@ -332,6 +332,13 @@ class ConversationMembershipManager(private val db: SardenaDatabase) {
             db.communicationDao().setConversationMuted(conversationId, participantId, muted)
         }
 
+    suspend fun setArchived(conversationId: String, participantId: String, archived: Boolean) =
+        db.withTransaction {
+            requireActiveMember(conversationId, participantId)
+            val changed = db.communicationDao().setConversationArchived(conversationId, participantId, archived)
+            require(changed == 1) { "Conversation archive state could not be updated." }
+        }
+
     suspend fun react(messageId: String, participantId: String, reaction: String, now: Long = System.currentTimeMillis()) =
         db.withTransaction {
             require(reaction in ALLOWED_REACTIONS) { "Unsupported reaction." }
