@@ -12,6 +12,37 @@ import java.util.UUID
  */
 class ConversationMembershipManager(private val db: SardenaDatabase) {
 
+    suspend fun ensureDirectConversation(employee: EmployeeEntity): String = db.withTransaction {
+        val company = db.companyDao().getPrimaryCompany()
+            ?: throw IllegalStateException("Company is not initialized.")
+        require(employee.companyId == company.id && employee.status == "ACTIVE") {
+            "Only active employees from this company can be contacted."
+        }
+        val conversationId = "conv-dm-${employee.id}"
+        val existing = db.communicationDao().getConversation(conversationId)
+        if (existing == null) {
+            db.communicationDao().upsertConversation(
+                ConversationEntity(
+                    id = conversationId,
+                    companyId = company.id,
+                    title = "${employee.name} (${employee.jobTitle})",
+                    conversationType = "PRIVATE",
+                    departmentId = employee.departmentId,
+                    participantIdsCsv = "${CompanySeeder.OWNER_ID},${employee.id}",
+                    lastMessagePreview = "Direct line ready."
+                )
+            )
+        }
+        val now = System.currentTimeMillis()
+        db.communicationDao().upsertConversationMember(
+            ConversationMemberEntity(conversationId, CompanySeeder.OWNER_ID, "OWNER", "OWNER", now, now)
+        )
+        db.communicationDao().upsertConversationMember(
+            ConversationMemberEntity(conversationId, employee.id, "EMPLOYEE", "MEMBER", now, now)
+        )
+        conversationId
+    }
+
     suspend fun createGroup(
         companyId: String,
         title: String,
