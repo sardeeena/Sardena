@@ -80,7 +80,7 @@ fun VirtualOfficeScreen(
 
     var zoom by remember { mutableFloatStateOf(1.0f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
-    val yawDeg = 30f
+    var yawDeg by remember { mutableFloatStateOf(30f) }
     var showHierarchy by remember { mutableStateOf(false) }
     var showMinimap by remember { mutableStateOf(true) }
     var selectedEmployeeId by remember { mutableStateOf<String?>(null) }
@@ -167,6 +167,7 @@ fun VirtualOfficeScreen(
 
     fun resetCameraView() {
         zoom = 1.0f
+        yawDeg = 30f
         panOffset = Offset.Zero
         followEmployeeId = null
         selectedZoneId = null
@@ -359,9 +360,10 @@ fun VirtualOfficeScreen(
                     .fillMaxWidth()
                     .background(Brush.radialGradient(listOf(Color(0xFF1A1530), Color(0xFF0A0812))))
                     .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, gestureZoom, _ ->
-                            zoom = (zoom * gestureZoom).coerceIn(0.6f, 2.8f)
+                        detectTransformGestures { _, pan, gestureZoom, gestureRotation ->
+                            zoom = (zoom * gestureZoom).coerceIn(0.45f, 4.0f)
                             panOffset += pan
+                            yawDeg = (yawDeg + gestureRotation).coerceIn(-180f, 180f)
                         }
                     }
                     .pointerInput(snapshot.avatars, snapshot.activeMeetings) {
@@ -658,7 +660,10 @@ fun VirtualOfficeScreen(
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = { zoom = (zoom - 0.2f).coerceAtLeast(0.6f) }) {
+                        IconButton(onClick = { yawDeg -= 15f }) {
+                            Icon(Icons.Filled.RotateLeft, contentDescription = "Rotate camera left")
+                        }
+                        IconButton(onClick = { zoom = (zoom - 0.2f).coerceAtLeast(0.45f) }) {
                             Icon(Icons.Filled.ZoomOut, contentDescription = "Zoom out")
                         }
                         Text(
@@ -666,8 +671,14 @@ fun VirtualOfficeScreen(
                             style = MaterialTheme.typography.labelMedium,
                             color = SardenaTheme.extended.gold
                         )
-                        IconButton(onClick = { zoom = (zoom + 0.2f).coerceAtMost(2.8f) }) {
+                        IconButton(onClick = { zoom = (zoom + 0.2f).coerceAtMost(4.0f) }) {
                             Icon(Icons.Filled.ZoomIn, contentDescription = "Zoom in")
+                        }
+                        IconButton(onClick = { yawDeg += 15f }) {
+                            Icon(Icons.Filled.RotateRight, contentDescription = "Rotate camera right")
+                        }
+                        IconButton(onClick = { resetCameraView() }) {
+                            Icon(Icons.Filled.CenterFocusStrong, contentDescription = "Reset camera")
                         }
                     }
                 }
