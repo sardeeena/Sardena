@@ -1912,11 +1912,61 @@ class OrchestrationEngine(
         }
     }
 
-    suspend fun scheduleMeeting(title: String, agenda: String, participantIds: List<String>, zone: String = "CONFERENCE") {
-        val company = db.companyDao().getPrimaryCompany() ?: return
-        val meeting = MeetingEntity("mtg-${UUID.randomUUID().toString().take(8)}", company.id, title, agenda, zone, CompanySeeder.OWNER_ID, participantIds.joinToString(","), status = "ACTIVE")
-        db.communicationDao().upsertMeeting(meeting)
-        participantIds.forEach { empId ->
+    suspend fun scheduleMeeting(title: String, agenda: String, participantIds: List<String>, zone: String = "CONFERENCE"): MeetingEntity {
+        val company = db.companyDao().getPrimaryCompany() ?: error("Company is not initialized.")
+        require(title.isNotBlank() && title.length <= 120) { "Meeting title must contain 1–120 characters." }
+        require(agenda.length <= 8_000) { "Meeting agenda is too long." }
+        val participants = (participantIds + CompanySeeder.OWNER_ID).distinct()
+        participants.filter { it != CompanySeeder.OWNER_ID }.forEach { id ->
+            val employee = db.employeeDao().getById(id)
+                ?: throw IllegalArgumentException("Meeting participant not found: $id")
+            require(employee.companyId == company.id && employee.status == "ACTIVE") {
+                "Meeting participants must be active employees in this company."
+            }
+        }
+        val now = System.currentTimeMillis()
+        val meeting = MeetingEntity(
+            "mtg-${UUID.randomUUID().toString().take(8)}",
+            company.id, title.trim(), agenda.trim(), zone, CompanySeeder.OWNER_ID,
+            participants.joinToString(","), status = "ACTIVE", scheduledAt = now
+        )
+        val conversationId = "conv-meeting-${meeting.id}"
+        db.withTransaction {
+            db.communicationDao().upsertMeeting(meeting)
+            val channel = ConversationEntity(
+                id = conversationId,
+                companyId = company.id,
+                title = "Meeting: ${meeting.title}",
+                conversationType = "MEETING",
+                participantIdsCsv = participants.joinToString(","),
+                lastMessagePreview = "Meeting invitation",
+                lastMessageAt = now
+            )
+            db.communicationDao().upsertConversation(channel)
+            db.communicationDao().insertConversationMembers(participants.map { id ->
+                ConversationMemberEntity(
+                    conversationId = conversationId,
+                    participantId = id,
+                    participantType = if (id == CompanySeeder.OWNER_ID) "OWNER" else "EMPLOYEE",
+                    memberRole = if (id == CompanySeeder.OWNER_ID) "OWNER" else "MEMBER",
+                    joinedAt = now,
+                    lastReadAt = if (id == CompanySeeder.OWNER_ID) now else 0L
+                )
+            })
+            db.communicationDao().insertMessage(
+                MessageEntity(
+                    id = "msg-meeting-invite-${meeting.id}",
+                    conversationId = conversationId,
+                    senderId = CompanySeeder.OWNER_ID,
+                    senderName = "Owner",
+                    recipientId = "ALL",
+                    messageType = "MEETING_INVITATION",
+                    body = "MEETING INVITATION\n${meeting.title}\n\nAgenda\n${meeting.agenda.ifBlank { "No agenda supplied." }}\n\nRoom: ${meeting.roomZone}",
+                    timestamp = now
+                )
+            )
+        }
+        participants.filter { it != CompanySeeder.OWNER_ID }.forEach { empId ->
             db.employeeDao().updateState(empId, "MEETING", "In meeting: ${title.take(28)}", zone)
             emitOfficeEvent(
                 type = OfficeEventType.EMPLOYEE_MEETING_STARTED,
@@ -1926,11 +1976,37 @@ class OrchestrationEngine(
                 meetingId = meeting.id
             )
         }
+        return meeting
     }
 
-    suspend fun completeMeeting(meeting: MeetingEntity) {
-        db.communicationDao().upsertMeeting(meeting.copy(status = "COMPLETED", endedAt = System.currentTimeMillis()))
-        meeting.participantIdsCsv.split(",").filter { it.isNotBlank() }.forEach { id ->
+    suspend fun completeMeeting(meeting: MeetingEntity, ownerSummary: String = meeting.summary) {
+        val summary = ownerSummary.trim().take(8_000)
+        val completed = meeting.copy(status = "COMPLETED", summary = summary, endedAt = System.currentTimeMillis())
+        val conversationId = "conv-meeting-${meeting.id}"
+        db.withTransaction {
+            db.communicationDao().upsertMeeting(completed)
+            if (db.communicationDao().getConversation(conversationId) != null) {
+                val body = if (summary.isBlank()) {
+                    "MEETING CONCLUDED\n${meeting.title}\n\nNo owner summary has been recorded."
+                } else {
+                    "MEETING SUMMARY\n${meeting.title}\n\n${summary}"
+                }
+                db.communicationDao().insertMessage(
+                    MessageEntity(
+                        id = "msg-meeting-summary-${meeting.id}",
+                        conversationId = conversationId,
+                        senderId = CompanySeeder.OWNER_ID,
+                        senderName = "Owner",
+                        recipientId = "ALL",
+                        messageType = "MEETING_SUMMARY",
+                        body = body,
+                        timestamp = System.currentTimeMillis()
+                    )
+                )
+                db.communicationDao().updateConversationPreview(conversationId, body.take(180), System.currentTimeMillis())
+            }
+        }
+        meeting.participantIdsCsv.split(",").filter { it.isNotBlank() && it != CompanySeeder.OWNER_ID }.forEach { id ->
             val emp = db.employeeDao().getById(id)
             val dept = emp?.let { db.departmentDao().getById(it.departmentId) }
             val homeZone = dept?.floorZone ?: "OPEN_PLAN"
