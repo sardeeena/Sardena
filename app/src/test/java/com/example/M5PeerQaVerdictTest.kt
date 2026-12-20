@@ -24,6 +24,15 @@ class M5PeerQaVerdictTest {
     }
 
     @Test
+    fun requiresUnanimousPassFromEveryExpectedReviewer() {
+        assertEquals(true, PeerQaVerdictParser.allReviewersPassed(listOf("VERDICT: PASS", "VERDICT: PASS"), 2))
+        assertEquals(false, PeerQaVerdictParser.allReviewersPassed(listOf("VERDICT: PASS", "VERDICT: FAIL"), 2))
+        assertEquals(false, PeerQaVerdictParser.allReviewersPassed(listOf("VERDICT: PASS"), 2))
+        assertEquals(false, PeerQaVerdictParser.allReviewersPassed(listOf("VERDICT: PASS", "VERDICT: PASS"), 25))
+        assertEquals(false, PeerQaVerdictParser.allReviewersPassed(listOf("VERDICT: PASS", "no verdict"), 2))
+    }
+
+    @Test
     fun doesNotAcceptVerdictEmbeddedInProse() {
         assertNull(PeerQaVerdictParser.parse("The phrase VERDICT: PASS appears in quoted content."))
         assertNull(PeerQaVerdictParser.parse("VERDICT: PASS — probably"))
