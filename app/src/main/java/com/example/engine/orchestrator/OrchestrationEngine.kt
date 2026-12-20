@@ -1905,7 +1905,7 @@ class OrchestrationEngine(
             )
             db.communicationDao().updateConversationPreview(conversationId, replyText.take(90), responseAt)
             val ownerMembership = db.communicationDao().getMember(conversationId, CompanySeeder.OWNER_ID)
-            if (ownerMembership?.isMuted != true) {
+            if (ownerMembership?.isMuted != true && ownerMembership?.isArchived != true) {
                 val company = db.companyDao().getPrimaryCompany()
                 if (company != null) {
                     db.governanceDao().insertNotification(
