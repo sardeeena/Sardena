@@ -342,6 +342,7 @@ fun SardenaApp(viewModel: SardenaViewModel) {
                         employees = state.employees,
                         onCreateGroup = viewModel::createGroupConversation,
                         onMarkRead = viewModel::markConversationRead,
+                        observeUnreadCount = viewModel::observeConversationUnreadCount,
                         onEditMessage = viewModel::editChatMessage,
                         onDeleteMessage = viewModel::deleteChatMessage,
                         onPinMessage = viewModel::pinChatMessage,
