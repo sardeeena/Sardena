@@ -247,11 +247,11 @@ jobs:
             timeout 30s adb -s emulator-5554 logcat -d -t 1500 || true
             echo "--- App process exit history ---"
             exit_info="$(timeout 20s adb -s emulator-5554 shell "dumpsys activity exit-info com.aistudio.sardenaops.kxmpqz" 2>&1 || true)"
-            printf '%s\\n' "$exit_info"
+            printf '%s\n' "$exit_info"
             # Android stores the exact ANR thread dump in a compressed procexitstore
             # file. Pull and decode that app-specific trace; /data/anr may only show
             # system_server and omit the background-startup process that was killed.
-            trace_path="$(printf '%s\\n' "$exit_info" | sed -n 's/.*trace=\\([^ ]*\\).*/\\1/p' | head -n 1)"
+            trace_path="$(printf '%s\n' "$exit_info" | grep -oE '/data/system/procexitstore/[^[:space:]\\]+' | head -n 1)"
             if [[ "$trace_path" == /data/system/procexitstore/*.gz ]]; then
               adb -s emulator-5554 root >/dev/null 2>&1 || true
               if timeout 30s adb -s emulator-5554 pull "$trace_path" "$RUNNER_TEMP/sardena-app-anr.gz"; then
