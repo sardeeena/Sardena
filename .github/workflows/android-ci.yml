@@ -332,6 +332,14 @@ jobs:
           install_with_diagnostics "$TEST_APK" "instrumentation APK"
           adb -s emulator-5554 shell pm path "$APP_ID"
           adb -s emulator-5554 shell pm path "$TEST_ID"
+          # The TCG-only emulator spends excessive time extracting DEX files during
+          # process binding. Pre-optimize outside Android's app-startup watchdog;
+          # keep the real cold process launch + Godot readiness instrumentation below.
+          echo "Pre-compiling installed app and test DEX for the software emulator."
+          timeout 600s adb -s emulator-5554 shell cmd package compile -m speed -f "$APP_ID"
+          timeout 600s adb -s emulator-5554 shell cmd package compile -m speed -f "$TEST_ID"
+          adb -s emulator-5554 shell dumpsys package "$APP_ID" | grep -E "dexopt|primaryCpuAbi|codePath" | head -n 30 || true
+
           echo "Starting AndroidJUnitRunner directly."
           INSTRUMENTATION_LOG="$RUNNER_TEMP/sardena-instrumentation.log"
           adb -s emulator-5554 logcat -c
