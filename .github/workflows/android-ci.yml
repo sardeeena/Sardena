@@ -91,6 +91,39 @@ jobs:
           echo "$GODOT_DIR" >> "$GITHUB_PATH"
           echo "GODOT_BIN=$GODOT_DIR/Godot_v4.8-stable_linux.x86_64" >> "$GITHUB_ENV"
 
+      - name: Configure resilient Maven Central mirror for Godot's generated Gradle build
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/sardena-maven-mirror.gradle" <<'EOF'
+          // Godot generates a separate Gradle project during Android AAR export.
+          // Put Google's Maven Central mirror before Maven Central to avoid transient
+          // repo.maven.apache.org HTTP 429 responses on GitHub-hosted runners.
+          gradle.beforeSettings { settings ->
+              settings.pluginManagement.repositories {
+                  maven {
+                      name = "SardenaGoogleMavenCentralMirror"
+                      url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+                  }
+              }
+              settings.dependencyResolutionManagement.repositories {
+                  maven {
+                      name = "SardenaGoogleMavenCentralMirror"
+                      url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+                  }
+              }
+          }
+          allprojects {
+              repositories {
+                  maven {
+                      name = "SardenaGoogleMavenCentralMirror"
+                      url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+                  }
+              }
+          }
+          EOF
+
       - name: Export first-party Godot HQ Android AAR
         shell: bash
         run: |
