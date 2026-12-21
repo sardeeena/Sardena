@@ -232,7 +232,7 @@ jobs:
           test -f "$ANDROID_AVD_HOME/sardena-ci.ini"
           emulator -avd sardena-ci -port 5554 -no-window -gpu swiftshader_indirect \
             -no-snapshot-load -no-snapshot-save -wipe-data -noaudio -no-boot-anim \
-            -accel off -memory 4096 -cores 4 -partition-size 4096 > "$RUNNER_TEMP/sardena-emulator.log" 2>&1 &
+            -accel off -memory 4096 -cores 2 -partition-size 4096 > "$RUNNER_TEMP/sardena-emulator.log" 2>&1 &
           EMULATOR_PID=$!
           diagnostics() {
             echo "--- Emulator log ---"
@@ -245,6 +245,8 @@ jobs:
             timeout 20s adb -s emulator-5554 shell dumpsys package || true
             echo "--- Recent system log ---"
             timeout 30s adb -s emulator-5554 logcat -d -t 1500 || true
+            echo "--- Android ANR traces (if readable) ---"
+            timeout 20s adb -s emulator-5554 shell "cat /data/anr/traces.txt 2>/dev/null || cat /data/anr/* 2>/dev/null" | tail -n 400 || true
           }
           cleanup() {
             adb -s emulator-5554 emu kill >/dev/null 2>&1 || true
