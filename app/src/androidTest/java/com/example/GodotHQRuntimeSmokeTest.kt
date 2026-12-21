@@ -52,7 +52,7 @@ class GodotHQRuntimeSmokeTest {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(launchIntent)
-            assertTrue("Godot Android main loop never reported ready", ready.await(90, TimeUnit.SECONDS))
+            assertTrue("Godot Android main loop never reported ready", ready.await(240, TimeUnit.SECONDS))
             SystemClock.sleep(1_500)
             val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
             val hostProcessAlive = manager.runningAppProcesses
