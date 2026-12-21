@@ -114,14 +114,6 @@ jobs:
                   }
               }
           }
-          allprojects {
-              repositories {
-                  maven {
-                      name = "SardenaGoogleMavenCentralMirror"
-                      url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
-                  }
-              }
-          }
           EOF
 
       - name: Export first-party Godot HQ Android AAR
