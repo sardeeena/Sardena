@@ -279,13 +279,21 @@ jobs:
           adb -s emulator-5554 shell pm path "$TEST_ID"
           echo "Starting AndroidJUnitRunner directly."
           INSTRUMENTATION_LOG="$RUNNER_TEMP/sardena-instrumentation.log"
+          adb -s emulator-5554 logcat -c
           set +e
           timeout 900s adb -s emulator-5554 shell am instrument -w -r "$TEST_ID/$RUNNER" 2>&1 | tee "$INSTRUMENTATION_LOG"
           instrumentation_status=${PIPESTATUS[0]}
           set -e
-          if [ "$instrumentation_status" -ne 0 ] || ! grep -q "INSTRUMENTATION_CODE: 0" "$INSTRUMENTATION_LOG" || grep -Eq "FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_CODE: -1" "$INSTRUMENTATION_LOG"; then
+          echo "--- Instrumentation crash diagnostics ---"
+          adb -s emulator-5554 logcat -d -v threadtime -t 3000 | grep -E "AndroidRuntime|FATAL EXCEPTION|Process:|am_crash|am_anr|INSTRUMENTATION" | tail -n 250 || true
+          if [ "$instrumentation_status" -ne 0 ] || ! grep -q "INSTRUMENTATION_CODE: 0" "$INSTRUMENTATION_LOG" || grep -Eiq "FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_CODE: -1|shortMsg=Process crashed|shortMsg=Process running" "$INSTRUMENTATION_LOG"; then
             diagnostics
-            echo "AndroidJUnitRunner instrumentation failed or reported test failures."
+            echo "AndroidJUnitRunner instrumentation failed, crashed, or did not complete normally."
+            exit 1
+          fi
+          if ! grep -Eq "INSTRUMENTATION_RESULT: stream=|INSTRUMENTATION_RESULT: shortMsg=" "$INSTRUMENTATION_LOG"; then
+            diagnostics
+            echo "AndroidJUnitRunner returned no completion summary."
             exit 1
           fi
 
