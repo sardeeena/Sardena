@@ -232,7 +232,7 @@ jobs:
           test -f "$ANDROID_AVD_HOME/sardena-ci.ini"
           emulator -avd sardena-ci -port 5554 -no-window -gpu swiftshader_indirect \
             -no-snapshot-load -no-snapshot-save -wipe-data -noaudio -no-boot-anim \
-            -accel off -memory 5120 -cores 2 -partition-size 4096 > "$RUNNER_TEMP/sardena-emulator.log" 2>&1 &
+            -accel off -memory 4096 -cores 4 -partition-size 4096 > "$RUNNER_TEMP/sardena-emulator.log" 2>&1 &
           EMULATOR_PID=$!
           diagnostics() {
             echo "--- Emulator log ---"
@@ -291,6 +291,11 @@ jobs:
             exit 1
           fi
           adb -s emulator-5554 wait-for-device
+          # sys.boot_completed can be true while first-boot system services are still
+          # compiling and restarting under the TCG-only software CPU runner.
+          # Give the guest a settling window before installing/starting the app.
+          echo "Allowing Android system services to settle after first boot."
+          sleep 60
           adb -s emulator-5554 shell settings put global window_animation_scale 0 || true
           adb -s emulator-5554 shell settings put global transition_animation_scale 0 || true
           adb -s emulator-5554 shell settings put global animator_duration_scale 0 || true
