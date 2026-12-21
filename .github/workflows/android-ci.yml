@@ -232,7 +232,7 @@ jobs:
           test -f "$ANDROID_AVD_HOME/sardena-ci.ini"
           emulator -avd sardena-ci -port 5554 -no-window -gpu swiftshader_indirect \
             -no-snapshot-load -no-snapshot-save -wipe-data -noaudio -no-boot-anim \
-            -accel off -memory 4096 -cores 2 -partition-size 4096 > "$RUNNER_TEMP/sardena-emulator.log" 2>&1 &
+            -accel off -memory 5120 -cores 2 -partition-size 4096 > "$RUNNER_TEMP/sardena-emulator.log" 2>&1 &
           EMULATOR_PID=$!
           diagnostics() {
             echo "--- Emulator log ---"
@@ -245,7 +245,14 @@ jobs:
             timeout 20s adb -s emulator-5554 shell dumpsys package || true
             echo "--- Recent system log ---"
             timeout 30s adb -s emulator-5554 logcat -d -t 1500 || true
+            echo "--- App process exit history ---"
+            timeout 20s adb -s emulator-5554 shell "dumpsys activity exit-info com.aistudio.sardenaops.kxmpqz" || true
+            echo "--- Emulator memory pressure ---"
+            timeout 20s adb -s emulator-5554 shell "dumpsys meminfo" | tail -n 180 || true
+            echo "--- Low-memory and native crash events ---"
+            timeout 20s adb -s emulator-5554 logcat -b all -d -v threadtime | grep -Ei "lmkd|lowmemory|Killing.*com.aistudio|Fatal signal|tombstone|am_crash|am_anr" | tail -n 180 || true
             echo "--- Android ANR traces (if readable) ---"
+            adb -s emulator-5554 root >/dev/null 2>&1 || true
             timeout 20s adb -s emulator-5554 shell "cat /data/anr/traces.txt 2>/dev/null || cat /data/anr/* 2>/dev/null" | tail -n 400 || true
           }
           cleanup() {
