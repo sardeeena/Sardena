@@ -19,3 +19,11 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+
+# Godot discovers host plugins and their @UsedByGodot methods reflectively at runtime.
+-keep class com.example.godot.GodotHQActivity { *; }
+-keep class com.example.godot.SardenaGodotPlugin { *; }
+-keepclassmembers class * {
+    @org.godotengine.godot.plugin.UsedByGodot <methods>;
+}

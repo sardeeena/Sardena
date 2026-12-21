@@ -1,5 +1,11 @@
 package com.example.ui.office
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import com.example.godot.GodotHQActivity
+
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -31,6 +37,8 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -45,6 +53,7 @@ import com.example.ui.theme.SardenaTheme
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
+import org.json.JSONObject
 
 @Composable
 fun VirtualOfficeScreen(
@@ -60,6 +69,8 @@ fun VirtualOfficeScreen(
     tasks: List<TaskEntity> = emptyList(),
     meetings: List<MeetingEntity> = emptyList(),
     deliverables: List<DeliverableEntity> = emptyList(),
+    conversations: List<ConversationEntity> = emptyList(),
+    recentMessages: List<MessageEntity> = emptyList(),
     snapshotOverride: OfficeWorldSnapshot? = null,
     bridgeStats: BridgeSyncStats = BridgeSyncStats(),
     bridgeDiagnostics: GodotRuntimeDiagnostics? = null,
@@ -80,7 +91,7 @@ fun VirtualOfficeScreen(
 
     var zoom by remember { mutableFloatStateOf(1.0f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
-    val yawDeg = 30f
+    var yawDeg by remember { mutableFloatStateOf(30f) }
     var showHierarchy by remember { mutableStateOf(false) }
     var showMinimap by remember { mutableStateOf(true) }
     var selectedEmployeeId by remember { mutableStateOf<String?>(null) }
@@ -115,7 +126,7 @@ fun VirtualOfficeScreen(
     }
 
     // Build authoritative world snapshot from real Room state (zero hardcoded zones/employees!)
-    val snapshot = remember(snapshotOverride, departments, employees, tasks, meetings, deliverables, officeConfig, isCompanyPaused, zoom) {
+    val snapshot = remember(snapshotOverride, departments, employees, tasks, meetings, deliverables, conversations, recentMessages, officeConfig, isCompanyPaused, zoom) {
         snapshotOverride ?: OfficeStateMapper.buildSnapshot(
             company = CompanyEntity("primary", "Sardena OPS", "", "", "", isPaused = isCompanyPaused),
             departments = departments,
@@ -124,8 +135,59 @@ fun VirtualOfficeScreen(
             meetings = meetings,
             deliverables = deliverables,
             officeConfig = officeConfig,
-            cameraZoom = zoom
+            cameraZoom = zoom,
+            conversations = conversations,
+            recentMessages = recentMessages
         )
+    }
+
+    val officeContext = LocalContext.current
+    LaunchedEffect(snapshot, events) {
+        officeContext.sendBroadcast(
+            Intent(GodotHQActivity.ACTION_SYNC_SNAPSHOT)
+                .setPackage(officeContext.packageName)
+                .putExtra(GodotHQActivity.EXTRA_SYNC_PAYLOAD, snapshot.toSnapshotJson())
+        )
+        events.takeLast(32).forEach { event ->
+            officeContext.sendBroadcast(
+                Intent(GodotHQActivity.ACTION_SYNC_EVENT)
+                    .setPackage(officeContext.packageName)
+                    .putExtra(GodotHQActivity.EXTRA_SYNC_PAYLOAD, event.toBridgeJson())
+            )
+        }
+    }
+
+    val godotSelectionReceiver = remember(officeContext) {
+        object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                val payload = intent?.getStringExtra(GodotHQActivity.EXTRA_SYNC_PAYLOAD) ?: return
+                val action = runCatching { JSONObject(payload) }.getOrNull() ?: return
+                when (action.optString("action").uppercase()) {
+                    "SELECT_EMPLOYEE" -> {
+                        val id = action.optString("employeeId")
+                        if (employees.any { it.id == id }) selectedEmployeeId = id
+                    }
+                    "SELECT_MEETING" -> {
+                        val id = action.optString("meetingId")
+                        if (meetings.any { it.id == id }) selectedMeetingId = id
+                    }
+                    "SELECT_DEPARTMENT" -> {
+                        val id = action.optString("departmentId")
+                        departments.firstOrNull { it.id == id }?.let(onOpenDepartment)
+                    }
+                    "RENDER_ERROR" -> showBridgeDialog = true
+                }
+            }
+        }
+    }
+    DisposableEffect(officeContext, godotSelectionReceiver) {
+        ContextCompat.registerReceiver(
+            officeContext,
+            godotSelectionReceiver,
+            IntentFilter(GodotHQActivity.ACTION_GODOT_INTENT),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        onDispose { officeContext.unregisterReceiver(godotSelectionReceiver) }
     }
 
     val activeWorkingCount = remember(snapshot.avatars) {
@@ -152,7 +214,18 @@ fun VirtualOfficeScreen(
     val avatarScreenCache = remember { mutableStateMapOf<String, Offset>() }
     val zoneCenterCache = remember { mutableStateMapOf<String, Offset>() }
 
+    fun sendGodotCameraCommand(command: String, targetId: String = "") {
+        officeContext.sendBroadcast(
+            Intent(GodotHQActivity.ACTION_CAMERA_COMMAND)
+                .setPackage(officeContext.packageName)
+                .putExtra(GodotHQActivity.EXTRA_SYNC_PAYLOAD, "{}")
+                .putExtra("com.example.godot.CAMERA_ACTION", command)
+                .putExtra("com.example.godot.CAMERA_TARGET", targetId)
+        )
+    }
+
     fun focusOnZone(zoneId: String) {
+        sendGodotCameraCommand("FOCUS_ZONE", zoneId)
         selectedZoneId = zoneId
         followEmployeeId = null
         onFocusZone(zoneId)
@@ -167,11 +240,13 @@ fun VirtualOfficeScreen(
 
     fun resetCameraView() {
         zoom = 1.0f
+        yawDeg = 30f
         panOffset = Offset.Zero
         followEmployeeId = null
         selectedZoneId = null
         onFollowEmployee(null)
         onResetCamera()
+        sendGodotCameraCommand("RESET")
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -194,9 +269,9 @@ fun VirtualOfficeScreen(
                         Text("Virtual Headquarters", style = MaterialTheme.typography.titleLarge)
                         val availLabel = when (bridgeDiagnostics?.availability) {
                             GodotBridgeAvailability.ACTIVE -> "Godot 4.x Engine ACTIVE • Live sync"
-                            GodotBridgeAvailability.READY_AAR_PRESENT -> "Godot 4.x AAR & PCK ready • Waiting host"
+                            GodotBridgeAvailability.READY_AAR_PRESENT -> "Godot 4.x runtime & HQ assets ready • Launch 3D"
                             GodotBridgeAvailability.FAILED_FALLBACK -> "Godot runtime fallback • Native HQ active"
-                            else -> "Native Interactive HQ Fallback • Godot 4.x bridge ready (AAR/PCK not bundled)"
+                            else -> "Native Interactive HQ Fallback • Godot 4.x host available"
                         }
                         Text(
                             availLabel,
@@ -264,6 +339,27 @@ fun VirtualOfficeScreen(
                         Icon(Icons.Filled.CenterFocusStrong, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Overview")
+                    }
+                    val hqContext = LocalContext.current
+                    OutlinedButton(
+                        onClick = {
+                            val runtimeAvailable = bridgeDiagnostics?.availability in setOf(
+                                GodotBridgeAvailability.READY_AAR_PRESENT,
+                                GodotBridgeAvailability.ACTIVE
+                            )
+                            if (runtimeAvailable) {
+                                val launch = Intent(hqContext, GodotHQActivity::class.java)
+                                    .putExtra(GodotHQActivity.EXTRA_INITIAL_SNAPSHOT, snapshot.toSnapshotJson())
+                                hqContext.startActivity(launch)
+                            } else {
+                                showBridgeDialog = true
+                            }
+                        },
+                        modifier = Modifier.testTag("office_open_immersive_hq")
+                    ) {
+                        Icon(Icons.Filled.ViewInAr, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Immersive 3D HQ")
                     }
                 }
 
@@ -359,9 +455,10 @@ fun VirtualOfficeScreen(
                     .fillMaxWidth()
                     .background(Brush.radialGradient(listOf(Color(0xFF1A1530), Color(0xFF0A0812))))
                     .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, gestureZoom, _ ->
-                            zoom = (zoom * gestureZoom).coerceIn(0.6f, 2.8f)
+                        detectTransformGestures { _, pan, gestureZoom, gestureRotation ->
+                            zoom = (zoom * gestureZoom).coerceIn(0.45f, 4.0f)
                             panOffset += pan
+                            yawDeg = (yawDeg + gestureRotation).coerceIn(-180f, 180f)
                         }
                     }
                     .pointerInput(snapshot.avatars, snapshot.activeMeetings) {
@@ -658,7 +755,10 @@ fun VirtualOfficeScreen(
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = { zoom = (zoom - 0.2f).coerceAtLeast(0.6f) }) {
+                        IconButton(onClick = { yawDeg -= 15f }) {
+                            Icon(Icons.Filled.RotateLeft, contentDescription = "Rotate camera left")
+                        }
+                        IconButton(onClick = { zoom = (zoom - 0.2f).coerceAtLeast(0.45f) }) {
                             Icon(Icons.Filled.ZoomOut, contentDescription = "Zoom out")
                         }
                         Text(
@@ -666,8 +766,14 @@ fun VirtualOfficeScreen(
                             style = MaterialTheme.typography.labelMedium,
                             color = SardenaTheme.extended.gold
                         )
-                        IconButton(onClick = { zoom = (zoom + 0.2f).coerceAtMost(2.8f) }) {
+                        IconButton(onClick = { zoom = (zoom + 0.2f).coerceAtMost(4.0f) }) {
                             Icon(Icons.Filled.ZoomIn, contentDescription = "Zoom in")
+                        }
+                        IconButton(onClick = { yawDeg += 15f }) {
+                            Icon(Icons.Filled.RotateRight, contentDescription = "Rotate camera right")
+                        }
+                        IconButton(onClick = { resetCameraView() }) {
+                            Icon(Icons.Filled.CenterFocusStrong, contentDescription = "Reset camera")
                         }
                     }
                 }
@@ -695,6 +801,7 @@ fun VirtualOfficeScreen(
                 val next = if (followEmployeeId == emp.id) null else emp.id
                 followEmployeeId = next
                 onFollowEmployee(next)
+                sendGodotCameraCommand("FOLLOW_EMPLOYEE", next.orEmpty())
                 selectedEmployeeId = null
             },
             onMessage = {

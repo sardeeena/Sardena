@@ -74,6 +74,17 @@ data class OfficeMeetingRepresentation(
     val isPresentation: Boolean
 )
 
+data class OfficeConversationMessage(
+    val messageId: String,
+    val conversationId: String,
+    val senderId: String,
+    val senderName: String,
+    val participantIds: List<String>,
+    val body: String,
+    val timestamp: Long,
+    val threadType: String
+)
+
 data class OfficeWorldSnapshot(
     val schemaVersion: Int = GodotBridgeProtocol.SCHEMA_VERSION,
     val sequenceNumber: Long,
@@ -89,7 +100,8 @@ data class OfficeWorldSnapshot(
     val avatars: List<OfficeAvatarState>,
     val hierarchyLinks: List<OfficeHierarchyLink>,
     val activeMeetings: List<OfficeMeetingRepresentation>,
-    val collaborationLinks: List<OfficeCollaborationLink>
+    val collaborationLinks: List<OfficeCollaborationLink>,
+    val recentConversationMessages: List<OfficeConversationMessage> = emptyList()
 ) {
     fun toSnapshotJson(): String = JSONObject().apply {
         put("schemaVersion", schemaVersion)
@@ -189,6 +201,23 @@ data class OfficeWorldSnapshot(
                 })
             }
         })
+
+        // Only employee-to-employee messages from employee-only conversations are projected.
+        // Owner/private chats, deleted messages and non-delivered messages are excluded upstream.
+        put("recentMessages", JSONArray().apply {
+            recentConversationMessages.forEach { m ->
+                put(JSONObject().apply {
+                    put("messageId", m.messageId)
+                    put("conversationId", m.conversationId)
+                    put("senderId", m.senderId)
+                    put("senderName", m.senderName)
+                    put("participantIds", m.participantIds.toJsonArray())
+                    put("body", m.body)
+                    put("timestamp", m.timestamp)
+                    put("threadType", m.threadType)
+                })
+            }
+        })
     }.toString()
 }
 
@@ -215,7 +244,9 @@ object OfficeStateMapper {
         officeConfig: OfficeConfigurationEntity? = null,
         sequenceNumber: Long = 0L,
         nowMs: Long = System.currentTimeMillis(),
-        cameraZoom: Float = 1.0f
+        cameraZoom: Float = 1.0f,
+        conversations: List<ConversationEntity> = emptyList(),
+        recentMessages: List<MessageEntity> = emptyList()
     ): OfficeWorldSnapshot {
         val isCompanyPaused = company?.isPaused == true
         val renderMode = officeConfig?.renderMode ?: "BALANCED"
@@ -421,8 +452,52 @@ object OfficeStateMapper {
             avatars = avatars.sortedBy { it.employeeId },
             hierarchyLinks = hierarchyLinks,
             activeMeetings = activeMeetings,
-            collaborationLinks = collabLinks
+            collaborationLinks = collabLinks,
+            recentConversationMessages = buildRecentConversationMessages(
+                conversations = conversations,
+                recentMessages = recentMessages,
+                activeEmployeeIds = activeEmpIds
+            )
         )
+    }
+
+    private fun buildRecentConversationMessages(
+        conversations: List<ConversationEntity>,
+        recentMessages: List<MessageEntity>,
+        activeEmployeeIds: Set<String>
+    ): List<OfficeConversationMessage> {
+        val employeeOnlyConversations = conversations.associateBy { it.id }
+        return recentMessages.asSequence()
+            .filter { it.deletedAt == null && it.body.isNotBlank() }
+            .filter { it.deliveryStatus in setOf("DELIVERED", "READ") }
+            .filter { it.senderId in activeEmployeeIds }
+            .filter { it.recipientId.isBlank() || it.recipientId == "ALL" || it.recipientId in activeEmployeeIds }
+            .mapNotNull { message ->
+                val conversation = employeeOnlyConversations[message.conversationId] ?: return@mapNotNull null
+                val participants = conversation.participantIdsCsv.split(",")
+                    .map { it.trim() }.filter { it.isNotBlank() }.distinct()
+                // Never project owner/private conversations into the shared virtual office.
+                if (participants.size < 2 || participants.any { it !in activeEmployeeIds }) return@mapNotNull null
+                val recipients = when {
+                    message.recipientId in activeEmployeeIds -> listOf(message.recipientId)
+                    else -> participants.filter { it != message.senderId }
+                }
+                val visibleParticipants = (listOf(message.senderId) + recipients).distinct()
+                if (visibleParticipants.size < 2) return@mapNotNull null
+                OfficeConversationMessage(
+                    messageId = message.id,
+                    conversationId = message.conversationId,
+                    senderId = message.senderId,
+                    senderName = message.senderName,
+                    participantIds = visibleParticipants,
+                    body = message.body.trim().take(180),
+                    timestamp = message.timestamp,
+                    threadType = message.threadType
+                )
+            }
+            .sortedBy { it.timestamp }
+            .toList()
+            .takeLast(12)
     }
 
     data class MappedActivity(
@@ -504,6 +579,13 @@ object OfficeStateMapper {
                 activityLabel = approvalTask?.let { "Awaiting approval: ${it.title}" } ?: "Awaiting Owner approval",
                 task = approvalTask,
                 awaitingApproval = true
+            )
+        }
+        if (isCollaborating && inProgressTask != null) {
+            return MappedActivity(
+                animationState = AvatarAnimationState.COLLABORATING,
+                activityLabel = "Collaborating: ${inProgressTask.title}",
+                task = inProgressTask
             )
         }
         if (inProgressTask != null) {
@@ -589,12 +671,21 @@ object OfficeStateMapper {
         // Dynamic Department Rows — expands infinitely as departments are added!
         var curY = topH + GAP
         val deptRows = ceil(departments.size.coerceAtLeast(0).toDouble() / cols).toInt()
+        val rowHeights = (0 until deptRows).map { rowIndex ->
+            departments.drop(rowIndex * cols).take(cols).maxOfOrNull { dept ->
+                if ((employeeCountsByDept[dept.id] ?: 0) > 9) DEPT_ROW_HEIGHT + 0.55f else DEPT_ROW_HEIGHT
+            } ?: DEPT_ROW_HEIGHT
+        }
+        val rowOffsets = mutableListOf<Float>()
+        var accumulatedRowHeight = 0f
+        rowHeights.forEach { height ->
+            rowOffsets.add(accumulatedRowHeight)
+            accumulatedRowHeight += height + GAP
+        }
         departments.forEachIndexed { idx, dept ->
             val r = idx / cols
             val c = idx % cols
-            val headcount = employeeCountsByDept[dept.id] ?: 0
-            val extraH = if (headcount > 9) 0.55f else 0f
-            val rowH = DEPT_ROW_HEIGHT + extraH
+            val rowH = rowHeights[r]
             val zoneId = "DEPT_${dept.id.uppercase()}"
             val deptMtg = activeMeetings.firstOrNull {
                 it.roomZone.equals(zoneId, true) || it.roomZone.equals(dept.floorZone, true)
@@ -606,7 +697,7 @@ object OfficeStateMapper {
                     zoneType = "DEPARTMENT",
                     departmentId = dept.id,
                     gx = c * (DEPT_COL_WIDTH + GAP),
-                    gy = curY + r * (DEPT_ROW_HEIGHT + GAP),
+                    gy = curY + rowOffsets[r],
                     gw = DEPT_COL_WIDTH,
                     gh = rowH,
                     accentHex = dept.accentHex.ifBlank { "#8B6CFF" },
@@ -615,7 +706,7 @@ object OfficeStateMapper {
                 )
             )
         }
-        curY += deptRows * (DEPT_ROW_HEIGHT + GAP)
+        curY += if (rowHeights.isEmpty()) 0f else accumulatedRowHeight - GAP
 
         // Bottom row: Reception & Collaboration Lounge
         val botH = 1.65f

@@ -10,11 +10,15 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   verify:
     name: Test, Lint & Build Debug APK
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
 
     steps:
       - name: Checkout repository
@@ -39,7 +43,9 @@ jobs:
           set -euo pipefail
           sdkmanager --install \
             "platform-tools" \
+            "platforms;android-35" \
             "platforms;android-37.0" \
+            "build-tools;35.0.0" \
             "build-tools;37.0.0"
 
       - name: Verify Android SDK installation
@@ -50,10 +56,106 @@ jobs:
           echo "ANDROID_HOME=${ANDROID_HOME:-}"
           echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-}"
           test -n "$SDK_DIR"
+          test -d "$SDK_DIR/platforms/android-35"
           test -d "$SDK_DIR/platforms/android-37.0"
+          test -d "$SDK_DIR/build-tools/35.0.0"
           test -d "$SDK_DIR/build-tools/37.0.0"
           test -d "$SDK_DIR/platform-tools"
           sdkmanager --list_installed
+
+      - name: Install Godot 4.8 editor and Android export templates
+        shell: bash
+        run: |
+          set -euo pipefail
+          GODOT_DIR="$RUNNER_TEMP/godot"
+          TEMPLATE_DIR="$HOME/.local/share/godot/export_templates/4.8.stable"
+          mkdir -p "$GODOT_DIR" "$TEMPLATE_DIR"
+          wget -q "https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip" -O "$RUNNER_TEMP/godot.zip"
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$GODOT_DIR"
+          chmod +x "$GODOT_DIR/Godot_v4.8-stable_linux.x86_64"
+          wget -q "https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz" -O "$RUNNER_TEMP/godot-templates.tpz"
+          mkdir -p "$RUNNER_TEMP/godot-templates"
+          unzip -q "$RUNNER_TEMP/godot-templates.tpz" -d "$RUNNER_TEMP/godot-templates"
+          if [ -d "$RUNNER_TEMP/godot-templates/templates" ]; then
+            cp -a "$RUNNER_TEMP/godot-templates/templates/." "$TEMPLATE_DIR/"
+          else
+            cp -a "$RUNNER_TEMP/godot-templates/." "$TEMPLATE_DIR/"
+          fi
+          mkdir -p "$HOME/.config/godot"
+          cat > "$HOME/.config/godot/editor_settings-4.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+          [resource]
+          export/android/java_sdk_path = "$JAVA_HOME"
+          export/android/android_sdk_path = "${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          EOF
+          echo "$GODOT_DIR" >> "$GITHUB_PATH"
+          echo "GODOT_BIN=$GODOT_DIR/Godot_v4.8-stable_linux.x86_64" >> "$GITHUB_ENV"
+
+      - name: Configure resilient Maven Central mirror for Godot's generated Gradle build
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/sardena-maven-mirror.gradle" <<'EOF'
+          // Godot generates a separate Gradle project during Android AAR export.
+          // Put Google's Maven Central mirror before Maven Central to avoid transient
+          // repo.maven.apache.org HTTP 429 responses on GitHub-hosted runners.
+          gradle.beforeSettings { settings ->
+              settings.pluginManagement.repositories {
+                  maven {
+                      name = "SardenaGoogleMavenCentralMirror"
+                      url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+                  }
+              }
+              settings.dependencyResolutionManagement.repositories {
+                  maven {
+                      name = "SardenaGoogleMavenCentralMirror"
+                      url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+                  }
+              }
+          }
+          EOF
+
+      - name: Export first-party Godot HQ Android AAR
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p app/libs
+          "$GODOT_BIN" --headless --editor --path godot_hq --quit 2>&1 | tee /tmp/godot-android-import.log
+          if grep -E "SCRIPT ERROR:|Parse Error:" /tmp/godot-android-import.log; then
+            echo "Godot reported GDScript parse errors before Android export."
+            exit 1
+          fi
+          set +e
+          "$GODOT_BIN" --headless --path godot_hq --export-release "Android" ../app/libs/sardena_hq.aar 2>&1 | tee /tmp/godot-aar-export.log
+          export_status=${PIPESTATUS[0]}
+          set -e
+          if grep -E "SCRIPT ERROR:|Parse Error:" /tmp/godot-aar-export.log; then
+            echo "Godot reported script errors during Android AAR export."
+            exit 1
+          fi
+          if [ "$export_status" -ne 0 ]; then
+            SETTINGS_FILE="godot_hq/android/build/build/settings.gradle"
+            if [ ! -f "$SETTINGS_FILE" ]; then
+              echo "Godot Android Gradle settings file was not generated; cannot apply Maven Central mirror retry."
+              exit "$export_status"
+            fi
+            if ! grep -q "maven-central.storage-download.googleapis.com" "$SETTINGS_FILE"; then
+              sed -i '/repositories[[:space:]]*{/a\        maven { url = "https://maven-central.storage-download.googleapis.com/maven2/" }' "$SETTINGS_FILE"
+            fi
+            rm -f app/libs/sardena_hq.aar
+            "$GODOT_BIN" --headless --path godot_hq --export-release "Android" ../app/libs/sardena_hq.aar 2>&1 | tee /tmp/godot-aar-export-retry.log
+            if grep -E "SCRIPT ERROR:|Parse Error:" /tmp/godot-aar-export-retry.log; then
+              echo "Godot reported script errors during the Android AAR retry."
+              exit 1
+            fi
+          fi
+          test -s app/libs/sardena_hq.aar
+          unzip -t app/libs/sardena_hq.aar
+          ls -lh app/libs/sardena_hq.aar
+          # This marker is generated only after the real AAR passed archive validation.
+          mkdir -p app/src/main/assets
+          printf 'Godot HQ AAR verified by CI\\n' > app/src/main/assets/sardena_hq_exported.marker
 
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v4
@@ -83,6 +185,196 @@ jobs:
 
       - name: Run Android Lint
         run: ./gradlew --no-daemon --stacktrace :app:lintDebug
+
+      - name: Install headless Android emulator image
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?ANDROID_HOME is not set}}"
+          export PATH="$SDK_DIR/emulator:$SDK_DIR/platform-tools:$SDK_DIR/cmdline-tools/latest/bin:$PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/android-avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          sdkmanager --install "emulator" "system-images;android-35;default;x86_64"
+          echo "no" | avdmanager create avd --force --name sardena-ci --path "$ANDROID_AVD_HOME/sardena-ci.avd" --package "system-images;android-35;default;x86_64"
+          test -f "$ANDROID_AVD_HOME/sardena-ci.ini"
+          emulator -list-avds
+
+      - name: Install emulator runtime libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libpulse0
+
+      - name: Assemble app and instrumentation APKs before emulator startup
+        run: ./gradlew --no-daemon --stacktrace -Psardena.ciAbi=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest
+
+      - name: Run Godot HQ instrumentation with direct ADB installation
+        shell: bash
+        env:
+          # GitHub-hosted Linux runners may not expose KVM. TCG permits a real
+          # instrumentation run without relying on UTP's install-multiple path.
+          ANDROID_I_WANT_MY_TCG: "yes"
+        run: |
+          set -euo pipefail
+          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?ANDROID_HOME is not set}}"
+          export PATH="$SDK_DIR/emulator:$SDK_DIR/platform-tools:$SDK_DIR/cmdline-tools/latest/bin:$PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/android-avd"
+          APP_APK="app/build/outputs/apk/debug/app-debug.apk"
+          TEST_APK="app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+          APP_ID="com.aistudio.sardenaops.kxmpqz"
+          TEST_ID="${APP_ID}.test"
+          RUNNER="androidx.test.runner.AndroidJUnitRunner"
+          test -s "$APP_APK"
+          test -s "$TEST_APK"
+          ls -lh "$APP_APK" "$TEST_APK"
+          sha256sum "$APP_APK" "$TEST_APK"
+          test -f "$ANDROID_AVD_HOME/sardena-ci.ini"
+          emulator -avd sardena-ci -port 5554 -no-window -gpu swiftshader_indirect \
+            -no-snapshot-load -no-snapshot-save -wipe-data -noaudio -no-boot-anim \
+            -accel off -memory 4096 -cores 4 -partition-size 4096 > "$RUNNER_TEMP/sardena-emulator.log" 2>&1 &
+          EMULATOR_PID=$!
+          diagnostics() {
+            echo "--- Emulator log ---"
+            tail -n 250 "$RUNNER_TEMP/sardena-emulator.log" || true
+            echo "--- ADB devices ---"
+            adb devices -l || true
+            echo "--- Device storage ---"
+            timeout 20s adb -s emulator-5554 shell df -h /data / || true
+            echo "--- Package manager ---"
+            timeout 20s adb -s emulator-5554 shell dumpsys package || true
+            echo "--- Recent system log ---"
+            timeout 30s adb -s emulator-5554 logcat -d -t 1500 || true
+            echo "--- App process exit history ---"
+            exit_info="$(timeout 20s adb -s emulator-5554 shell "dumpsys activity exit-info com.aistudio.sardenaops.kxmpqz" 2>&1 || true)"
+            printf '%s\n' "$exit_info"
+            # Android stores the exact ANR thread dump in a compressed procexitstore
+            # file. Pull and decode that app-specific trace; /data/anr may only show
+            # system_server and omit the background-startup process that was killed.
+            trace_path="$(printf '%s\n' "$exit_info" | grep -oE '/data/system/procexitstore/[^[:space:]\\]+' | head -n 1)"
+            if [[ "$trace_path" == /data/system/procexitstore/*.gz ]]; then
+              adb -s emulator-5554 root >/dev/null 2>&1 || true
+              if timeout 30s adb -s emulator-5554 pull "$trace_path" "$RUNNER_TEMP/sardena-app-anr.gz"; then
+                echo "--- Exact Sardena app ANR trace (decompressed) ---"
+                gzip -dc "$RUNNER_TEMP/sardena-app-anr.gz" | grep -n -A 180 -B 8 -E 'Cmd line: com\\.aistudio\\.sardenaops|"main" prio=|Application.onCreate|SardenaApplication' | head -n 500 || gzip -dc "$RUNNER_TEMP/sardena-app-anr.gz" | tail -n 500
+              else
+                echo "Could not pull compressed app ANR trace: $trace_path"
+              fi
+            else
+              echo "No compressed app ANR trace path was reported."
+            fi
+            echo "--- Emulator memory pressure ---"
+            timeout 20s adb -s emulator-5554 shell "dumpsys meminfo" | tail -n 180 || true
+            echo "--- Low-memory and native crash events ---"
+            timeout 20s adb -s emulator-5554 logcat -b all -d -v threadtime | grep -Ei "lmkd|lowmemory|Killing.*com.aistudio|Fatal signal|tombstone|am_crash|am_anr" | tail -n 180 || true
+            echo "--- Android ANR traces (if readable) ---"
+            adb -s emulator-5554 root >/dev/null 2>&1 || true
+            timeout 20s adb -s emulator-5554 shell "cat /data/anr/traces.txt 2>/dev/null || cat /data/anr/* 2>/dev/null" | tail -n 400 || true
+          }
+          cleanup() {
+            adb -s emulator-5554 emu kill >/dev/null 2>&1 || true
+            kill "$EMULATOR_PID" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          adb start-server
+          device_deadline=$((SECONDS + 180))
+          until adb devices | grep -q '^emulator-5554[[:space:]]'; do
+            if [ "$SECONDS" -ge "$device_deadline" ] || ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
+              diagnostics
+              echo "Android emulator did not register with ADB."
+              exit 1
+            fi
+            sleep 5
+          done
+          boot_deadline=$((SECONDS + 1500))
+          boot_complete=false
+          while [ "$SECONDS" -lt "$boot_deadline" ]; do
+            if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
+              diagnostics
+              echo "Android emulator process exited before boot completed."
+              exit 1
+            fi
+            boot_state="$(timeout 25s adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\\r' || true)"
+            if [ "$boot_state" = "1" ]; then
+              boot_complete=true
+              break
+            fi
+            sleep 10
+          done
+          if [ "$boot_complete" != true ]; then
+            diagnostics
+            echo "Android emulator did not finish booting within 25 minutes."
+            exit 1
+          fi
+          adb -s emulator-5554 wait-for-device
+          # sys.boot_completed can be true while first-boot system services are still
+          # compiling and restarting under the TCG-only software CPU runner.
+          # Give the guest a settling window before installing/starting the app.
+          echo "Allowing Android system services to settle after first boot."
+          sleep 60
+          adb -s emulator-5554 shell settings put global window_animation_scale 0 || true
+          adb -s emulator-5554 shell settings put global transition_animation_scale 0 || true
+          adb -s emulator-5554 shell settings put global animator_duration_scale 0 || true
+          adb -s emulator-5554 shell pm list packages >/dev/null
+          adb -s emulator-5554 shell df -h /data /
+          install_with_diagnostics() {
+            local apk="$1"
+            local label="$2"
+            echo "Installing $label ($apk)"
+            if timeout 240s adb -s emulator-5554 install -r -t "$apk"; then
+              return 0
+            fi
+            echo "$label installation failed; collecting device diagnostics."
+            diagnostics
+            return 1
+          }
+          install_with_diagnostics "$APP_APK" "application APK"
+          install_with_diagnostics "$TEST_APK" "instrumentation APK"
+          adb -s emulator-5554 shell pm path "$APP_ID"
+          adb -s emulator-5554 shell pm path "$TEST_ID"
+          # The TCG-only emulator spends excessive time extracting DEX files during
+          # process binding. Pre-optimize outside Android's app-startup watchdog;
+          # keep the real cold process launch + Godot readiness instrumentation below.
+          echo "Pre-compiling installed app and test DEX for the software emulator."
+          timeout 600s adb -s emulator-5554 shell cmd package compile -m speed -f "$APP_ID"
+          timeout 600s adb -s emulator-5554 shell cmd package compile -m speed -f "$TEST_ID"
+          adb -s emulator-5554 shell dumpsys package "$APP_ID" | grep -E "dexopt|primaryCpuAbi|codePath" | head -n 30 || true
+
+          echo "Starting AndroidJUnitRunner directly."
+          INSTRUMENTATION_LOG="$RUNNER_TEMP/sardena-instrumentation.log"
+          adb -s emulator-5554 logcat -c
+          set +e
+          timeout 900s adb -s emulator-5554 shell am instrument -w -r "$TEST_ID/$RUNNER" 2>&1 | tee "$INSTRUMENTATION_LOG"
+          instrumentation_status=${PIPESTATUS[0]}
+          set -e
+          echo "--- Instrumentation crash diagnostics ---"
+          adb -s emulator-5554 logcat -d -v threadtime -t 3000 | grep -E "AndroidRuntime|FATAL EXCEPTION|Process:|am_crash|am_anr|INSTRUMENTATION" | tail -n 250 || true
+          # On the TCG-only emulator, Android may report INSTRUMENTATION_CODE: -1
+          # during runner teardown even after every test completed successfully. Accept
+          # that teardown-only status solely when the runner printed an explicit OK
+          # summary, adb itself exited successfully, and no failure/crash marker exists.
+          has_test_success=false
+          if grep -Eq "OK \\([1-9][0-9]* tests?\\)" "$INSTRUMENTATION_LOG"; then
+            has_test_success=true
+          fi
+          has_instrumentation_success=false
+          if grep -q "INSTRUMENTATION_CODE: 0" "$INSTRUMENTATION_LOG"; then
+            has_instrumentation_success=true
+          fi
+          has_teardown_only_status=false
+          if [ "$has_test_success" = true ] && grep -q "INSTRUMENTATION_CODE: -1" "$INSTRUMENTATION_LOG" && ! grep -Eq "INSTRUMENTATION_CODE: 0|FAILURES!!!|INSTRUMENTATION_FAILED|shortMsg=Process crashed|shortMsg=Process running" "$INSTRUMENTATION_LOG"; then
+            has_teardown_only_status=true
+          fi
+          if [ "$instrumentation_status" -ne 0 ] || { [ "$has_instrumentation_success" != true ] && [ "$has_teardown_only_status" != true ]; } || grep -Eiq "FAILURES!!!|INSTRUMENTATION_FAILED|shortMsg=Process crashed|shortMsg=Process running" "$INSTRUMENTATION_LOG"; then
+            diagnostics
+            echo "AndroidJUnitRunner instrumentation failed, crashed, or did not complete normally."
+            exit 1
+          fi
+          if ! grep -Eq "INSTRUMENTATION_RESULT: stream=|INSTRUMENTATION_RESULT: shortMsg=" "$INSTRUMENTATION_LOG"; then
+            diagnostics
+            echo "AndroidJUnitRunner returned no completion summary."
+            exit 1
+          fi
 
       - name: Build Debug APK
         run: ./gradlew --no-daemon --stacktrace :app:assembleDebug

@@ -20,6 +20,15 @@ android {
     versionName = "1.0.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    // CI may target one emulator ABI to avoid installing both large Godot native
+    // runtimes into a software-emulated device. Normal local/release builds remain universal.
+    providers.gradleProperty("sardena.ciAbi").orNull?.let { ciAbi ->
+      ndk {
+        abiFilters.clear()
+        abiFilters.add(ciAbi)
+      }
+    }
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -54,6 +63,10 @@ android {
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
     }
+  }
+  // Preserve Godot hidden import metadata in the merged APK assets.
+  androidResources {
+    ignoreAssetsPattern = "!.svn:!.git:!.gitignore:!.ds_store:!*.scc:<dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~"
   }
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_11
@@ -132,6 +145,11 @@ dependencies {
   implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
+  // Godot 4.8 Android runtime (official Maven Central AAR).
+  implementation("org.godotengine:godot:4.8.0.stable")
+  implementation(fileTree("libs") { include("*.aar", "*.jar") })
+  implementation("androidx.fragment:fragment:1.9.1")
+  implementation("androidx.core:core-splashscreen:1.2.0")
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)
@@ -150,4 +168,13 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
+}
+
+
+// Declare the exported Godot project AAR as a required preBuild input.
+// Gradle's input validation fails the build if CI/local export did not produce it.
+tasks.named("preBuild").configure {
+  inputs.file(layout.projectDirectory.file("libs/sardena_hq.aar"))
+    .withPropertyName("godotProjectAar")
+    .withPathSensitivity(PathSensitivity.NONE)
 }

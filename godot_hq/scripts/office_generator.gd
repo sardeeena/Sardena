@@ -173,6 +173,28 @@ func get_random_walk_point(zone_id: String) -> Vector3:
 	var half_d := float(zone.get_meta("zone_depth", 4.0)) * 0.30
 	return zone.position + Vector3(randf_range(-half_w, half_w), 0.04, randf_range(-half_d, half_d))
 
+func get_workstation_capacity(zone_id: String) -> int:
+	if not _zone_nodes.has(zone_id):
+		return 0
+	var zone: Node3D = _zone_nodes[zone_id]
+	var width := float(zone.get_meta("zone_width", 4.0))
+	return clampi(int(width / 3.0), 1, 5)
+
+
+func get_workstation_world_position(zone_id: String, seat_index: int) -> Vector3:
+	if not _zone_nodes.has(zone_id):
+		return Vector3.ZERO
+	var zone: Node3D = _zone_nodes[zone_id]
+	var width := float(zone.get_meta("zone_width", 4.0))
+	var depth := float(zone.get_meta("zone_depth", 4.0))
+	var count := get_workstation_capacity(zone_id)
+	var spacing := width / float(count + 1)
+	var slot := clampi(seat_index, 0, count - 1)
+	var x := (float(slot) - float(count - 1) * 0.5) * spacing
+	# Chair is positioned in front of the desk, facing the monitor wall.
+	return zone.position + Vector3(x, 0.05, -depth * 0.12 + 1.02)
+
+
 func _make_box(parent: Node3D, size: Vector3, at: Vector3, color: Color, metallic: float = 0.0, emission: bool = false) -> MeshInstance3D:
 	var item := MeshInstance3D.new()
 	var mesh := BoxMesh.new()
@@ -183,6 +205,9 @@ func _make_box(parent: Node3D, size: Vector3, at: Vector3, color: Color, metalli
 	mat.albedo_color = color
 	mat.roughness = 0.48
 	mat.metallic = metallic
+	if color.a < 0.99:
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	if emission:
 		mat.emission_enabled = true
 		mat.emission = color
@@ -217,40 +242,82 @@ func _make_plant(parent: Node3D, at: Vector3, scale_factor: float = 1.0) -> void
 	parent.add_child(stem)
 
 func _decorate_zone(root: Node3D, w: float, h: float, zone_type: String, accent: Color, render_mode: String) -> void:
-	var dark_wood := Color(0.12, 0.10, 0.16)
-	var metal := Color(0.23, 0.21, 0.29)
-	var screen_glow := Color(0.20, 0.52, 0.72)
 	var is_meeting := zone_type == "MEETING_ROOM"
-	var table_count := 3 if is_meeting else clampi(int(w / 3.8), 1, 4)
-	var spacing := minf(w / float(table_count + 1), 3.2)
-	for i in range(table_count):
-		var x := (float(i) - float(table_count - 1) * 0.5) * spacing
-		var z := -h * 0.06 if is_meeting else h * 0.12
-		var desk_width := minf(2.25, w / float(table_count + 1))
-		_make_box(root, Vector3(desk_width, 0.12, 0.95 if is_meeting else 0.72), Vector3(x, 0.76, z), dark_wood, 0.22)
-		_make_box(root, Vector3(0.035, 0.68, 0.035), Vector3(x - desk_width * 0.40, 0.38, z - 0.28), metal)
-		_make_box(root, Vector3(0.035, 0.68, 0.035), Vector3(x + desk_width * 0.40, 0.38, z - 0.28), metal)
-		if not is_meeting:
-			_make_box(root, Vector3(0.72, 0.48, 0.055), Vector3(x, 1.12, z - 0.27), Color(0.035, 0.045, 0.075), 0.15)
-			_make_box(root, Vector3(0.58, 0.32, 0.025), Vector3(x, 1.12, z - 0.235), screen_glow, 0.0, true)
-			_make_box(root, Vector3(0.38, 0.025, 0.25), Vector3(x, 0.84, z + 0.06), metal)
-			# Ergonomic chair behind each workstation.
-			_make_box(root, Vector3(0.62, 0.12, 0.58), Vector3(x, 0.48, z + 1.05), Color(0.10, 0.09, 0.14))
-			_make_box(root, Vector3(0.62, 0.62, 0.12), Vector3(x, 0.82, z + 1.30), Color(0.14, 0.12, 0.19))
-		else:
-			for side in [-1.0, 1.0]:
-				_make_box(root, Vector3(0.58, 0.12, 0.55), Vector3(x + side * 1.0, 0.48, z + 1.05), Color(0.12, 0.10, 0.17))
-	# Wall storage, glass/window panels and warm architectural lighting.
-	_make_box(root, Vector3(w * 0.36, 1.15, 0.28), Vector3(-w * 0.27, 0.60, h * 0.40), metal)
+	_make_box(root, Vector3(w * 0.88, 0.025, h * 0.84), Vector3(0.0, 0.055, 0.0), Color(0.16, 0.14, 0.20))
+
+	# Architectural perimeter: solid side walls, glass frontage and a deliberate doorway.
+	var wall_color := Color(0.19, 0.18, 0.25)
+	_make_box(root, Vector3(0.10, WALL_HEIGHT, h), Vector3(-w * 0.5, WALL_HEIGHT * 0.5, 0.0), wall_color)
+	_make_box(root, Vector3(0.10, WALL_HEIGHT, h), Vector3(w * 0.5, WALL_HEIGHT * 0.5, 0.0), wall_color)
+	_make_box(root, Vector3(w * 0.34, WALL_HEIGHT, 0.09), Vector3(-w * 0.33, WALL_HEIGHT * 0.5, h * 0.5), wall_color)
+	_make_box(root, Vector3(w * 0.34, WALL_HEIGHT, 0.09), Vector3(w * 0.33, WALL_HEIGHT * 0.5, h * 0.5), wall_color)
+	# Glass front and rear panels make the rooms visibly enclosed without hiding the interior.
 	if render_mode != "PERFORMANCE":
-		_make_box(root, Vector3(w * 0.44, 1.35, 0.07), Vector3(w * 0.26, 1.10, -h * 0.48), Color(0.12, 0.22, 0.32, 0.48), 0.15, true)
+		var glass := Color(0.18, 0.34, 0.48, 0.24)
+		_make_box(root, Vector3(w * 0.98, WALL_HEIGHT * 0.78, 0.045), Vector3(0.0, WALL_HEIGHT * 0.55, -h * 0.5), glass, 0.25)
+		_make_box(root, Vector3(w * 0.28, WALL_HEIGHT * 0.78, 0.045), Vector3(-w * 0.36, WALL_HEIGHT * 0.55, h * 0.5), glass, 0.2)
+		_make_box(root, Vector3(w * 0.28, WALL_HEIGHT * 0.78, 0.045), Vector3(w * 0.36, WALL_HEIGHT * 0.55, h * 0.5), glass, 0.2)
+		# Ceiling light panels and a department identity sign.
+		for light_x in [-w * 0.25, w * 0.25]:
+			_make_box(root, Vector3(minf(1.25, w * 0.24), 0.045, 0.42), Vector3(light_x, WALL_HEIGHT + 0.22, 0.0), Color(0.82, 0.78, 0.66), 0.0, true)
+		_make_box(root, Vector3(minf(1.7, w * 0.30), 0.48, 0.07), Vector3(0.0, 1.35, -h * 0.47), accent, 0.25, true)
+
+	var metal := Color(0.24, 0.23, 0.29)
+	var wood := Color(0.19, 0.15, 0.19)
+	var screen_frame := Color(0.035, 0.045, 0.072)
+	var screen_glow := Color(0.20, 0.55, 0.76)
+	var chair_color := Color(0.10, 0.095, 0.14)
+	var desk_count := 1 if is_meeting else clampi(int(w / 3.0), 1, 5)
+	var spacing := w / float(desk_count + 1)
+
+	if is_meeting:
+		# Large boardroom table, central conference display and six upholstered seats.
+		_make_box(root, Vector3(minf(w * 0.62, 4.6), 0.16, minf(h * 0.30, 1.65)), Vector3(0.0, 0.82, 0.0), wood, 0.16)
+		for side in [-1.0, 1.0]:
+			for n in range(3):
+				var px := (float(n) - 1.0) * minf(1.25, w * 0.20)
+				var pz: float = float(side) * minf(h * 0.31, 1.5)
+				_make_box(root, Vector3(0.68, 0.14, 0.62), Vector3(px, 0.50, pz), chair_color)
+				_make_box(root, Vector3(0.68, 0.62, 0.14), Vector3(px, 0.83, pz + side * 0.22), chair_color)
+				_make_box(root, Vector3(0.10, 0.42, 0.10), Vector3(px, 0.25, pz), metal)
+		_make_box(root, Vector3(minf(w * 0.50, 3.0), 1.15, 0.09), Vector3(0.0, 1.45, -h * 0.43), screen_frame, 0.2)
+		_make_box(root, Vector3(minf(w * 0.45, 2.7), 0.88, 0.025), Vector3(0.0, 1.45, -h * 0.37), screen_glow, 0.0, true)
+	else:
+		for i in range(desk_count):
+			var x := (float(i) - float(desk_count - 1) * 0.5) * spacing
+			var z := -h * 0.12
+			var desk_w := minf(1.75, spacing * 0.82)
+			# Desk top, side pedestals and cable channel.
+			_make_box(root, Vector3(desk_w, 0.13, 0.86), Vector3(x, 0.78, z), wood, 0.12)
+			for leg_x in [-desk_w * 0.40, desk_w * 0.40]:
+				_make_box(root, Vector3(0.055, 0.72, 0.055), Vector3(x + leg_x, 0.38, z), metal)
+			_make_box(root, Vector3(0.45, 0.48, 0.50), Vector3(x - desk_w * 0.30, 0.39, z + 0.04), metal)
+			# Monitor housing, lit display, stand, keyboard and mouse.
+			_make_box(root, Vector3(0.82, 0.54, 0.075), Vector3(x, 1.16, z - 0.27), screen_frame, 0.2)
+			_make_box(root, Vector3(0.73, 0.43, 0.018), Vector3(x, 1.16, z - 0.225), screen_glow, 0.0, true)
+			_make_box(root, Vector3(0.07, 0.22, 0.07), Vector3(x, 0.91, z - 0.27), metal)
+			_make_box(root, Vector3(0.42, 0.035, 0.16), Vector3(x, 0.87, z + 0.20), Color(0.055, 0.06, 0.085))
+			_make_box(root, Vector3(0.07, 0.035, 0.11), Vector3(x + 0.31, 0.87, z + 0.18), Color(0.07, 0.07, 0.10))
+			# Proper office chair with backrest, seat, stem and five-star base.
+			var chair_z := z + 1.02
+			_make_box(root, Vector3(0.62, 0.15, 0.58), Vector3(x, 0.54, chair_z), chair_color)
+			_make_box(root, Vector3(0.62, 0.68, 0.14), Vector3(x, 0.91, chair_z + 0.22), chair_color)
+			_make_box(root, Vector3(0.12, 0.40, 0.12), Vector3(x, 0.27, chair_z), metal)
+			for wheel_angle in range(5):
+				var a := TAU * float(wheel_angle) / 5.0
+				_make_box(root, Vector3(0.34, 0.045, 0.07), Vector3(x + cos(a) * 0.20, 0.08, chair_z + sin(a) * 0.20), metal)
+
+	# Storage, framed wall art, plants and warm accent lighting.
+	_make_box(root, Vector3(w * 0.28, 1.18, 0.34), Vector3(-w * 0.34, 0.64, h * 0.40), metal)
+	for shelf_y in [0.42, 0.82, 1.18]:
+		_make_box(root, Vector3(w * 0.27, 0.045, 0.39), Vector3(-w * 0.34, shelf_y, h * 0.40), Color(0.36, 0.29, 0.25))
+	_make_box(root, Vector3(minf(1.15, w * 0.22), 0.78, 0.08), Vector3(w * 0.32, 1.20, -h * 0.46), accent, 0.25, true)
+	_make_plant(root, Vector3(-w * 0.41, 0.06, -h * 0.34), 0.92)
+	_make_plant(root, Vector3(w * 0.41, 0.06, h * 0.34), 0.82)
+	if render_mode != "PERFORMANCE":
 		var lamp := OmniLight3D.new()
-		lamp.position = Vector3(0.0, 2.7, 0.0)
+		lamp.position = Vector3(0.0, 2.45, 0.0)
 		lamp.light_color = accent
-		lamp.light_energy = 0.45
-		lamp.omni_range = 5.0
+		lamp.light_energy = 0.34
+		lamp.omni_range = 5.5
 		root.add_child(lamp)
-	_make_plant(root, Vector3(-w * 0.40, 0.04, -h * 0.35), 0.85)
-	_make_plant(root, Vector3(w * 0.40, 0.04, h * 0.35), 0.72)
-	# A small branded accent panel makes each department visually distinct.
-	_make_box(root, Vector3(minf(1.8, w * 0.30), 0.72, 0.08), Vector3(w * 0.40, 1.25, -h * 0.47), accent, 0.25, true)

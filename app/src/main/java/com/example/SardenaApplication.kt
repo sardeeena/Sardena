@@ -1,6 +1,7 @@
 package com.example
 
 import android.app.Application
+import android.app.ActivityManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.Manifest
@@ -8,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.app.PendingIntent
 import android.os.Build
+import android.os.Process
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.example.data.backup.BackupManager
@@ -77,6 +79,18 @@ class SardenaApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Godot runs in :godot to isolate its native engine. Do not initialize Room,
+        // WorkManager, the orchestration engine or startup recovery a second time there.
+        val processName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            Application.getProcessName()
+        } else {
+            (getSystemService(ACTIVITY_SERVICE) as? ActivityManager)
+                ?.runningAppProcesses
+                ?.firstOrNull { it.pid == Process.myPid() }
+                ?.processName ?: packageName
+        }
+        if (processName.endsWith(":godot")) return
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 MESSAGE_CHANNEL_ID,
