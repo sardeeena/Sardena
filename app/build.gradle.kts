@@ -20,6 +20,15 @@ android {
     versionName = "1.0.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    // CI may target one emulator ABI to avoid installing both large Godot native
+    // runtimes into a software-emulated device. Normal local/release builds remain universal.
+    providers.gradleProperty("sardena.ciAbi").orNull?.let { ciAbi ->
+      ndk {
+        abiFilters.clear()
+        abiFilters.add(ciAbi)
+      }
+    }
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
