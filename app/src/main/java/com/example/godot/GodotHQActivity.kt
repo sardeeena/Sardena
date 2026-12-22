@@ -48,7 +48,10 @@ class GodotHQActivity : GodotActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+        // Register before GodotActivity.onCreate(): the superclass starts engine setup,
+        // and Godot may report its main loop ready before super.onCreate() returns.
+        // Registering afterwards can lose the one-shot readiness broadcast and make
+        // the host appear permanently unready even though Godot started successfully.
         val filter = IntentFilter().apply {
             addAction(ACTION_SYNC_SNAPSHOT)
             addAction(ACTION_SYNC_EVENT)
@@ -57,7 +60,9 @@ class GodotHQActivity : GodotActivity() {
         }
         ContextCompat.registerReceiver(this, officeSyncReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         receiverRegistered = true
-        godotRuntimeReady = godotPlugin?.isEngineReady() == true
+
+        super.onCreate(savedInstanceState)
+        godotRuntimeReady = godotRuntimeReady || godotPlugin?.isEngineReady() == true
     }
 
     override fun getHostPlugins(engine: Godot): Set<GodotPlugin> {
