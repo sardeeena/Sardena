@@ -960,3 +960,162 @@ interface M9CollaborationDao {
     suspend fun clearCollaborationLimits()
 }
 
+@Dao
+interface M10OperationsDao {
+    // Workflows
+    @Query("SELECT * FROM workflows ORDER BY updatedAt DESC")
+    fun observeWorkflows(): Flow<List<WorkflowEntity>>
+
+    @Query("SELECT * FROM workflows ORDER BY updatedAt DESC")
+    suspend fun getAllWorkflows(): List<WorkflowEntity>
+
+    @Query("SELECT * FROM workflows WHERE id = :id LIMIT 1")
+    suspend fun getWorkflowById(id: String): WorkflowEntity?
+
+    @Query("SELECT * FROM workflows WHERE idempotencyKey = :key LIMIT 1")
+    suspend fun getWorkflowByIdempotencyKey(key: String): WorkflowEntity?
+
+    @Query("SELECT * FROM workflows WHERE status = 'RUNNING'")
+    suspend fun getRunningWorkflows(): List<WorkflowEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertWorkflow(workflow: WorkflowEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertWorkflows(workflows: List<WorkflowEntity>)
+
+    @Query("DELETE FROM workflows")
+    suspend fun clearWorkflows()
+
+    // Workflow Steps
+    @Query("SELECT * FROM workflow_steps ORDER BY workflowId ASC, stepOrder ASC")
+    fun observeAllSteps(): Flow<List<WorkflowStepEntity>>
+
+    @Query("SELECT * FROM workflow_steps WHERE workflowId = :workflowId ORDER BY stepOrder ASC")
+    fun observeStepsForWorkflow(workflowId: String): Flow<List<WorkflowStepEntity>>
+
+    @Query("SELECT * FROM workflow_steps WHERE workflowId = :workflowId ORDER BY stepOrder ASC")
+    suspend fun getStepsForWorkflow(workflowId: String): List<WorkflowStepEntity>
+
+    @Query("SELECT * FROM workflow_steps ORDER BY workflowId ASC, stepOrder ASC")
+    suspend fun getAllSteps(): List<WorkflowStepEntity>
+
+    @Query("SELECT * FROM workflow_steps WHERE id = :id LIMIT 1")
+    suspend fun getStepById(id: String): WorkflowStepEntity?
+
+    @Query("SELECT * FROM workflow_steps WHERE status = 'RUNNING'")
+    suspend fun getRunningSteps(): List<WorkflowStepEntity>
+
+    @Query("""
+        UPDATE workflow_steps
+        SET status = 'RUNNING', startedAt = :now, updatedAt = :now
+        WHERE id = :stepId AND status IN ('READY', 'WAITING', 'DRAFT')
+    """)
+    suspend fun claimStepForExecution(stepId: String, now: Long): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertStep(step: WorkflowStepEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSteps(steps: List<WorkflowStepEntity>)
+
+    @Query("DELETE FROM workflow_steps")
+    suspend fun clearSteps()
+
+    // Tool Executions
+    @Query("SELECT * FROM tool_executions ORDER BY executedAt DESC LIMIT 200")
+    fun observeToolExecutions(): Flow<List<ToolExecutionEntity>>
+
+    @Query("SELECT * FROM tool_executions ORDER BY executedAt DESC")
+    suspend fun getAllToolExecutions(): List<ToolExecutionEntity>
+
+    @Query("SELECT * FROM tool_executions WHERE workflowId = :workflowId ORDER BY executedAt ASC")
+    suspend fun getToolExecutionsForWorkflow(workflowId: String): List<ToolExecutionEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertToolExecution(execution: ToolExecutionEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertToolExecutions(executions: List<ToolExecutionEntity>)
+
+    @Query("DELETE FROM tool_executions")
+    suspend fun clearToolExecutions()
+
+    // Approval Policies
+    @Query("SELECT * FROM approval_policies ORDER BY actionCategory ASC")
+    fun observeApprovalPolicies(): Flow<List<ApprovalPolicyEntity>>
+
+    @Query("SELECT * FROM approval_policies ORDER BY actionCategory ASC")
+    suspend fun getApprovalPolicies(): List<ApprovalPolicyEntity>
+
+    @Query("SELECT * FROM approval_policies WHERE companyId = :companyId AND actionCategory = :category LIMIT 1")
+    suspend fun getPolicyForCategory(companyId: String, category: String): ApprovalPolicyEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertApprovalPolicy(policy: ApprovalPolicyEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertApprovalPolicies(policies: List<ApprovalPolicyEntity>)
+
+    @Query("DELETE FROM approval_policies")
+    suspend fun clearApprovalPolicies()
+
+    // Workflow Templates
+    @Query("SELECT * FROM workflow_templates ORDER BY isBuiltIn DESC, name ASC")
+    fun observeTemplates(): Flow<List<WorkflowTemplateEntity>>
+
+    @Query("SELECT * FROM workflow_templates ORDER BY isBuiltIn DESC, name ASC")
+    suspend fun getAllTemplates(): List<WorkflowTemplateEntity>
+
+    @Query("SELECT * FROM workflow_templates WHERE id = :id LIMIT 1")
+    suspend fun getTemplateById(id: String): WorkflowTemplateEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTemplate(template: WorkflowTemplateEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTemplates(templates: List<WorkflowTemplateEntity>)
+
+    @Query("DELETE FROM workflow_templates")
+    suspend fun clearTemplates()
+
+    // Deliverable Reviews
+    @Query("SELECT * FROM deliverable_reviews ORDER BY createdAt DESC LIMIT 200")
+    fun observeDeliverableReviews(): Flow<List<DeliverableReviewEntity>>
+
+    @Query("SELECT * FROM deliverable_reviews ORDER BY createdAt DESC")
+    suspend fun getAllDeliverableReviews(): List<DeliverableReviewEntity>
+
+    @Query("SELECT * FROM deliverable_reviews WHERE deliverableId = :deliverableId ORDER BY createdAt DESC")
+    suspend fun getReviewsForDeliverable(deliverableId: String): List<DeliverableReviewEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertDeliverableReview(review: DeliverableReviewEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertDeliverableReviews(reviews: List<DeliverableReviewEntity>)
+
+    @Query("DELETE FROM deliverable_reviews")
+    suspend fun clearDeliverableReviews()
+
+    // Learning Records
+    @Query("SELECT * FROM learning_records ORDER BY updatedAt DESC")
+    fun observeLearningRecords(): Flow<List<LearningRecordEntity>>
+
+    @Query("SELECT * FROM learning_records ORDER BY updatedAt DESC")
+    suspend fun getAllLearningRecords(): List<LearningRecordEntity>
+
+    @Query("SELECT * FROM learning_records WHERE id = :id LIMIT 1")
+    suspend fun getLearningRecordById(id: String): LearningRecordEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLearningRecord(record: LearningRecordEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLearningRecords(records: List<LearningRecordEntity>)
+
+    @Query("DELETE FROM learning_records")
+    suspend fun clearLearningRecords()
+}
+
+

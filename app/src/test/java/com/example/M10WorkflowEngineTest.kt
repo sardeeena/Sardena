@@ -1,0 +1,150 @@
+package com.example
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.db.*
+import com.example.data.files.DeliverableFileManager
+import com.example.data.prefs.SecurityPreferences
+import com.example.engine.ai.ModelRouter
+import com.example.engine.collaboration.AgentCommunicationEngine
+import com.example.engine.collaboration.WorkforceManager
+import com.example.engine.memory.OrganizationalKnowledgeService
+import com.example.engine.operations.*
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class M10WorkflowEngineTest {
+
+    private suspend fun setupEnv(context: Context): Triple<SardenaDatabase, AutonomousWorkflowEngine, ApprovalPolicyEngine> {
+        val db = Room.inMemoryDatabaseBuilder(context, SardenaDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        db.companyDao().upsertCompany(CompanyEntity("comp-1", "Sardena M10", "Ops", "AI", "Remote"))
+        db.departmentDao().upsert(DepartmentEntity("dept-ops", "comp-1", "Operations", "OPS", "Ops", "Run"))
+        db.departmentDao().upsert(DepartmentEntity("dept-mkt", "comp-1", "Marketing", "MARKETING", "Mkt", "Grow"))
+        db.employeeDao().upsert(
+            EmployeeEntity("emp-ops", "comp-1", "Elena", "Ops Manager", "dept-ops", "MANAGER", toolsCsv = "READ,WRITE,DOC")
+        )
+        db.employeeDao().upsert(
+            EmployeeEntity("emp-mkt", "comp-1", "Marcus", "Marketing Lead", "dept-mkt", "SENIOR", toolsCsv = "READ,WRITE,DOC")
+        )
+        val prefs = SecurityPreferences(context)
+        val files = DeliverableFileManager(context)
+        val modelRouter = ModelRouter(db, prefs)
+        val policies = ApprovalPolicyEngine(db)
+        val knowledge = OrganizationalKnowledgeService(db)
+        val comm = AgentCommunicationEngine(db)
+        val tools = ToolRegistryAndExecutor(db, policies, files, knowledge, comm)
+        val templates = WorkflowTemplates(db)
+        val wfManager = WorkforceManager(db)
+        val engine = AutonomousWorkflowEngine(db, modelRouter, tools, policies, wfManager, templates, comm)
+        return Triple(db, engine, policies)
+    }
+
+    @Test
+    fun stateMachine_rejectsCyclesIllegalTransitionsAndIncompleteMandatorySteps() {
+        assertFalse(WorkflowStateMachine.canTransition(WorkflowStatus.COMPLETED, WorkflowStatus.RUNNING))
+        assertFalse(WorkflowStateMachine.canTransition(WorkflowStatus.CANCELLED, WorkflowStatus.READY))
+        assertTrue(WorkflowStateMachine.canTransition(WorkflowStatus.RUNNING, WorkflowStatus.PAUSED))
+        assertTrue(WorkflowStateMachine.canTransition(WorkflowStatus.PAUSED, WorkflowStatus.READY))
+
+        val cycleSteps = listOf(
+            WorkflowStepEntity("1", "wf", "a", 1, "A", "obj", "dept-ops", dependsOnStepKeysCsv = "b"),
+            WorkflowStepEntity("2", "wf", "b", 2, "B", "obj", "dept-ops", dependsOnStepKeysCsv = "a")
+        )
+        assertTrue(WorkflowStateMachine.validateStepGraph(cycleSteps).isFailure)
+
+        val incompleteMandatory = listOf(
+            WorkflowStepEntity("1", "wf", "a", 1, "A", "obj", "dept-ops", isMandatory = true, status = WorkflowStatus.WAITING.name),
+            WorkflowStepEntity("2", "wf", "b", 2, "B", "obj", "dept-ops", isMandatory = false, status = WorkflowStatus.COMPLETED.name)
+        )
+        assertFalse(WorkflowStateMachine.canCompleteWorkflow(incompleteMandatory))
+    }
+
+    @Test
+    fun executeWorkflow_runsParallelConditionalAndProducesRealDeliverables() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val (db, engine, _) = setupEnv(context)
+        try {
+            val wf = engine.createWorkflow(
+                companyId = "comp-1",
+                title = "Parallel Ops Flow",
+                objective = "Verify parallel execution and conditions",
+                executionMode = "MIXED",
+                idempotencyKey = "idem-wf-1",
+                steps = listOf(
+                    WorkflowStepEntity("wfs-1", "wf-par", "brief", 1, "Initial Brief", "Draft scope clearly for team.", "dept-ops"),
+                    WorkflowStepEntity("wfs-2", "wf-par", "track_a", 2, "Track A Draft", "Research notes for track A.", "dept-ops", dependsOnStepKeysCsv = "brief", parallelGroup = "g1"),
+                    WorkflowStepEntity("wfs-3", "wf-par", "track_b", 3, "Track B Draft", "Messaging notes for track B.", "dept-mkt", dependsOnStepKeysCsv = "brief", parallelGroup = "g1"),
+                    WorkflowStepEntity("wfs-4", "wf-par", "summary", 4, "Final Summary", "Combine Track A and Track B.", "dept-ops", dependsOnStepKeysCsv = "track_a,track_b", conditionExpression = "HAS_DELIVERABLE:track_a"),
+                    WorkflowStepEntity("wfs-5", "wf-par", "fallback", 5, "Failure Branch", "Only if brief failed.", "dept-ops", dependsOnStepKeysCsv = "brief", conditionExpression = "STEP_FAILED:brief", isMandatory = false)
+                )
+            ).getOrThrow()
+
+            // Idempotency key returns same workflow
+            val dup = engine.createWorkflow(
+                companyId = "comp-1",
+                title = "Duplicate",
+                objective = "Should not duplicate",
+                idempotencyKey = "idem-wf-1",
+                steps = listOf(WorkflowStepEntity("wfs-x", "wf-dup", "s1", 1, "S1", "Obj", "dept-ops"))
+            ).getOrThrow()
+            assertEquals(wf.id, dup.id)
+
+            val outcome = engine.executeWorkflow(wf.id)
+            assertEquals(WorkflowStatus.COMPLETED, outcome.finalStatus)
+            assertEquals(4, outcome.stepsCompleted)
+            assertEquals(WorkflowStatus.CANCELLED.name, db.m10Dao().getStepById("wfs-5")?.status)
+            assertTrue(db.knowledgeDao().getAllDeliverables().size >= 4)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun executeWorkflow_respectsEmergencyStopPauseResumeAndApprovalGates() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val (db, engine, _) = setupEnv(context)
+        try {
+            val wf = engine.createWorkflow(
+                companyId = "comp-1",
+                title = "Gated External Flow",
+                objective = "Test Owner approval and Emergency Stop",
+                steps = listOf(
+                    WorkflowStepEntity("wfs-g1", "wf-gate", "draft", 1, "Draft", "Prepare draft", "dept-ops"),
+                    WorkflowStepEntity("wfs-g2", "wf-gate", "send", 2, "Publish Gate", "Requires Owner approval", "dept-mkt", dependsOnStepKeysCsv = "draft", toolId = "external.publish", requiresApproval = true, approvalActionType = "EXTERNAL_PUBLISH", riskLevel = RiskLevel.HIGH.name)
+                )
+            ).getOrThrow()
+
+            // Emergency Stop blocks execution immediately
+            db.companyDao().setPaused("comp-1", true)
+            val pausedOutcome = engine.executeWorkflow(wf.id)
+            assertEquals(WorkflowStatus.PAUSED, pausedOutcome.finalStatus)
+
+            // Resume company & workflow -> runs draft, stops honestly at WAITING for Owner approval
+            db.companyDao().setPaused("comp-1", false)
+            engine.resumeWorkflow(wf.id)
+            val waitingOutcome = engine.executeWorkflow(wf.id)
+            assertEquals(WorkflowStatus.WAITING, waitingOutcome.finalStatus)
+            assertEquals(WorkflowStatus.COMPLETED.name, db.m10Dao().getStepById("wfs-g1")?.status)
+            assertEquals(WorkflowStatus.WAITING.name, db.m10Dao().getStepById("wfs-g2")?.status)
+            assertNotNull(db.m10Dao().getStepById("wfs-g2")?.approvalId)
+
+            // Simulate process death recovery
+            db.m10Dao().upsertWorkflow(db.m10Dao().getWorkflowById(wf.id)!!.copy(status = WorkflowStatus.RUNNING.name))
+            db.m10Dao().upsertStep(db.m10Dao().getStepById("wfs-g2")!!.copy(status = WorkflowStatus.RUNNING.name))
+            val recovered = engine.recoverInterruptedWorkflows()
+            assertEquals(2, recovered)
+            assertEquals(WorkflowStatus.READY.name, db.m10Dao().getWorkflowById(wf.id)?.status)
+        } finally {
+            db.close()
+        }
+    }
+}

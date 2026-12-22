@@ -17,6 +17,8 @@ import com.example.engine.godot.OfficeStateMapper
 import com.example.engine.communication.ConversationMembershipManager
 import com.example.engine.godot.OfficeWorldSnapshot
 import com.example.engine.collaboration.CompanyOperationalSummary
+import com.example.engine.operations.OperationsMetricsSnapshot
+import com.example.engine.operations.QualityCheckBundle
 import com.example.engine.orchestrator.CeoExecutiveAgent
 import com.example.engine.orchestrator.TaskStateMachine
 import kotlinx.coroutines.flow.*
@@ -75,7 +77,16 @@ data class SardenaUiState(
     val discussions: List<DiscussionEntity> = emptyList(),
     val collaborationLimits: CollaborationLimitsEntity? = null,
     val departmentModelPolicies: List<DepartmentModelPolicyEntity> = emptyList(),
-    val operationalSummary: CompanyOperationalSummary? = null
+    val operationalSummary: CompanyOperationalSummary? = null,
+    // M10 Autonomous Operations & Workflow State
+    val workflows: List<WorkflowEntity> = emptyList(),
+    val workflowSteps: List<WorkflowStepEntity> = emptyList(),
+    val toolExecutions: List<ToolExecutionEntity> = emptyList(),
+    val approvalPolicies: List<ApprovalPolicyEntity> = emptyList(),
+    val workflowTemplates: List<WorkflowTemplateEntity> = emptyList(),
+    val deliverableReviews: List<DeliverableReviewEntity> = emptyList(),
+    val learningRecords: List<LearningRecordEntity> = emptyList(),
+    val operationsMetrics: OperationsMetricsSnapshot? = null
 )
 
 class SardenaViewModel(application: Application) : AndroidViewModel(application) {
@@ -203,6 +214,13 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
             val cid = db.companyDao().getPrimaryCompany()?.id ?: CompanySeeder.DEFAULT_COMPANY_ID
             db.m9Dao().observeCollaborationLimits(cid).collect { v -> _uiState.update { it.copy(collaborationLimits = v) } }
         }
+        viewModelScope.launch { db.m10Dao().observeWorkflows().collect { v -> _uiState.update { it.copy(workflows = v) } } }
+        viewModelScope.launch { db.m10Dao().observeAllSteps().collect { v -> _uiState.update { it.copy(workflowSteps = v) } } }
+        viewModelScope.launch { db.m10Dao().observeToolExecutions().collect { v -> _uiState.update { it.copy(toolExecutions = v) } } }
+        viewModelScope.launch { db.m10Dao().observeApprovalPolicies().collect { v -> _uiState.update { it.copy(approvalPolicies = v) } } }
+        viewModelScope.launch { db.m10Dao().observeTemplates().collect { v -> _uiState.update { it.copy(workflowTemplates = v) } } }
+        viewModelScope.launch { db.m10Dao().observeDeliverableReviews().collect { v -> _uiState.update { it.copy(deliverableReviews = v) } } }
+        viewModelScope.launch { db.m10Dao().observeLearningRecords().collect { v -> _uiState.update { it.copy(learningRecords = v) } } }
         viewModelScope.launch {
             _uiState.update { it.copy(effectiveConcurrencyLimit = orchestrator.effectiveConcurrencyLimit()) }
         }
@@ -1147,8 +1165,8 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
 
     suspend fun createBackupBytes(password: String): ByteArray {
         val (bytes, meta) = app.backupManager.createEncryptedBackupBytes(password)
-        audit("BACKUP_CREATED", "BACKUP", meta.id, "Encrypted v7 backup (${meta.sizeBytes} bytes).")
-        _snackbar.value = "Encrypted v7 backup created."
+        audit("BACKUP_CREATED", "BACKUP", meta.id, "Encrypted v8 backup (${meta.sizeBytes} bytes).")
+        _snackbar.value = "Encrypted v8 backup created."
         return bytes
     }
 
@@ -1259,6 +1277,117 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
             }.onFailure { err ->
                 _snackbar.value = "Leadership update failed: ${err.message}"
             }
+        }
+    }
+
+    // ==================== M10 Autonomous Operations & Workflow Actions ====================
+
+    fun createWorkflowFromTemplate(templateId: String, title: String, objective: String = "") {
+        viewModelScope.launch {
+            val cid = _uiState.value.company?.id ?: CompanySeeder.DEFAULT_COMPANY_ID
+            orchestrator.workflowEngine.createFromTemplate(
+                companyId = cid,
+                templateId = templateId,
+                title = title,
+                objective = objective.ifBlank { "Created by Owner from Operations Center template." }
+            ).onSuccess { wf ->
+                refreshOperationsMetrics()
+                _snackbar.value = "Workflow '${wf.title}' ready."
+            }.onFailure { err ->
+                _snackbar.value = "Template error: ${err.message}"
+            }
+        }
+    }
+
+    fun runWorkflow(workflowId: String) {
+        viewModelScope.launch {
+            val outcome = orchestrator.workflowEngine.executeWorkflow(workflowId)
+            refreshOperationsMetrics()
+            _snackbar.value = "Workflow ${outcome.finalStatus}: ${outcome.stepsCompleted}/${outcome.stepsTotal} steps."
+        }
+    }
+
+    fun pauseWorkflow(workflowId: String) {
+        viewModelScope.launch {
+            orchestrator.workflowEngine.pauseWorkflow(workflowId)
+            refreshOperationsMetrics()
+            _snackbar.value = "Workflow paused."
+        }
+    }
+
+    fun resumeWorkflow(workflowId: String) {
+        viewModelScope.launch {
+            orchestrator.workflowEngine.resumeWorkflow(workflowId)
+            val outcome = orchestrator.workflowEngine.executeWorkflow(workflowId)
+            refreshOperationsMetrics()
+            _snackbar.value = "Workflow resumed -> ${outcome.finalStatus}."
+        }
+    }
+
+    fun cancelWorkflow(workflowId: String) {
+        viewModelScope.launch {
+            orchestrator.workflowEngine.cancelWorkflow(workflowId)
+            app.workScheduler.cancelWorkflow(workflowId)
+            refreshOperationsMetrics()
+            _snackbar.value = "Workflow cancelled."
+        }
+    }
+
+    fun retryWorkflow(workflowId: String) {
+        viewModelScope.launch {
+            orchestrator.workflowEngine.retryWorkflow(workflowId)
+            val outcome = orchestrator.workflowEngine.executeWorkflow(workflowId)
+            refreshOperationsMetrics()
+            _snackbar.value = "Workflow retried -> ${outcome.finalStatus}."
+        }
+    }
+
+    fun submitDeliverableReview(
+        deliverableId: String,
+        verdict: ReviewVerdict,
+        feedback: String,
+        workflowId: String? = null,
+        stepId: String? = null,
+        checks: QualityCheckBundle = QualityCheckBundle()
+    ) {
+        viewModelScope.launch {
+            orchestrator.qualityAndLearning.submitDeliverableReview(
+                deliverableId = deliverableId,
+                reviewerId = CompanySeeder.OWNER_ID,
+                verdict = verdict,
+                checks = checks,
+                feedback = feedback,
+                workflowId = workflowId,
+                stepId = stepId
+            ).onSuccess {
+                refreshOperationsMetrics()
+                _snackbar.value = "Review recorded: ${it.verdict}."
+            }.onFailure { err ->
+                _snackbar.value = "Review failed: ${err.message}"
+            }
+        }
+    }
+
+    fun approveLearningRecord(recordId: String, approve: Boolean) {
+        viewModelScope.launch {
+            orchestrator.qualityAndLearning.approveAndPromoteLearning(
+                recordId = recordId,
+                approverId = CompanySeeder.OWNER_ID,
+                approve = approve
+            ).onSuccess {
+                refreshOperationsMetrics()
+                _snackbar.value = if (approve) "Learning promoted to company memory." else "Learning candidate rejected."
+            }.onFailure { err ->
+                _snackbar.value = "Learning action failed: ${err.message}"
+            }
+        }
+    }
+
+    fun refreshOperationsMetrics() {
+        viewModelScope.launch {
+            val cid = _uiState.value.company?.id ?: CompanySeeder.DEFAULT_COMPANY_ID
+            runCatching { orchestrator.operationsMetrics.computeSnapshot(cid) }
+                .onSuccess { snap -> _uiState.update { it.copy(operationsMetrics = snap) } }
         }
     }
 

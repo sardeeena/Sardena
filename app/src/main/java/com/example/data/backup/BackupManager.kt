@@ -1,5 +1,6 @@
 package com.example.data.backup
 
+import androidx.room.withTransaction
 import com.example.data.db.*
 import org.json.JSONArray
 import org.json.JSONObject
@@ -90,10 +91,17 @@ class BackupManager(private val db: SardenaDatabase, private val fileManager: De
         val m9KnowledgeVersions = db.m9Dao().getAllKnowledgeVersions()
         val m9DeptModelPolicies = db.m9Dao().getDepartmentModelPolicies()
         val m9Limits = db.m9Dao().getAllCollaborationLimits()
+        val m10Workflows = db.m10Dao().getAllWorkflows()
+        val m10Steps = db.m10Dao().getAllSteps()
+        val m10ToolExecutions = db.m10Dao().getAllToolExecutions()
+        val m10ApprovalPolicies = db.m10Dao().getApprovalPolicies()
+        val m10Templates = db.m10Dao().getAllTemplates()
+        val m10DeliverableReviews = db.m10Dao().getAllDeliverableReviews()
+        val m10LearningRecords = db.m10Dao().getAllLearningRecords()
         var attachmentBytesTotal = 0L
 
         val root = JSONObject().apply {
-            put("schemaVersion", 7)
+            put("schemaVersion", 8)
             put("exportedAt", System.currentTimeMillis())
             put("company", JSONObject().apply {
                 put("id", company.id); put("name", company.name); put("tagline", company.tagline)
@@ -502,6 +510,131 @@ class BackupManager(private val db: SardenaDatabase, private val fileManager: De
                     })
                 }
             })
+            put("workflows", JSONArray().apply {
+                m10Workflows.forEach { w ->
+                    put(JSONObject().apply {
+                        put("id", w.id); put("companyId", w.companyId)
+                        put("projectId", w.projectId ?: JSONObject.NULL)
+                        put("templateId", w.templateId ?: JSONObject.NULL)
+                        put("title", w.title); put("objective", w.objective)
+                        put("ownerActorId", w.ownerActorId)
+                        put("leadEmployeeId", w.leadEmployeeId ?: JSONObject.NULL)
+                        put("status", w.status); put("executionMode", w.executionMode)
+                        put("priority", w.priority)
+                        put("idempotencyKey", w.idempotencyKey ?: JSONObject.NULL)
+                        put("maxRetries", w.maxRetries); put("retryCount", w.retryCount)
+                        put("timeoutMs", w.timeoutMs); put("executionOrigin", w.executionOrigin)
+                        put("failureReason", w.failureReason); put("createdAt", w.createdAt)
+                        put("startedAt", w.startedAt ?: JSONObject.NULL)
+                        put("updatedAt", w.updatedAt)
+                        put("completedAt", w.completedAt ?: JSONObject.NULL)
+                    })
+                }
+            })
+            put("workflowSteps", JSONArray().apply {
+                m10Steps.forEach { s ->
+                    put(JSONObject().apply {
+                        put("id", s.id); put("workflowId", s.workflowId); put("stepKey", s.stepKey)
+                        put("stepOrder", s.stepOrder); put("title", s.title); put("objective", s.objective)
+                        put("departmentId", s.departmentId)
+                        put("assigneeId", s.assigneeId ?: JSONObject.NULL)
+                        put("reviewerId", s.reviewerId ?: JSONObject.NULL)
+                        put("taskId", s.taskId ?: JSONObject.NULL)
+                        put("deliverableId", s.deliverableId ?: JSONObject.NULL)
+                        put("toolId", s.toolId); put("toolParamsJson", s.toolParamsJson)
+                        put("dependsOnStepKeysCsv", s.dependsOnStepKeysCsv)
+                        put("conditionExpression", s.conditionExpression)
+                        put("parallelGroup", s.parallelGroup); put("isMandatory", s.isMandatory)
+                        put("requiresApproval", s.requiresApproval)
+                        put("approvalActionType", s.approvalActionType ?: JSONObject.NULL)
+                        put("approvalId", s.approvalId ?: JSONObject.NULL)
+                        put("riskLevel", s.riskLevel); put("expectedFormat", s.expectedFormat)
+                        put("requiredPermissionsCsv", s.requiredPermissionsCsv)
+                        put("status", s.status)
+                        put("idempotencyKey", s.idempotencyKey ?: JSONObject.NULL)
+                        put("retryCount", s.retryCount); put("maxRetries", s.maxRetries)
+                        put("timeoutMs", s.timeoutMs); put("executionOrigin", s.executionOrigin)
+                        put("outputSummary", s.outputSummary); put("lastError", s.lastError)
+                        put("startedAt", s.startedAt ?: JSONObject.NULL)
+                        put("finishedAt", s.finishedAt ?: JSONObject.NULL)
+                        put("updatedAt", s.updatedAt)
+                    })
+                }
+            })
+            put("toolExecutions", JSONArray().apply {
+                m10ToolExecutions.forEach { t ->
+                    put(JSONObject().apply {
+                        put("id", t.id); put("companyId", t.companyId)
+                        put("workflowId", t.workflowId ?: JSONObject.NULL)
+                        put("stepId", t.stepId ?: JSONObject.NULL)
+                        put("taskId", t.taskId ?: JSONObject.NULL)
+                        put("toolId", t.toolId); put("agentId", t.agentId)
+                        put("riskLevel", t.riskLevel); put("executionMode", t.executionMode)
+                        put("status", t.status); put("inputHash", t.inputHash)
+                        put("inputPreview", t.inputPreview); put("outputSummary", t.outputSummary)
+                        put("errorMessage", t.errorMessage)
+                        put("approvalId", t.approvalId ?: JSONObject.NULL)
+                        put("durationMs", t.durationMs); put("retryAttempt", t.retryAttempt)
+                        put("executedAt", t.executedAt)
+                    })
+                }
+            })
+            put("approvalPolicies", JSONArray().apply {
+                m10ApprovalPolicies.forEach { p ->
+                    put(JSONObject().apply {
+                        put("id", p.id); put("companyId", p.companyId)
+                        put("actionCategory", p.actionCategory); put("riskLevel", p.riskLevel)
+                        put("requiresOwnerApproval", p.requiresOwnerApproval)
+                        put("allowedRolesCsv", p.allowedRolesCsv)
+                        put("expirationMinutes", p.expirationMinutes)
+                        put("description", p.description); put("updatedAt", p.updatedAt)
+                    })
+                }
+            })
+            put("workflowTemplates", JSONArray().apply {
+                m10Templates.forEach { tpl ->
+                    put(JSONObject().apply {
+                        put("id", tpl.id); put("companyId", tpl.companyId)
+                        put("name", tpl.name); put("category", tpl.category)
+                        put("description", tpl.description); put("stepsSpecJson", tpl.stepsSpecJson)
+                        put("isBuiltIn", tpl.isBuiltIn); put("versionNumber", tpl.versionNumber)
+                        put("updatedAt", tpl.updatedAt)
+                    })
+                }
+            })
+            put("deliverableReviews", JSONArray().apply {
+                m10DeliverableReviews.forEach { r ->
+                    put(JSONObject().apply {
+                        put("id", r.id); put("companyId", r.companyId)
+                        put("deliverableId", r.deliverableId)
+                        put("deliverableVersion", r.deliverableVersion)
+                        put("workflowId", r.workflowId ?: JSONObject.NULL)
+                        put("stepId", r.stepId ?: JSONObject.NULL)
+                        put("authorId", r.authorId); put("reviewerId", r.reviewerId)
+                        put("verdict", r.verdict); put("checksJson", r.checksJson)
+                        put("feedback", r.feedback); put("minorityOpinionsJson", r.minorityOpinionsJson)
+                        put("createdAt", r.createdAt)
+                    })
+                }
+            })
+            put("learningRecords", JSONArray().apply {
+                m10LearningRecords.forEach { lr ->
+                    put(JSONObject().apply {
+                        put("id", lr.id); put("companyId", lr.companyId)
+                        put("workflowId", lr.workflowId ?: JSONObject.NULL)
+                        put("departmentId", lr.departmentId ?: JSONObject.NULL)
+                        put("title", lr.title); put("category", lr.category)
+                        put("content", lr.content); put("ownerEmployeeId", lr.ownerEmployeeId)
+                        put("sourceRef", lr.sourceRef); put("accessLevel", lr.accessLevel)
+                        put("reviewStatus", lr.reviewStatus)
+                        put("approvedById", lr.approvedById ?: JSONObject.NULL)
+                        put("promotedMemoryId", lr.promotedMemoryId ?: JSONObject.NULL)
+                        put("versionNumber", lr.versionNumber)
+                        put("expiresAt", lr.expiresAt ?: JSONObject.NULL)
+                        put("createdAt", lr.createdAt); put("updatedAt", lr.updatedAt)
+                    })
+                }
+            })
         }
 
         val plainBytes = root.toString().toByteArray(Charsets.UTF_8)
@@ -599,7 +732,7 @@ class BackupManager(private val db: SardenaDatabase, private val fileManager: De
         }
     }
 
-    suspend fun applyRestore(preview: BackupPreview, actorName: String) {
+    suspend fun applyRestore(preview: BackupPreview, actorName: String) = db.withTransaction {
         val json = preview.rawJson
         val cObj = json.getJSONObject("company")
         val companyId = cObj.getString("id")
@@ -1272,6 +1405,184 @@ class BackupManager(private val db: SardenaDatabase, private val fileManager: De
                     )
                 )
             }
+        }
+
+        db.m10Dao().clearWorkflows()
+        json.optJSONArray("workflows")?.let { arr ->
+            db.m10Dao().upsertWorkflows((0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                WorkflowEntity(
+                    id = o.getString("id"),
+                    companyId = o.optString("companyId", companyId),
+                    projectId = o.optString("projectId").takeIf { it.isNotBlank() && !o.isNull("projectId") },
+                    templateId = o.optString("templateId").takeIf { it.isNotBlank() && !o.isNull("templateId") },
+                    title = o.optString("title"),
+                    objective = o.optString("objective"),
+                    ownerActorId = o.optString("ownerActorId", CompanySeeder.OWNER_ID),
+                    leadEmployeeId = o.optString("leadEmployeeId").takeIf { it.isNotBlank() && !o.isNull("leadEmployeeId") },
+                    status = o.optString("status", WorkflowStatus.DRAFT.name),
+                    executionMode = o.optString("executionMode", "SEQUENTIAL"),
+                    priority = o.optString("priority", "MEDIUM"),
+                    idempotencyKey = o.optString("idempotencyKey").takeIf { it.isNotBlank() && !o.isNull("idempotencyKey") },
+                    maxRetries = o.optInt("maxRetries", 2),
+                    retryCount = o.optInt("retryCount", 0),
+                    timeoutMs = o.optLong("timeoutMs", 120_000L),
+                    executionOrigin = o.optString("executionOrigin", ExecutionOrigin.NONE.name),
+                    failureReason = o.optString("failureReason"),
+                    createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                    startedAt = if (o.isNull("startedAt")) null else o.optLong("startedAt"),
+                    updatedAt = o.optLong("updatedAt", System.currentTimeMillis()),
+                    completedAt = if (o.isNull("completedAt")) null else o.optLong("completedAt")
+                )
+            })
+        }
+        db.m10Dao().clearSteps()
+        json.optJSONArray("workflowSteps")?.let { arr ->
+            db.m10Dao().upsertSteps((0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                WorkflowStepEntity(
+                    id = o.getString("id"),
+                    workflowId = o.getString("workflowId"),
+                    stepKey = o.optString("stepKey"),
+                    stepOrder = o.optInt("stepOrder", i + 1),
+                    title = o.optString("title"),
+                    objective = o.optString("objective"),
+                    departmentId = o.optString("departmentId"),
+                    assigneeId = o.optString("assigneeId").takeIf { it.isNotBlank() && !o.isNull("assigneeId") },
+                    reviewerId = o.optString("reviewerId").takeIf { it.isNotBlank() && !o.isNull("reviewerId") },
+                    taskId = o.optString("taskId").takeIf { it.isNotBlank() && !o.isNull("taskId") },
+                    deliverableId = o.optString("deliverableId").takeIf { it.isNotBlank() && !o.isNull("deliverableId") },
+                    toolId = o.optString("toolId"),
+                    toolParamsJson = o.optString("toolParamsJson", "{}"),
+                    dependsOnStepKeysCsv = o.optString("dependsOnStepKeysCsv"),
+                    conditionExpression = o.optString("conditionExpression"),
+                    parallelGroup = o.optString("parallelGroup"),
+                    isMandatory = o.optBoolean("isMandatory", true),
+                    requiresApproval = o.optBoolean("requiresApproval", false),
+                    approvalActionType = o.optString("approvalActionType").takeIf { it.isNotBlank() && !o.isNull("approvalActionType") },
+                    approvalId = o.optString("approvalId").takeIf { it.isNotBlank() && !o.isNull("approvalId") },
+                    riskLevel = o.optString("riskLevel", RiskLevel.LOW.name),
+                    expectedFormat = o.optString("expectedFormat", "MD"),
+                    requiredPermissionsCsv = o.optString("requiredPermissionsCsv"),
+                    status = o.optString("status", WorkflowStatus.DRAFT.name),
+                    idempotencyKey = o.optString("idempotencyKey").takeIf { it.isNotBlank() && !o.isNull("idempotencyKey") },
+                    retryCount = o.optInt("retryCount", 0),
+                    maxRetries = o.optInt("maxRetries", 2),
+                    timeoutMs = o.optLong("timeoutMs", 60_000L),
+                    executionOrigin = o.optString("executionOrigin", ExecutionOrigin.NONE.name),
+                    outputSummary = o.optString("outputSummary"),
+                    lastError = o.optString("lastError"),
+                    startedAt = if (o.isNull("startedAt")) null else o.optLong("startedAt"),
+                    finishedAt = if (o.isNull("finishedAt")) null else o.optLong("finishedAt"),
+                    updatedAt = o.optLong("updatedAt", System.currentTimeMillis())
+                )
+            })
+        }
+        db.m10Dao().clearToolExecutions()
+        json.optJSONArray("toolExecutions")?.let { arr ->
+            db.m10Dao().insertToolExecutions((0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                ToolExecutionEntity(
+                    id = o.getString("id"),
+                    companyId = o.optString("companyId", companyId),
+                    workflowId = o.optString("workflowId").takeIf { it.isNotBlank() && !o.isNull("workflowId") },
+                    stepId = o.optString("stepId").takeIf { it.isNotBlank() && !o.isNull("stepId") },
+                    taskId = o.optString("taskId").takeIf { it.isNotBlank() && !o.isNull("taskId") },
+                    toolId = o.optString("toolId"),
+                    agentId = o.optString("agentId"),
+                    riskLevel = o.optString("riskLevel", RiskLevel.LOW.name),
+                    executionMode = o.optString("executionMode", "LOCAL_DETERMINISTIC"),
+                    status = o.optString("status", ToolExecutionStatus.SUCCESS.name),
+                    inputHash = o.optString("inputHash"),
+                    inputPreview = o.optString("inputPreview"),
+                    outputSummary = o.optString("outputSummary"),
+                    errorMessage = o.optString("errorMessage"),
+                    approvalId = o.optString("approvalId").takeIf { it.isNotBlank() && !o.isNull("approvalId") },
+                    durationMs = o.optLong("durationMs", 0L),
+                    retryAttempt = o.optInt("retryAttempt", 0),
+                    executedAt = o.optLong("executedAt", System.currentTimeMillis())
+                )
+            })
+        }
+        db.m10Dao().clearApprovalPolicies()
+        json.optJSONArray("approvalPolicies")?.let { arr ->
+            db.m10Dao().upsertApprovalPolicies((0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                ApprovalPolicyEntity(
+                    id = o.getString("id"),
+                    companyId = o.optString("companyId", companyId),
+                    actionCategory = o.optString("actionCategory"),
+                    riskLevel = o.optString("riskLevel", RiskLevel.MEDIUM.name),
+                    requiresOwnerApproval = o.optBoolean("requiresOwnerApproval", false),
+                    allowedRolesCsv = o.optString("allowedRolesCsv"),
+                    expirationMinutes = o.optInt("expirationMinutes", 1440),
+                    description = o.optString("description"),
+                    updatedAt = o.optLong("updatedAt", System.currentTimeMillis())
+                )
+            })
+        }
+        db.m10Dao().clearTemplates()
+        json.optJSONArray("workflowTemplates")?.let { arr ->
+            db.m10Dao().upsertTemplates((0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                WorkflowTemplateEntity(
+                    id = o.getString("id"),
+                    companyId = o.optString("companyId", companyId),
+                    name = o.optString("name"),
+                    category = o.optString("category", "CUSTOM"),
+                    description = o.optString("description"),
+                    stepsSpecJson = o.optString("stepsSpecJson", "[]"),
+                    isBuiltIn = o.optBoolean("isBuiltIn", false),
+                    versionNumber = o.optInt("versionNumber", 1),
+                    updatedAt = o.optLong("updatedAt", System.currentTimeMillis())
+                )
+            })
+        }
+        db.m10Dao().clearDeliverableReviews()
+        json.optJSONArray("deliverableReviews")?.let { arr ->
+            db.m10Dao().insertDeliverableReviews((0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                DeliverableReviewEntity(
+                    id = o.getString("id"),
+                    companyId = o.optString("companyId", companyId),
+                    deliverableId = o.optString("deliverableId"),
+                    deliverableVersion = o.optInt("deliverableVersion", 1),
+                    workflowId = o.optString("workflowId").takeIf { it.isNotBlank() && !o.isNull("workflowId") },
+                    stepId = o.optString("stepId").takeIf { it.isNotBlank() && !o.isNull("stepId") },
+                    authorId = o.optString("authorId"),
+                    reviewerId = o.optString("reviewerId"),
+                    verdict = o.optString("verdict", ReviewVerdict.APPROVED.name),
+                    checksJson = o.optString("checksJson", "{}"),
+                    feedback = o.optString("feedback"),
+                    minorityOpinionsJson = o.optString("minorityOpinionsJson", "[]"),
+                    createdAt = o.optLong("createdAt", System.currentTimeMillis())
+                )
+            })
+        }
+        db.m10Dao().clearLearningRecords()
+        json.optJSONArray("learningRecords")?.let { arr ->
+            db.m10Dao().upsertLearningRecords((0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                LearningRecordEntity(
+                    id = o.getString("id"),
+                    companyId = o.optString("companyId", companyId),
+                    workflowId = o.optString("workflowId").takeIf { it.isNotBlank() && !o.isNull("workflowId") },
+                    departmentId = o.optString("departmentId").takeIf { it.isNotBlank() && !o.isNull("departmentId") },
+                    title = o.optString("title"),
+                    category = o.optString("category", "LESSON_LEARNED"),
+                    content = o.optString("content"),
+                    ownerEmployeeId = o.optString("ownerEmployeeId"),
+                    sourceRef = o.optString("sourceRef"),
+                    accessLevel = o.optString("accessLevel", "COMPANY"),
+                    reviewStatus = o.optString("reviewStatus", "PENDING_REVIEW"),
+                    approvedById = o.optString("approvedById").takeIf { it.isNotBlank() && !o.isNull("approvedById") },
+                    promotedMemoryId = o.optString("promotedMemoryId").takeIf { it.isNotBlank() && !o.isNull("promotedMemoryId") },
+                    versionNumber = o.optInt("versionNumber", 1),
+                    expiresAt = if (o.isNull("expiresAt")) null else o.optLong("expiresAt"),
+                    createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                    updatedAt = o.optLong("updatedAt", System.currentTimeMillis())
+                )
+            })
         }
 
         db.governanceDao().insertAuditLog(

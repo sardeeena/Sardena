@@ -121,6 +121,10 @@ class SardenaApplication : Application() {
             runCatching {
                 orchestrator.syncConfiguredConcurrency()
                 orchestrator.recoverInterruptedWork()
+                database.companyDao().getPrimaryCompany()?.let { company ->
+                    orchestrator.approvalPolicyEngine.ensureDefaultPolicies(company.id)
+                    orchestrator.workflowTemplates.ensureDefaultTemplates(company.id)
+                }
                 workScheduler.enqueueRecovery()
                 database.governanceDao().getAutomations().forEach { auto ->
                     if (auto.isEnabled) workScheduler.scheduleAutomation(auto)

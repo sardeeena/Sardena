@@ -46,6 +46,14 @@ fun OwnerOfficeScreen(
     onUpdateCollaborationLimits: (Int, Int, Float) -> Unit = { _, _, _ -> },
     onToggleDepartmentPause: (DepartmentEntity) -> Unit = {},
     onOpenMessages: () -> Unit = {},
+    onCreateWorkflowFromTemplate: (String, String) -> Unit = { _, _ -> },
+    onRunWorkflow: (String) -> Unit = {},
+    onPauseWorkflow: (String) -> Unit = {},
+    onResumeWorkflow: (String) -> Unit = {},
+    onCancelWorkflow: (String) -> Unit = {},
+    onRetryWorkflow: (String) -> Unit = {},
+    onApproveLearning: (String, Boolean) -> Unit = { _, _ -> },
+    onRefreshOperationsMetrics: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val ext = SardenaTheme.extended
@@ -511,6 +519,19 @@ fun OwnerOfficeScreen(
                 }
             }
         }
+
+        // M10 Autonomous Operations Center
+        operationsCenterSection(
+            state = state,
+            onCreateFromTemplate = onCreateWorkflowFromTemplate,
+            onRunWorkflow = onRunWorkflow,
+            onPauseWorkflow = onPauseWorkflow,
+            onResumeWorkflow = onResumeWorkflow,
+            onCancelWorkflow = onCancelWorkflow,
+            onRetryWorkflow = onRetryWorkflow,
+            onApproveLearning = onApproveLearning,
+            onRefreshMetrics = onRefreshOperationsMetrics
+        )
 
         item {
             OutlinedButton(onClick = onLockSession, modifier = Modifier.fillMaxWidth().height(48.dp)) {

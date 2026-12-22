@@ -52,9 +52,16 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         DiscussionContributionEntity::class,
         KnowledgeVersionEntity::class,
         DepartmentModelPolicyEntity::class,
-        CollaborationLimitsEntity::class
+        CollaborationLimitsEntity::class,
+        WorkflowEntity::class,
+        WorkflowStepEntity::class,
+        ToolExecutionEntity::class,
+        ApprovalPolicyEntity::class,
+        WorkflowTemplateEntity::class,
+        DeliverableReviewEntity::class,
+        LearningRecordEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class SardenaDatabase : RoomDatabase() {
@@ -71,6 +78,7 @@ abstract class SardenaDatabase : RoomDatabase() {
     abstract fun governanceDao(): GovernanceDao
     abstract fun ceoDao(): CeoDao
     abstract fun m9Dao(): M9CollaborationDao
+    abstract fun m10Dao(): M10OperationsDao
 
     companion object {
         @Volatile
@@ -539,6 +547,202 @@ abstract class SardenaDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Forward-only non-destructive M10 migration (v6 -> v7).
+         * Adds persistent workflows, workflow steps, tool execution audit records,
+         * risk-based approval policies, customizable workflow templates,
+         * independent deliverable reviews, and gated organizational learning records.
+         */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS workflows (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        companyId TEXT NOT NULL,
+                        projectId TEXT,
+                        templateId TEXT,
+                        title TEXT NOT NULL,
+                        objective TEXT NOT NULL,
+                        ownerActorId TEXT NOT NULL DEFAULT 'owner-human-primary',
+                        leadEmployeeId TEXT,
+                        status TEXT NOT NULL DEFAULT 'DRAFT',
+                        executionMode TEXT NOT NULL DEFAULT 'SEQUENTIAL',
+                        priority TEXT NOT NULL DEFAULT 'MEDIUM',
+                        idempotencyKey TEXT,
+                        maxRetries INTEGER NOT NULL DEFAULT 2,
+                        retryCount INTEGER NOT NULL DEFAULT 0,
+                        timeoutMs INTEGER NOT NULL DEFAULT 120000,
+                        executionOrigin TEXT NOT NULL DEFAULT 'NONE',
+                        failureReason TEXT NOT NULL DEFAULT '',
+                        createdAt INTEGER NOT NULL,
+                        startedAt INTEGER,
+                        updatedAt INTEGER NOT NULL,
+                        completedAt INTEGER
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_workflows_companyId ON workflows(companyId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_workflows_projectId ON workflows(projectId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_workflows_status ON workflows(status)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_workflows_templateId ON workflows(templateId)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_workflows_idempotencyKey ON workflows(idempotencyKey)")
+
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS workflow_steps (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        workflowId TEXT NOT NULL,
+                        stepKey TEXT NOT NULL,
+                        stepOrder INTEGER NOT NULL,
+                        title TEXT NOT NULL,
+                        objective TEXT NOT NULL,
+                        departmentId TEXT NOT NULL,
+                        assigneeId TEXT,
+                        reviewerId TEXT,
+                        taskId TEXT,
+                        deliverableId TEXT,
+                        toolId TEXT NOT NULL DEFAULT '',
+                        toolParamsJson TEXT NOT NULL DEFAULT '{}',
+                        dependsOnStepKeysCsv TEXT NOT NULL DEFAULT '',
+                        conditionExpression TEXT NOT NULL DEFAULT '',
+                        parallelGroup TEXT NOT NULL DEFAULT '',
+                        isMandatory INTEGER NOT NULL DEFAULT 1,
+                        requiresApproval INTEGER NOT NULL DEFAULT 0,
+                        approvalActionType TEXT,
+                        approvalId TEXT,
+                        riskLevel TEXT NOT NULL DEFAULT 'LOW',
+                        expectedFormat TEXT NOT NULL DEFAULT 'MD',
+                        requiredPermissionsCsv TEXT NOT NULL DEFAULT '',
+                        status TEXT NOT NULL DEFAULT 'DRAFT',
+                        idempotencyKey TEXT,
+                        retryCount INTEGER NOT NULL DEFAULT 0,
+                        maxRetries INTEGER NOT NULL DEFAULT 2,
+                        timeoutMs INTEGER NOT NULL DEFAULT 60000,
+                        executionOrigin TEXT NOT NULL DEFAULT 'NONE',
+                        outputSummary TEXT NOT NULL DEFAULT '',
+                        lastError TEXT NOT NULL DEFAULT '',
+                        startedAt INTEGER,
+                        finishedAt INTEGER,
+                        updatedAt INTEGER NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_workflow_steps_workflowId ON workflow_steps(workflowId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_workflow_steps_taskId ON workflow_steps(taskId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_workflow_steps_departmentId ON workflow_steps(departmentId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_workflow_steps_assigneeId ON workflow_steps(assigneeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_workflow_steps_status ON workflow_steps(status)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_workflow_steps_idempotencyKey ON workflow_steps(idempotencyKey)")
+
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS tool_executions (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        companyId TEXT NOT NULL,
+                        workflowId TEXT,
+                        stepId TEXT,
+                        taskId TEXT,
+                        toolId TEXT NOT NULL,
+                        agentId TEXT NOT NULL,
+                        riskLevel TEXT NOT NULL DEFAULT 'LOW',
+                        executionMode TEXT NOT NULL DEFAULT 'LOCAL_DETERMINISTIC',
+                        status TEXT NOT NULL DEFAULT 'SUCCESS',
+                        inputHash TEXT NOT NULL DEFAULT '',
+                        inputPreview TEXT NOT NULL DEFAULT '',
+                        outputSummary TEXT NOT NULL DEFAULT '',
+                        errorMessage TEXT NOT NULL DEFAULT '',
+                        approvalId TEXT,
+                        durationMs INTEGER NOT NULL DEFAULT 0,
+                        retryAttempt INTEGER NOT NULL DEFAULT 0,
+                        executedAt INTEGER NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_tool_executions_companyId ON tool_executions(companyId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_tool_executions_workflowId ON tool_executions(workflowId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_tool_executions_stepId ON tool_executions(stepId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_tool_executions_toolId ON tool_executions(toolId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_tool_executions_agentId ON tool_executions(agentId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_tool_executions_status ON tool_executions(status)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_tool_executions_executedAt ON tool_executions(executedAt)")
+
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS approval_policies (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        companyId TEXT NOT NULL,
+                        actionCategory TEXT NOT NULL,
+                        riskLevel TEXT NOT NULL DEFAULT 'MEDIUM',
+                        requiresOwnerApproval INTEGER NOT NULL DEFAULT 0,
+                        allowedRolesCsv TEXT NOT NULL DEFAULT 'OWNER,C_LEVEL,DIRECTOR,MANAGER,SENIOR,SPECIALIST',
+                        expirationMinutes INTEGER NOT NULL DEFAULT 1440,
+                        description TEXT NOT NULL DEFAULT '',
+                        updatedAt INTEGER NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_approval_policies_companyId ON approval_policies(companyId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_approval_policies_actionCategory ON approval_policies(actionCategory)")
+
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS workflow_templates (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        companyId TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        description TEXT NOT NULL,
+                        stepsSpecJson TEXT NOT NULL,
+                        isBuiltIn INTEGER NOT NULL DEFAULT 0,
+                        versionNumber INTEGER NOT NULL DEFAULT 1,
+                        updatedAt INTEGER NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_workflow_templates_companyId ON workflow_templates(companyId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_workflow_templates_category ON workflow_templates(category)")
+
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS deliverable_reviews (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        companyId TEXT NOT NULL,
+                        deliverableId TEXT NOT NULL,
+                        deliverableVersion INTEGER NOT NULL DEFAULT 1,
+                        workflowId TEXT,
+                        stepId TEXT,
+                        authorId TEXT NOT NULL,
+                        reviewerId TEXT NOT NULL,
+                        verdict TEXT NOT NULL,
+                        checksJson TEXT NOT NULL DEFAULT '{}',
+                        feedback TEXT NOT NULL DEFAULT '',
+                        minorityOpinionsJson TEXT NOT NULL DEFAULT '[]',
+                        createdAt INTEGER NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_deliverable_reviews_deliverableId ON deliverable_reviews(deliverableId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_deliverable_reviews_workflowId ON deliverable_reviews(workflowId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_deliverable_reviews_reviewerId ON deliverable_reviews(reviewerId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_deliverable_reviews_verdict ON deliverable_reviews(verdict)")
+
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS learning_records (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        companyId TEXT NOT NULL,
+                        workflowId TEXT,
+                        departmentId TEXT,
+                        title TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        content TEXT NOT NULL,
+                        ownerEmployeeId TEXT NOT NULL,
+                        sourceRef TEXT NOT NULL DEFAULT '',
+                        accessLevel TEXT NOT NULL DEFAULT 'COMPANY',
+                        reviewStatus TEXT NOT NULL DEFAULT 'PENDING_REVIEW',
+                        approvedById TEXT,
+                        promotedMemoryId TEXT,
+                        versionNumber INTEGER NOT NULL DEFAULT 1,
+                        expiresAt INTEGER,
+                        createdAt INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_learning_records_companyId ON learning_records(companyId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_learning_records_departmentId ON learning_records(departmentId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_learning_records_reviewStatus ON learning_records(reviewStatus)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_learning_records_workflowId ON learning_records(workflowId)")
+            }
+        }
+
         fun getInstance(context: Context): SardenaDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -546,7 +750,7 @@ abstract class SardenaDatabase : RoomDatabase() {
                     SardenaDatabase::class.java,
                     "sardena_ops.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .build()
                     .also { INSTANCE = it }
             }

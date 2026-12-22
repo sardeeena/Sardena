@@ -411,7 +411,15 @@ fun SardenaApp(viewModel: SardenaViewModel, initialConversationId: String? = nul
                         onDissolveTeam = viewModel::dissolveTeam,
                         onUpdateCollaborationLimits = viewModel::updateCollaborationLimits,
                         onToggleDepartmentPause = viewModel::toggleDepartmentPause,
-                        onOpenMessages = { currentRoute = "messages" }
+                        onOpenMessages = { currentRoute = "messages" },
+                        onCreateWorkflowFromTemplate = { tplId, title -> viewModel.createWorkflowFromTemplate(tplId, title) },
+                        onRunWorkflow = viewModel::runWorkflow,
+                        onPauseWorkflow = viewModel::pauseWorkflow,
+                        onResumeWorkflow = viewModel::resumeWorkflow,
+                        onCancelWorkflow = viewModel::cancelWorkflow,
+                        onRetryWorkflow = viewModel::retryWorkflow,
+                        onApproveLearning = viewModel::approveLearningRecord,
+                        onRefreshOperationsMetrics = viewModel::refreshOperationsMetrics
                     )
                     "ceo" -> CeoCommandScreen(
                         state = state,

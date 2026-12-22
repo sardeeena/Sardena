@@ -116,7 +116,44 @@ class RecoveryWorker(
         runnable.filter { it.status == TaskStatus.QUEUED.name }.forEach { task ->
             app.workScheduler.enqueueTask(task.id)
         }
+        app.database.m10Dao().getAllWorkflows()
+            .filter { it.status == com.example.data.db.WorkflowStatus.READY.name }
+            .forEach { wf -> app.workScheduler.enqueueWorkflow(wf.id) }
         return Result.success()
+    }
+}
+
+/**
+ * Idempotent WorkManager worker executing a single M10 workflow safely under
+ * Emergency Stop, retries, and app restarts.
+ */
+class WorkflowExecutionWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params) {
+
+    companion object {
+        const val KEY_WORKFLOW_ID = "workflow_id"
+    }
+
+    override suspend fun doWork(): Result {
+        val workflowId = inputData.getString(KEY_WORKFLOW_ID)?.takeIf { it.isNotBlank() }
+            ?: return Result.failure()
+        val app = applicationContext as? SardenaApplication ?: return Result.failure()
+        val company = app.database.companyDao().getPrimaryCompany() ?: return Result.success()
+        if (company.isPaused) return Result.success()
+
+        return try {
+            val outcome = app.orchestrator.workflowEngine.executeWorkflow(workflowId)
+            when (outcome.finalStatus) {
+                com.example.data.db.WorkflowStatus.FAILED -> Result.failure()
+                else -> Result.success()
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            Result.retry()
+        }
     }
 }
 

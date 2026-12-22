@@ -179,7 +179,7 @@ class M9MigrationAndBackupTest {
             val inspected = backupManager.inspectAndDecrypt(archiveBytes, "strongpass123")
             assertTrue("Expected RestoreResult.Success, got $inspected", inspected is RestoreResult.Success)
             val preview = (inspected as RestoreResult.Success).preview
-            assertEquals(7, preview.schemaVersion)
+            assertEquals(8, preview.schemaVersion)
 
             // Restore into a fresh empty DB
             val targetDb = Room.inMemoryDatabaseBuilder(context, SardenaDatabase::class.java)

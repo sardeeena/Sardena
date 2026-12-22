@@ -19,6 +19,7 @@ import com.example.engine.godot.OfficeStateMapper
 import com.example.engine.godot.OfficeWorldSnapshot
 import com.example.engine.memory.OrganizationalKnowledgeService
 import com.example.engine.memory.ScopedContextBuilder
+import com.example.engine.operations.*
 import com.example.engine.work.NoOpWorkScheduler
 import com.example.engine.work.WorkScheduler
 import kotlinx.coroutines.*
@@ -83,6 +84,22 @@ class OrchestrationEngine(
     val knowledgeService = OrganizationalKnowledgeService(db, godotSyncManager)
     val discussionEngine = MultiAgentDiscussionEngine(db, modelRouter, contextBuilder, agentCommEngine, godotSyncManager)
     val managementIntelligence = ManagementIntelligenceEngine(db, workforceManager, knowledgeService, godotSyncManager)
+    // M10 autonomous operations, workflow execution, tools, QA & metrics engines
+    val approvalPolicyEngine = ApprovalPolicyEngine(db)
+    val toolRegistry = ToolRegistryAndExecutor(db, approvalPolicyEngine, files, knowledgeService, agentCommEngine)
+    val workflowTemplates = WorkflowTemplates(db)
+    val workflowEngine = AutonomousWorkflowEngine(
+        db = db,
+        modelRouter = modelRouter,
+        toolExecutor = toolRegistry,
+        approvalPolicyEngine = approvalPolicyEngine,
+        workforceManager = workforceManager,
+        workflowTemplates = workflowTemplates,
+        communicationEngine = agentCommEngine,
+        godotSyncManager = godotSyncManager
+    )
+    val qualityAndLearning = QualityAndLearningService(db, knowledgeService, godotSyncManager)
+    val operationsMetrics = OperationsMetricsService(db)
 
     /**
      * Stops all engine-owned background work and waits for it to finish before the
@@ -222,6 +239,8 @@ class OrchestrationEngine(
                 db.employeeDao().suspendActiveExecutionStates()
             }
         }
+        val wfRecovered = runCatching { workflowEngine.recoverInterruptedWorkflows(now) }.getOrDefault(0)
+        recovered += wfRecovered
         if (recovered > 0) {
             _lastStatusBanner.value = "Recovered $recovered interrupted task(s) safely"
         }

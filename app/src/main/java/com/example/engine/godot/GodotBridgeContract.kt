@@ -23,6 +23,7 @@ object GodotBridgeProtocol {
         "SELECT_EMPLOYEE",
         "SELECT_DEPARTMENT",
         "SELECT_MEETING",
+        "SELECT_WORKFLOW",
         "REQUEST_RESYNC",
         "CAMERA_CHANGED",
         "RENDER_ERROR"
@@ -75,6 +76,16 @@ enum class OfficeEventType {
     AGENT_BLOCKED,
     AGENT_ASSISTANCE_REQUESTED,
     KNOWLEDGE_SHARED,
+    // M10 autonomous operations & workflow events
+    WORKFLOW_CREATED,
+    WORKFLOW_STARTED,
+    WORKFLOW_STEP_COMPLETED,
+    WORKFLOW_PAUSED,
+    WORKFLOW_BLOCKED,
+    WORKFLOW_COMPLETED,
+    WORKFLOW_FAILED,
+    TOOL_EXECUTED,
+    DELIVERABLE_REVIEWED,
     UNKNOWN;
 
     companion object {
@@ -191,6 +202,7 @@ sealed class GodotInboundAction {
     data class SelectEmployee(val employeeId: String) : GodotInboundAction()
     data class SelectDepartment(val departmentId: String) : GodotInboundAction()
     data class SelectMeeting(val meetingId: String) : GodotInboundAction()
+    data class SelectWorkflow(val workflowId: String) : GodotInboundAction()
     data class RequestResync(val reason: String) : GodotInboundAction()
     data class CameraChanged(val yawDeg: Float, val zoom: Float, val focusZone: String?) : GodotInboundAction()
     data class RenderError(val message: String) : GodotInboundAction()
@@ -215,6 +227,10 @@ sealed class GodotInboundAction {
                 "SELECT_MEETING" -> {
                     val id = obj.optString("meetingId")
                     if (id.isBlank()) Rejected(action, "Missing meetingId") else SelectMeeting(id)
+                }
+                "SELECT_WORKFLOW" -> {
+                    val id = obj.optString("workflowId")
+                    if (id.isBlank()) Rejected(action, "Missing workflowId") else SelectWorkflow(id)
                 }
                 "REQUEST_RESYNC" -> RequestResync(obj.optString("reason", "godot_request"))
                 "CAMERA_CHANGED" -> CameraChanged(

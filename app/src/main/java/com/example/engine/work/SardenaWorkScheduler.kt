@@ -20,10 +20,12 @@ import java.util.concurrent.TimeUnit
  */
 interface WorkScheduler {
     fun enqueueTask(taskId: String, delaySeconds: Long = 0L, requireNetwork: Boolean = false)
+    fun enqueueWorkflow(workflowId: String, delaySeconds: Long = 0L) = Unit
     fun enqueueRecovery()
     fun scheduleAutomation(automation: AutomationEntity)
     fun cancelAutomation(automationId: String)
     fun cancelTask(taskId: String)
+    fun cancelWorkflow(workflowId: String) = Unit
     fun cancelAllTaskWork()
 }
 
@@ -31,11 +33,13 @@ class SardenaWorkScheduler(private val context: Context) : WorkScheduler {
 
     companion object {
         const val TAG_TASK_WORK = "sardena_task_work"
+        const val TAG_WORKFLOW_WORK = "sardena_workflow_work"
         const val TAG_AUTOMATION_WORK = "sardena_automation_work"
         const val TAG_RECOVERY_WORK = "sardena_recovery_work"
         const val UNIQUE_RECOVERY = "sardena_recovery_startup"
 
         fun uniqueTaskName(taskId: String): String = "sardena_task_$taskId"
+        fun uniqueWorkflowName(workflowId: String): String = "sardena_workflow_$workflowId"
         fun uniqueAutomationName(automationId: String): String = "sardena_automation_$automationId"
     }
 
@@ -62,6 +66,21 @@ class SardenaWorkScheduler(private val context: Context) : WorkScheduler {
 
         // KEEP ensures duplicate concurrent enqueue requests never spawn duplicate workers
         wm.enqueueUniqueWork(uniqueTaskName(taskId), ExistingWorkPolicy.KEEP, req)
+    }
+
+    override fun enqueueWorkflow(workflowId: String, delaySeconds: Long) {
+        val wm = workManager() ?: return
+        val data = workDataOf(WorkflowExecutionWorker.KEY_WORKFLOW_ID to workflowId)
+        val req = OneTimeWorkRequestBuilder<WorkflowExecutionWorker>()
+            .setInputData(data)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
+            .addTag(TAG_WORKFLOW_WORK)
+            .addTag(uniqueWorkflowName(workflowId))
+            .apply {
+                if (delaySeconds > 0L) setInitialDelay(delaySeconds, TimeUnit.SECONDS)
+            }
+            .build()
+        wm.enqueueUniqueWork(uniqueWorkflowName(workflowId), ExistingWorkPolicy.KEEP, req)
     }
 
     override fun enqueueRecovery() {
@@ -99,20 +118,30 @@ class SardenaWorkScheduler(private val context: Context) : WorkScheduler {
         workManager()?.cancelUniqueWork(uniqueTaskName(taskId))
     }
 
+    override fun cancelWorkflow(workflowId: String) {
+        workManager()?.cancelUniqueWork(uniqueWorkflowName(workflowId))
+    }
+
     override fun cancelAllTaskWork() {
         val wm = workManager() ?: return
         wm.cancelAllWorkByTag(TAG_TASK_WORK)
+        wm.cancelAllWorkByTag(TAG_WORKFLOW_WORK)
         wm.cancelAllWorkByTag(TAG_AUTOMATION_WORK)
     }
 }
 
 class NoOpWorkScheduler : WorkScheduler {
     val enqueuedTasks = mutableListOf<String>()
+    val enqueuedWorkflows = mutableListOf<String>()
     var recoveryEnqueuedCount = 0
     var cancelledAllCount = 0
 
     override fun enqueueTask(taskId: String, delaySeconds: Long, requireNetwork: Boolean) {
         enqueuedTasks.add(taskId)
+    }
+
+    override fun enqueueWorkflow(workflowId: String, delaySeconds: Long) {
+        enqueuedWorkflows.add(workflowId)
     }
 
     override fun enqueueRecovery() {
@@ -125,8 +154,13 @@ class NoOpWorkScheduler : WorkScheduler {
         enqueuedTasks.remove(taskId)
     }
 
+    override fun cancelWorkflow(workflowId: String) {
+        enqueuedWorkflows.remove(workflowId)
+    }
+
     override fun cancelAllTaskWork() {
         cancelledAllCount++
         enqueuedTasks.clear()
+        enqueuedWorkflows.clear()
     }
 }

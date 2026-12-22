@@ -892,3 +892,243 @@ data class CollaborationLimitsEntity(
     val updatedAt: Long = System.currentTimeMillis()
 )
 
+// ==================== M10 Autonomous Operations & Workflow Entities ====================
+
+enum class WorkflowStatus {
+    DRAFT,
+    READY,
+    RUNNING,
+    WAITING,
+    PAUSED,
+    BLOCKED,
+    REVIEW,
+    COMPLETED,
+    FAILED,
+    CANCELLED;
+
+    companion object {
+        fun fromRaw(raw: String): WorkflowStatus =
+            entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) } ?: DRAFT
+    }
+}
+
+enum class ToolExecutionStatus {
+    SUCCESS,
+    FAILED,
+    DENIED,
+    NEEDS_APPROVAL,
+    TIMEOUT,
+    CANCELLED
+}
+
+enum class RiskLevel {
+    LOW,
+    MEDIUM,
+    HIGH,
+    CRITICAL;
+
+    companion object {
+        fun fromRaw(raw: String): RiskLevel =
+            entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) } ?: MEDIUM
+    }
+}
+
+enum class ReviewVerdict {
+    APPROVED,
+    REVISION_REQUIRED,
+    REJECTED,
+    ESCALATED
+}
+
+@Entity(
+    tableName = "workflows",
+    indices = [
+        Index("companyId"),
+        Index("projectId"),
+        Index("status"),
+        Index("templateId"),
+        Index(value = ["idempotencyKey"], unique = true)
+    ]
+)
+data class WorkflowEntity(
+    @PrimaryKey val id: String,
+    val companyId: String,
+    val projectId: String? = null,
+    val templateId: String? = null,
+    val title: String,
+    val objective: String,
+    val ownerActorId: String = CompanySeeder.OWNER_ID,
+    val leadEmployeeId: String? = null,
+    val status: String = WorkflowStatus.DRAFT.name,
+    val executionMode: String = "SEQUENTIAL", // SEQUENTIAL, PARALLEL, MIXED
+    val priority: String = "MEDIUM",
+    val idempotencyKey: String? = null,
+    val maxRetries: Int = 2,
+    val retryCount: Int = 0,
+    val timeoutMs: Long = 120_000L,
+    val executionOrigin: String = ExecutionOrigin.NONE.name,
+    val failureReason: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val startedAt: Long? = null,
+    val updatedAt: Long = System.currentTimeMillis(),
+    val completedAt: Long? = null
+)
+
+@Entity(
+    tableName = "workflow_steps",
+    indices = [
+        Index("workflowId"),
+        Index("taskId"),
+        Index("departmentId"),
+        Index("assigneeId"),
+        Index("status"),
+        Index(value = ["idempotencyKey"], unique = true)
+    ]
+)
+data class WorkflowStepEntity(
+    @PrimaryKey val id: String,
+    val workflowId: String,
+    val stepKey: String,
+    val stepOrder: Int,
+    val title: String,
+    val objective: String,
+    val departmentId: String,
+    val assigneeId: String? = null,
+    val reviewerId: String? = null,
+    val taskId: String? = null,
+    val deliverableId: String? = null,
+    val toolId: String = "",
+    val toolParamsJson: String = "{}",
+    val dependsOnStepKeysCsv: String = "",
+    val conditionExpression: String = "", // e.g., "ALWAYS", "STEP_PASSED:key", "HAS_DELIVERABLE:key"
+    val parallelGroup: String = "",
+    val isMandatory: Boolean = true,
+    val requiresApproval: Boolean = false,
+    val approvalActionType: String? = null,
+    val approvalId: String? = null,
+    val riskLevel: String = RiskLevel.LOW.name,
+    val expectedFormat: String = "MD",
+    val requiredPermissionsCsv: String = "",
+    val status: String = WorkflowStatus.DRAFT.name,
+    val idempotencyKey: String? = null,
+    val retryCount: Int = 0,
+    val maxRetries: Int = 2,
+    val timeoutMs: Long = 60_000L,
+    val executionOrigin: String = ExecutionOrigin.NONE.name,
+    val outputSummary: String = "",
+    val lastError: String = "",
+    val startedAt: Long? = null,
+    val finishedAt: Long? = null,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "tool_executions",
+    indices = [
+        Index("companyId"),
+        Index("workflowId"),
+        Index("stepId"),
+        Index("toolId"),
+        Index("agentId"),
+        Index("status"),
+        Index("executedAt")
+    ]
+)
+data class ToolExecutionEntity(
+    @PrimaryKey val id: String,
+    val companyId: String,
+    val workflowId: String? = null,
+    val stepId: String? = null,
+    val taskId: String? = null,
+    val toolId: String,
+    val agentId: String,
+    val riskLevel: String = RiskLevel.LOW.name,
+    val executionMode: String = "LOCAL_DETERMINISTIC", // LOCAL_DETERMINISTIC, LOCAL_FILE, REMOTE_PROVIDER
+    val status: String = ToolExecutionStatus.SUCCESS.name,
+    val inputHash: String = "",
+    val inputPreview: String = "",
+    val outputSummary: String = "",
+    val errorMessage: String = "",
+    val approvalId: String? = null,
+    val durationMs: Long = 0L,
+    val retryAttempt: Int = 0,
+    val executedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "approval_policies",
+    indices = [Index("companyId"), Index("actionCategory")]
+)
+data class ApprovalPolicyEntity(
+    @PrimaryKey val id: String,
+    val companyId: String,
+    val actionCategory: String, // READ_INTERNAL, CREATE_INTERNAL_DOC, MODIFY_RECORD, EXTERNAL_COMM, FINANCIAL_TX, DELETE_RECORD, SECURITY_CHANGE, ADMIN_CHANGE
+    val riskLevel: String = RiskLevel.MEDIUM.name,
+    val requiresOwnerApproval: Boolean = false,
+    val allowedRolesCsv: String = "OWNER,C_LEVEL,DIRECTOR,MANAGER,SENIOR,SPECIALIST",
+    val expirationMinutes: Int = 1440,
+    val description: String = "",
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "workflow_templates",
+    indices = [Index("companyId"), Index("category")]
+)
+data class WorkflowTemplateEntity(
+    @PrimaryKey val id: String,
+    val companyId: String,
+    val name: String,
+    val category: String, // MARKETING_CAMPAIGN, CUSTOMER_ONBOARDING, FINANCIAL_REPORTING, CUSTOM
+    val description: String,
+    val stepsSpecJson: String, // JSON array of customizable step blueprints (no fabricated business data)
+    val isBuiltIn: Boolean = false,
+    val versionNumber: Int = 1,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "deliverable_reviews",
+    indices = [Index("deliverableId"), Index("workflowId"), Index("reviewerId"), Index("verdict")]
+)
+data class DeliverableReviewEntity(
+    @PrimaryKey val id: String,
+    val companyId: String,
+    val deliverableId: String,
+    val deliverableVersion: Int = 1,
+    val workflowId: String? = null,
+    val stepId: String? = null,
+    val authorId: String,
+    val reviewerId: String,
+    val verdict: String, // APPROVED, REVISION_REQUIRED, REJECTED, ESCALATED
+    val checksJson: String = "{}", // completeness, accuracy, consistency, formatting, sources, requirements, security
+    val feedback: String = "",
+    val minorityOpinionsJson: String = "[]",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "learning_records",
+    indices = [Index("companyId"), Index("departmentId"), Index("reviewStatus"), Index("workflowId")]
+)
+data class LearningRecordEntity(
+    @PrimaryKey val id: String,
+    val companyId: String,
+    val workflowId: String? = null,
+    val departmentId: String? = null,
+    val title: String,
+    val category: String, // WORKFLOW_OUTCOME, PROCEDURE, VERIFIED_FINDING, LESSON_LEARNED, OPERATIONAL_ISSUE, TEMPLATE
+    val content: String,
+    val ownerEmployeeId: String,
+    val sourceRef: String = "",
+    val accessLevel: String = "COMPANY", // OWNER_ONLY, EXECUTIVE, DEPARTMENT, COMPANY
+    val reviewStatus: String = "PENDING_REVIEW", // PENDING_REVIEW, APPROVED, REJECTED
+    val approvedById: String? = null,
+    val promotedMemoryId: String? = null,
+    val versionNumber: Int = 1,
+    val expiresAt: Long? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+
