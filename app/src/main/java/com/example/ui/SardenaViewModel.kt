@@ -16,6 +16,7 @@ import com.example.engine.godot.OfficeEventType
 import com.example.engine.godot.OfficeStateMapper
 import com.example.engine.communication.ConversationMembershipManager
 import com.example.engine.godot.OfficeWorldSnapshot
+import com.example.engine.collaboration.CompanyOperationalSummary
 import com.example.engine.orchestrator.CeoExecutiveAgent
 import com.example.engine.orchestrator.TaskStateMachine
 import kotlinx.coroutines.flow.*
@@ -68,7 +69,13 @@ data class SardenaUiState(
     // M4 Virtual HQ & Godot Bridge State
     val officeSnapshot: OfficeWorldSnapshot? = null,
     val bridgeStats: BridgeSyncStats = BridgeSyncStats(),
-    val bridgeDiagnostics: GodotRuntimeDiagnostics? = null
+    val bridgeDiagnostics: GodotRuntimeDiagnostics? = null,
+    // M9 Autonomous Workforce & Operational Intelligence State
+    val teams: List<CollaborationTeamEntity> = emptyList(),
+    val discussions: List<DiscussionEntity> = emptyList(),
+    val collaborationLimits: CollaborationLimitsEntity? = null,
+    val departmentModelPolicies: List<DepartmentModelPolicyEntity> = emptyList(),
+    val operationalSummary: CompanyOperationalSummary? = null
 )
 
 class SardenaViewModel(application: Application) : AndroidViewModel(application) {
@@ -189,6 +196,13 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { db.ceoDao().observeAllSteps().collect { v -> _uiState.update { it.copy(ceoPlanSteps = v) } } }
         viewModelScope.launch { db.ceoDao().observeAllVersions().collect { v -> _uiState.update { it.copy(deliverableVersions = v) } } }
         viewModelScope.launch { db.ceoDao().observePerformanceRecords().collect { v -> _uiState.update { it.copy(performanceRecords = v) } } }
+        viewModelScope.launch { db.m9Dao().observeTeams().collect { v -> _uiState.update { it.copy(teams = v) } } }
+        viewModelScope.launch { db.m9Dao().observeDiscussions().collect { v -> _uiState.update { it.copy(discussions = v) } } }
+        viewModelScope.launch { db.m9Dao().observeDepartmentModelPolicies().collect { v -> _uiState.update { it.copy(departmentModelPolicies = v) } } }
+        viewModelScope.launch {
+            val cid = db.companyDao().getPrimaryCompany()?.id ?: CompanySeeder.DEFAULT_COMPANY_ID
+            db.m9Dao().observeCollaborationLimits(cid).collect { v -> _uiState.update { it.copy(collaborationLimits = v) } }
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(effectiveConcurrencyLimit = orchestrator.effectiveConcurrencyLimit()) }
         }
@@ -1133,8 +1147,8 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
 
     suspend fun createBackupBytes(password: String): ByteArray {
         val (bytes, meta) = app.backupManager.createEncryptedBackupBytes(password)
-        audit("BACKUP_CREATED", "BACKUP", meta.id, "Encrypted v3 backup (${meta.sizeBytes} bytes).")
-        _snackbar.value = "Encrypted v3 backup created."
+        audit("BACKUP_CREATED", "BACKUP", meta.id, "Encrypted v7 backup (${meta.sizeBytes} bytes).")
+        _snackbar.value = "Encrypted v7 backup created."
         return bytes
     }
 
@@ -1157,6 +1171,96 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun dismissRestorePreview() { _restorePreview.value = null }
+
+    // ==================== M9 Autonomous Workforce & Intelligence Actions ====================
+
+    fun refreshOperationalSummary() {
+        viewModelScope.launch {
+            runCatching {
+                orchestrator.managementIntelligence.buildCompanyOperationalSummary()
+            }.onSuccess { summary ->
+                _uiState.update { it.copy(operationalSummary = summary) }
+                _snackbar.value = "Operational intelligence updated (${summary.warnings.size} warning(s))."
+            }.onFailure { err ->
+                _snackbar.value = "Summary error: ${err.message}"
+            }
+        }
+    }
+
+    fun updateCollaborationLimits(maxRounds: Int, maxTokens: Int, consensusThreshold: Float) {
+        viewModelScope.launch {
+            val cid = _uiState.value.company?.id ?: CompanySeeder.DEFAULT_COMPANY_ID
+            val current = orchestrator.discussionEngine.getOrCreateLimits(cid)
+            val updated = current.copy(
+                maxDiscussionRounds = maxRounds.coerceIn(1, 8),
+                maxDiscussionTokens = maxTokens.coerceIn(300, 32_000),
+                consensusThreshold = consensusThreshold.coerceIn(0.5f, 1.0f),
+                updatedAt = System.currentTimeMillis()
+            )
+            db.m9Dao().upsertCollaborationLimits(updated)
+            _uiState.update { it.copy(collaborationLimits = updated) }
+            audit("COLLAB_LIMITS_UPDATED", "COMPANY", cid, "Rounds=${updated.maxDiscussionRounds}, tokens=${updated.maxDiscussionTokens}, threshold=${updated.consensusThreshold}.")
+            _snackbar.value = "Collaboration limits saved."
+        }
+    }
+
+    fun startCrossDepartmentDiscussion(title: String, objective: String, participantIds: List<String>) {
+        viewModelScope.launch {
+            val initiator = participantIds.firstOrNull() ?: return@launch
+            runCatching {
+                val disc = orchestrator.discussionEngine.startDiscussion(
+                    title = title,
+                    objective = objective,
+                    initiatorEmployeeId = initiator,
+                    participantIds = participantIds
+                )
+                orchestrator.discussionEngine.runDiscussionRound(disc.id)
+            }.onSuccess { result ->
+                refreshOperationalSummary()
+                _snackbar.value = result.reason
+            }.onFailure { err ->
+                _snackbar.value = "Discussion failed: ${err.message}"
+            }
+        }
+    }
+
+    fun advanceDiscussionRound(discussionId: String) {
+        viewModelScope.launch {
+            runCatching {
+                orchestrator.discussionEngine.runDiscussionRound(discussionId)
+            }.onSuccess { result ->
+                refreshOperationalSummary()
+                _snackbar.value = result.reason
+            }.onFailure { err ->
+                _snackbar.value = "Round failed: ${err.message}"
+            }
+        }
+    }
+
+    fun dissolveTeam(teamId: String) {
+        viewModelScope.launch {
+            runCatching {
+                orchestrator.agentCommEngine.dissolveTeam(teamId, CompanySeeder.OWNER_ID)
+            }.onSuccess {
+                _snackbar.value = "Team dissolved."
+            }.onFailure { err ->
+                _snackbar.value = "Could not dissolve team: ${err.message}"
+            }
+        }
+    }
+
+    fun replaceDepartmentManager(departmentId: String, newManagerEmployeeId: String) {
+        viewModelScope.launch {
+            runCatching {
+                orchestrator.workforceManager.replaceDepartmentManager(departmentId, newManagerEmployeeId, CompanySeeder.OWNER_ID)
+            }.onSuccess { dept ->
+                refreshOperationalSummary()
+                _snackbar.value = "Updated leadership for ${dept.name}."
+            }.onFailure { err ->
+                _snackbar.value = "Leadership update failed: ${err.message}"
+            }
+        }
+    }
 
     private suspend fun audit(action: String, targetType: String, targetId: String, details: String, severity: String = "INFO") {
         val cid = _uiState.value.company?.id ?: CompanySeeder.DEFAULT_COMPANY_ID

@@ -6,6 +6,10 @@ import com.example.data.files.DeliverableFileManager
 import com.example.data.prefs.SecurityPreferences
 import com.example.engine.ai.*
 import com.example.engine.communication.ConversationMembershipManager
+import com.example.engine.collaboration.AgentCommunicationEngine
+import com.example.engine.collaboration.ManagementIntelligenceEngine
+import com.example.engine.collaboration.MultiAgentDiscussionEngine
+import com.example.engine.collaboration.WorkforceManager
 import com.example.engine.deliverables.DeliverableValidator
 import com.example.engine.godot.GodotBridgeContract
 import com.example.engine.godot.GodotBridgeSyncManager
@@ -13,6 +17,7 @@ import com.example.engine.godot.OfficeEvent
 import com.example.engine.godot.OfficeEventType
 import com.example.engine.godot.OfficeStateMapper
 import com.example.engine.godot.OfficeWorldSnapshot
+import com.example.engine.memory.OrganizationalKnowledgeService
 import com.example.engine.memory.ScopedContextBuilder
 import com.example.engine.work.NoOpWorkScheduler
 import com.example.engine.work.WorkScheduler
@@ -72,6 +77,12 @@ class OrchestrationEngine(
     val modelRouter = ModelRouter(db, prefs, localFallback, providerFactory)
     val contextBuilder = ScopedContextBuilder(db)
     val ceoAgent = CeoExecutiveAgent(db, modelRouter, contextBuilder)
+    // M9 autonomous workforce & collaboration engines
+    val agentCommEngine = AgentCommunicationEngine(db, godotSyncManager)
+    val workforceManager = WorkforceManager(db)
+    val knowledgeService = OrganizationalKnowledgeService(db, godotSyncManager)
+    val discussionEngine = MultiAgentDiscussionEngine(db, modelRouter, contextBuilder, agentCommEngine, godotSyncManager)
+    val managementIntelligence = ManagementIntelligenceEngine(db, workforceManager, knowledgeService, godotSyncManager)
 
     /**
      * Stops all engine-owned background work and waits for it to finish before the

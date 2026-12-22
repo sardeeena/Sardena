@@ -800,3 +800,163 @@ interface GovernanceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertBackupMeta(meta: BackupMetadataEntity)
 }
+
+@Dao
+interface M9CollaborationDao {
+    // Teams
+    @Query("SELECT * FROM collaboration_teams ORDER BY createdAt DESC")
+    fun observeTeams(): Flow<List<CollaborationTeamEntity>>
+
+    @Query("SELECT * FROM collaboration_teams ORDER BY createdAt DESC")
+    suspend fun getAllTeams(): List<CollaborationTeamEntity>
+
+    @Query("SELECT * FROM collaboration_teams WHERE id = :teamId LIMIT 1")
+    suspend fun getTeamById(teamId: String): CollaborationTeamEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTeam(team: CollaborationTeamEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTeams(teams: List<CollaborationTeamEntity>)
+
+    @Query("UPDATE collaboration_teams SET status = :status, dissolvedAt = :dissolvedAt WHERE id = :teamId")
+    suspend fun updateTeamStatus(teamId: String, status: String, dissolvedAt: Long?)
+
+    @Query("SELECT * FROM collaboration_team_members WHERE teamId = :teamId ORDER BY joinedAt ASC")
+    suspend fun getTeamMembers(teamId: String): List<CollaborationTeamMemberEntity>
+
+    @Query("SELECT * FROM collaboration_team_members")
+    suspend fun getAllTeamMembers(): List<CollaborationTeamMemberEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTeamMembers(members: List<CollaborationTeamMemberEntity>)
+
+    @Query("DELETE FROM collaboration_team_members")
+    suspend fun clearTeamMembers()
+
+    @Query("DELETE FROM collaboration_teams")
+    suspend fun clearTeams()
+
+    // Delegation policies
+    @Query("SELECT * FROM delegation_policies ORDER BY updatedAt DESC")
+    fun observeDelegationPolicies(): Flow<List<DelegationPolicyEntity>>
+
+    @Query("SELECT * FROM delegation_policies ORDER BY updatedAt DESC")
+    suspend fun getDelegationPolicies(): List<DelegationPolicyEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDelegationPolicy(policy: DelegationPolicyEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDelegationPolicies(policies: List<DelegationPolicyEntity>)
+
+    @Query("DELETE FROM delegation_policies")
+    suspend fun clearDelegationPolicies()
+
+    // Discussions
+    @Query("SELECT * FROM discussions ORDER BY updatedAt DESC")
+    fun observeDiscussions(): Flow<List<DiscussionEntity>>
+
+    @Query("SELECT * FROM discussions ORDER BY updatedAt DESC")
+    suspend fun getAllDiscussions(): List<DiscussionEntity>
+
+    @Query("SELECT * FROM discussions WHERE id = :id LIMIT 1")
+    suspend fun getDiscussionById(id: String): DiscussionEntity?
+
+    @Query("SELECT COUNT(*) FROM discussions WHERE status IN ('OPEN', 'IN_PROGRESS')")
+    suspend fun countActiveDiscussions(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDiscussion(discussion: DiscussionEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDiscussions(discussions: List<DiscussionEntity>)
+
+    @Query("SELECT * FROM discussion_participants WHERE discussionId = :discussionId ORDER BY joinedAt ASC")
+    suspend fun getDiscussionParticipants(discussionId: String): List<DiscussionParticipantEntity>
+
+    @Query("SELECT * FROM discussion_participants")
+    suspend fun getAllDiscussionParticipants(): List<DiscussionParticipantEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDiscussionParticipants(participants: List<DiscussionParticipantEntity>)
+
+    @Query("SELECT * FROM discussion_contributions WHERE discussionId = :discussionId ORDER BY roundNumber ASC, createdAt ASC")
+    fun observeContributions(discussionId: String): Flow<List<DiscussionContributionEntity>>
+
+    @Query("SELECT * FROM discussion_contributions WHERE discussionId = :discussionId ORDER BY roundNumber ASC, createdAt ASC")
+    suspend fun getContributions(discussionId: String): List<DiscussionContributionEntity>
+
+    @Query("SELECT * FROM discussion_contributions ORDER BY createdAt ASC")
+    suspend fun getAllContributions(): List<DiscussionContributionEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertContribution(contribution: DiscussionContributionEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertContributions(contributions: List<DiscussionContributionEntity>)
+
+    @Query("DELETE FROM discussion_contributions")
+    suspend fun clearContributions()
+
+    @Query("DELETE FROM discussion_participants")
+    suspend fun clearDiscussionParticipants()
+
+    @Query("DELETE FROM discussions")
+    suspend fun clearDiscussions()
+
+    // Knowledge versions
+    @Query("SELECT * FROM knowledge_versions WHERE memoryId = :memoryId ORDER BY versionNumber DESC")
+    suspend fun getKnowledgeVersions(memoryId: String): List<KnowledgeVersionEntity>
+
+    @Query("SELECT * FROM knowledge_versions ORDER BY createdAt DESC")
+    suspend fun getAllKnowledgeVersions(): List<KnowledgeVersionEntity>
+
+    @Query("SELECT * FROM knowledge_versions ORDER BY createdAt DESC LIMIT 200")
+    fun observeRecentKnowledgeVersions(): Flow<List<KnowledgeVersionEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertKnowledgeVersion(version: KnowledgeVersionEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertKnowledgeVersions(versions: List<KnowledgeVersionEntity>)
+
+    @Query("DELETE FROM knowledge_versions")
+    suspend fun clearKnowledgeVersions()
+
+    // Department model policies
+    @Query("SELECT * FROM department_model_policies")
+    fun observeDepartmentModelPolicies(): Flow<List<DepartmentModelPolicyEntity>>
+
+    @Query("SELECT * FROM department_model_policies")
+    suspend fun getDepartmentModelPolicies(): List<DepartmentModelPolicyEntity>
+
+    @Query("SELECT * FROM department_model_policies WHERE departmentId = :departmentId LIMIT 1")
+    suspend fun getDepartmentModelPolicy(departmentId: String): DepartmentModelPolicyEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDepartmentModelPolicy(policy: DepartmentModelPolicyEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDepartmentModelPolicies(policies: List<DepartmentModelPolicyEntity>)
+
+    @Query("DELETE FROM department_model_policies")
+    suspend fun clearDepartmentModelPolicies()
+
+    // Collaboration limits
+    @Query("SELECT * FROM collaboration_limits WHERE companyId = :companyId LIMIT 1")
+    fun observeCollaborationLimits(companyId: String): Flow<CollaborationLimitsEntity?>
+
+    @Query("SELECT * FROM collaboration_limits WHERE companyId = :companyId LIMIT 1")
+    suspend fun getCollaborationLimits(companyId: String): CollaborationLimitsEntity?
+
+    @Query("SELECT * FROM collaboration_limits")
+    suspend fun getAllCollaborationLimits(): List<CollaborationLimitsEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCollaborationLimits(limits: CollaborationLimitsEntity)
+
+    @Query("DELETE FROM collaboration_limits")
+    suspend fun clearCollaborationLimits()
+}
+

@@ -16,7 +16,8 @@ data class RouteResolution(
     val providerEntity: AiProviderEntity?,
     val modelEntity: AiModelEntity,
     val provider: AiProvider,
-    val isExternalLlm: Boolean
+    val isExternalLlm: Boolean,
+    val backendKind: InferenceBackendKind = InferenceBackendKind.DETERMINISTIC_OFFLINE
 )
 
 /**
@@ -89,15 +90,26 @@ class ModelRouter(
         employee: EmployeeEntity,
         overrideModelId: String? = null
     ): RouteResolution {
-        val targetModelId = overrideModelId?.takeIf { it.isNotBlank() } ?: employee.modelId
+        val deptPolicy = runCatching { db.m9Dao().getDepartmentModelPolicy(employee.departmentId) }.getOrNull()
+        val targetModelId = overrideModelId?.takeIf { it.isNotBlank() }
+            ?: employee.modelId.takeIf { it.isNotBlank() && it != DEFAULT_LOCAL_MODEL.id }
+            ?: deptPolicy?.preferredModelId?.takeIf { it.isNotBlank() }
+            ?: employee.modelId
         val model = db.aiRegistryDao().getModel(targetModelId)
             ?: db.aiRegistryDao().getModels().firstOrNull { it.isActive }
             ?: DEFAULT_LOCAL_MODEL
         val providerEntity = db.aiRegistryDao().getProvider(model.providerId)
-        val backendKind = classifyBackend(providerEntity)
-        val isExternal = backendKind == InferenceBackendKind.REMOTE_LLM
+        val rawKind = classifyBackend(providerEntity)
+        val remoteBlockedByPolicy = rawKind == InferenceBackendKind.REMOTE_LLM && deptPolicy?.allowRemoteLlm == false
+        val effectiveKind = when {
+            remoteBlockedByPolicy -> InferenceBackendKind.DETERMINISTIC_OFFLINE
+            rawKind == InferenceBackendKind.REAL_LOCAL_LLM && (localRuntime == null || localModelManager == null) ->
+                InferenceBackendKind.DETERMINISTIC_OFFLINE
+            else -> rawKind
+        }
+        val isExternal = effectiveKind == InferenceBackendKind.REMOTE_LLM
 
-        val provider = when (backendKind) {
+        val provider = when (effectiveKind) {
             InferenceBackendKind.REMOTE_LLM -> {
                 val entity = providerEntity!!
                 val apiKey = if (entity.requiresApiKey && entity.secretKeyAlias.isNotBlank()) {
@@ -105,11 +117,7 @@ class ModelRouter(
                 } else ""
                 providerFactory(entity, apiKey)
             }
-            InferenceBackendKind.REAL_LOCAL_LLM -> {
-                val rt = localRuntime
-                val mm = localModelManager
-                if (rt != null && mm != null) LocalGgufAiProvider(rt, mm) else localEngine
-            }
+            InferenceBackendKind.REAL_LOCAL_LLM -> LocalGgufAiProvider(localRuntime!!, localModelManager!!)
             InferenceBackendKind.DETERMINISTIC_OFFLINE -> localEngine
         }
 
@@ -117,7 +125,8 @@ class ModelRouter(
             providerEntity = providerEntity,
             modelEntity = model,
             provider = provider,
-            isExternalLlm = isExternal || (backendKind == InferenceBackendKind.REAL_LOCAL_LLM && localRuntime != null && localModelManager != null)
+            isExternalLlm = isExternal || effectiveKind == InferenceBackendKind.REAL_LOCAL_LLM,
+            backendKind = effectiveKind
         )
     }
 

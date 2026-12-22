@@ -405,7 +405,13 @@ fun SardenaApp(viewModel: SardenaViewModel, initialConversationId: String? = nul
                         onEmergencyStop = viewModel::emergencyStop,
                         onResumeOps = viewModel::resumeOps,
                         onEndMeeting = viewModel::endMeeting,
-                        onLockSession = viewModel::lockSession
+                        onLockSession = viewModel::lockSession,
+                        onRefreshSummary = viewModel::refreshOperationalSummary,
+                        onAdvanceDiscussion = viewModel::advanceDiscussionRound,
+                        onDissolveTeam = viewModel::dissolveTeam,
+                        onUpdateCollaborationLimits = viewModel::updateCollaborationLimits,
+                        onToggleDepartmentPause = viewModel::toggleDepartmentPause,
+                        onOpenMessages = { currentRoute = "messages" }
                     )
                     "ceo" -> CeoCommandScreen(
                         state = state,

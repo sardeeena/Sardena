@@ -11,22 +11,28 @@ import androidx.room.PrimaryKey
 enum class TaskStatus {
     CREATED,
     QUEUED,
+    ACCEPTED,
     WAITING_FOR_DEPENDENCY,
     IN_PROGRESS,
+    BLOCKED,
+    REVIEW,
+    REVISION,
+    ESCALATED,
     WAITING_FOR_APPROVAL,
     APPROVED_PENDING_EXECUTION,
     COMPLETED,
+    REJECTED,
     FAILED,
     CANCELLED,
     PAUSED;
 
     companion object {
         fun fromLegacy(raw: String): TaskStatus = when (raw.uppercase()) {
-            "TODO" -> QUEUED
+            "TODO", "ASSIGNED" -> QUEUED
+            "PROPOSED", "PLANNED" -> CREATED
             "WAITING" -> PAUSED
             "NEEDS_APPROVAL" -> WAITING_FOR_APPROVAL
             "DONE" -> COMPLETED
-            "REVIEW" -> WAITING_FOR_APPROVAL
             else -> entries.firstOrNull { it.name == raw.uppercase() } ?: QUEUED
         }
     }
@@ -264,7 +270,12 @@ data class TaskEntity(
     val actionPayloadJson: String = "",
     val actionPayloadHash: String = "",
     // M3.1: explicit least-privilege tool requirements carried from plan to execution
-    val requiredToolsCsv: String = ""
+    val requiredToolsCsv: String = "",
+    // M9 autonomous workforce review, blocker & escalation metadata
+    val reviewerEmployeeId: String? = null,
+    val requiresIndependentReview: Boolean = false,
+    val blockerReason: String = "",
+    val escalationTargetId: String? = null
 )
 
 @Entity(
@@ -333,7 +344,11 @@ data class ConversationEntity(
     val taskId: String? = null,
     val participantIdsCsv: String,
     val lastMessagePreview: String = "",
-    val lastMessageAt: Long = System.currentTimeMillis()
+    val lastMessageAt: Long = System.currentTimeMillis(),
+    // M9 temporary & purpose-driven collaboration channels
+    val isTemporary: Boolean = false,
+    val purpose: String = "",
+    val expiresAt: Long? = null
 )
 
 @Entity(
@@ -360,7 +375,11 @@ data class MessageEntity(
     val editedAt: Long? = null,
     val deletedAt: Long? = null,
     val isPinned: Boolean = false,
-    val mentionedParticipantIdsCsv: String = ""
+    val mentionedParticipantIdsCsv: String = "",
+    // M9 operational message metadata
+    val priority: String = "NORMAL", // NORMAL, HIGH, URGENT
+    val relatedDeliverableId: String? = null,
+    val discussionId: String? = null
 )
 
 @Entity(
@@ -421,7 +440,13 @@ data class CompanyMemoryEntity(
     val accessLevel: String = "COMPANY",
     val sourceRef: String = "",
     val isArchived: Boolean = false,
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    // M9 knowledge governance, versioning & conflict tracking
+    val ownerEmployeeId: String? = null,
+    val versionNumber: Int = 1,
+    val topicKey: String = "",
+    val expiresAt: Long? = null,
+    val reviewDueAt: Long? = null
 )
 
 @Entity(
@@ -708,3 +733,162 @@ data class MessageReactionEntity(
     val reaction: String,
     val createdAt: Long = System.currentTimeMillis()
 )
+
+// ==================== M9 Autonomous Workforce Entities ====================
+
+@Entity(
+    tableName = "collaboration_teams",
+    indices = [Index("companyId"), Index("projectId"), Index("status")]
+)
+data class CollaborationTeamEntity(
+    @PrimaryKey val id: String,
+    val companyId: String,
+    val name: String,
+    val purpose: String,
+    val projectId: String? = null,
+    val leadEmployeeId: String? = null,
+    val status: String = "ACTIVE", // ACTIVE, COMPLETED, DISSOLVED
+    val isTemporary: Boolean = true,
+    val createdByEmployeeId: String,
+    val createdAt: Long = System.currentTimeMillis(),
+    val dissolvedAt: Long? = null
+)
+
+@Entity(
+    tableName = "collaboration_team_members",
+    primaryKeys = ["teamId", "employeeId"],
+    indices = [Index("employeeId"), Index("departmentId")]
+)
+data class CollaborationTeamMemberEntity(
+    val teamId: String,
+    val employeeId: String,
+    val teamRole: String = "CONTRIBUTOR", // LEAD, CONTRIBUTOR, REVIEWER, ADVISOR
+    val departmentId: String,
+    val joinedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "delegation_policies",
+    indices = [Index("companyId"), Index("departmentId")]
+)
+data class DelegationPolicyEntity(
+    @PrimaryKey val id: String,
+    val companyId: String,
+    val departmentId: String? = null,
+    val fromSeniority: String, // C_LEVEL, DIRECTOR, MANAGER, SENIOR, SPECIALIST
+    val canDelegateCrossDepartment: Boolean = false,
+    val maxActiveTasksPerAssignee: Int = 5,
+    val requireIndependentReview: Boolean = false,
+    val allowTemporaryTeams: Boolean = true,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "discussions",
+    indices = [Index("companyId"), Index("conversationId"), Index("projectId"), Index("taskId"), Index("status")]
+)
+data class DiscussionEntity(
+    @PrimaryKey val id: String,
+    val companyId: String,
+    val title: String,
+    val objective: String,
+    val conversationId: String? = null,
+    val teamId: String? = null,
+    val projectId: String? = null,
+    val taskId: String? = null,
+    val initiatorEmployeeId: String,
+    val escalationTargetId: String? = null,
+    val status: String = "OPEN", // OPEN, IN_PROGRESS, CONSENSUS_REACHED, ESCALATED, CLOSED, CANCELLED
+    val currentRound: Int = 0,
+    val maxRounds: Int = 3,
+    val maxTokenBudget: Int = 4000,
+    val tokensUsed: Int = 0,
+    val timeoutMs: Long = 30_000L,
+    val maxRetries: Int = 1,
+    val consensusThreshold: Float = 0.67f,
+    val consensusSummary: String = "",
+    val minorityOpinionsJson: String = "[]",
+    val finalDecision: String = "",
+    val startedAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val closedAt: Long? = null
+)
+
+@Entity(
+    tableName = "discussion_participants",
+    primaryKeys = ["discussionId", "employeeId"],
+    indices = [Index("employeeId"), Index("departmentId")]
+)
+data class DiscussionParticipantEntity(
+    val discussionId: String,
+    val employeeId: String,
+    val departmentId: String,
+    val roleInDiscussion: String = "CONTRIBUTOR", // MODERATOR, CONTRIBUTOR, REVIEWER, FINANCE_CHECK, OBSERVER
+    val stance: String = "NEUTRAL", // SUPPORT, OPPOSE, CONCERN, NEUTRAL
+    val joinedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "discussion_contributions",
+    indices = [Index("discussionId"), Index("employeeId"), Index("roundNumber")]
+)
+data class DiscussionContributionEntity(
+    @PrimaryKey val id: String,
+    val discussionId: String,
+    val roundNumber: Int,
+    val employeeId: String,
+    val departmentId: String,
+    val contributionType: String, // PROPOSAL, EVIDENCE, CHALLENGE, SUPPORT, BUDGET_CHECK, REVISION, SYNTHESIS, ESCALATION
+    val stance: String = "NEUTRAL", // SUPPORT, OPPOSE, CONCERN, NEUTRAL
+    val content: String,
+    val evidenceRef: String = "",
+    val tokenEstimate: Int = 0,
+    val executionOrigin: String = "DETERMINISTIC_OFFLINE", // REAL_LOCAL_LLM, REMOTE_LLM, DETERMINISTIC_OFFLINE
+    val providerId: String = "",
+    val modelId: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "knowledge_versions",
+    indices = [Index("memoryId"), Index("versionNumber")]
+)
+data class KnowledgeVersionEntity(
+    @PrimaryKey val id: String,
+    val memoryId: String,
+    val versionNumber: Int,
+    val title: String,
+    val content: String,
+    val editedByEmployeeId: String,
+    val changeNote: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "department_model_policies",
+    indices = [Index("companyId")]
+)
+data class DepartmentModelPolicyEntity(
+    @PrimaryKey val departmentId: String,
+    val companyId: String,
+    val preferredProviderId: String = "",
+    val preferredModelId: String = "",
+    val allowRemoteLlm: Boolean = true,
+    val allowDeterministicFallback: Boolean = true,
+    val monthlyBudgetUsd: Double = 0.0,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "collaboration_limits")
+data class CollaborationLimitsEntity(
+    @PrimaryKey val companyId: String,
+    val maxDiscussionRounds: Int = 3,
+    val maxDiscussionTokens: Int = 4000,
+    val discussionTimeoutMs: Long = 30_000L,
+    val maxDiscussionRetries: Int = 1,
+    val maxConcurrentAgents: Int = 2,
+    val consensusThreshold: Float = 0.67f,
+    val maxDiscussionQueueSize: Int = 20,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+

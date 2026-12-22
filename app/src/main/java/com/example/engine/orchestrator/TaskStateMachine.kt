@@ -19,24 +19,40 @@ object TaskStateMachine {
     private val allowedTransitions: Map<TaskStatus, Set<TaskStatus>> = mapOf(
         TaskStatus.CREATED to setOf(
             TaskStatus.QUEUED,
+            TaskStatus.ACCEPTED,
             TaskStatus.WAITING_FOR_DEPENDENCY,
             TaskStatus.PAUSED,
             TaskStatus.CANCELLED
         ),
         TaskStatus.QUEUED to setOf(
+            TaskStatus.ACCEPTED,
             TaskStatus.WAITING_FOR_DEPENDENCY,
             TaskStatus.IN_PROGRESS,
+            TaskStatus.BLOCKED,
             TaskStatus.PAUSED,
             TaskStatus.CANCELLED,
             TaskStatus.FAILED
         ),
+        TaskStatus.ACCEPTED to setOf(
+            TaskStatus.WAITING_FOR_DEPENDENCY,
+            TaskStatus.IN_PROGRESS,
+            TaskStatus.BLOCKED,
+            TaskStatus.PAUSED,
+            TaskStatus.CANCELLED,
+            TaskStatus.QUEUED
+        ),
         TaskStatus.WAITING_FOR_DEPENDENCY to setOf(
             TaskStatus.QUEUED,
+            TaskStatus.BLOCKED,
+            TaskStatus.ESCALATED,
             TaskStatus.FAILED,
             TaskStatus.PAUSED,
             TaskStatus.CANCELLED
         ),
         TaskStatus.IN_PROGRESS to setOf(
+            TaskStatus.BLOCKED,
+            TaskStatus.REVIEW,
+            TaskStatus.ESCALATED,
             TaskStatus.WAITING_FOR_APPROVAL,
             TaskStatus.COMPLETED, // ONLY after verified execution inside IN_PROGRESS
             TaskStatus.FAILED,
@@ -44,9 +60,42 @@ object TaskStateMachine {
             TaskStatus.CANCELLED,
             TaskStatus.QUEUED // safe recovery / bounded retry
         ),
+        TaskStatus.BLOCKED to setOf(
+            TaskStatus.QUEUED,
+            TaskStatus.IN_PROGRESS,
+            TaskStatus.ESCALATED,
+            TaskStatus.PAUSED,
+            TaskStatus.CANCELLED,
+            TaskStatus.FAILED
+        ),
+        TaskStatus.REVIEW to setOf(
+            TaskStatus.COMPLETED, // ONLY after independent review verification passes
+            TaskStatus.REVISION,
+            TaskStatus.WAITING_FOR_APPROVAL,
+            TaskStatus.ESCALATED,
+            TaskStatus.REJECTED,
+            TaskStatus.CANCELLED
+        ),
+        TaskStatus.REVISION to setOf(
+            TaskStatus.IN_PROGRESS,
+            TaskStatus.QUEUED,
+            TaskStatus.BLOCKED,
+            TaskStatus.ESCALATED,
+            TaskStatus.CANCELLED
+        ),
+        TaskStatus.ESCALATED to setOf(
+            TaskStatus.QUEUED,
+            TaskStatus.IN_PROGRESS,
+            TaskStatus.WAITING_FOR_APPROVAL,
+            TaskStatus.PAUSED,
+            TaskStatus.REJECTED,
+            TaskStatus.CANCELLED
+        ),
         TaskStatus.WAITING_FOR_APPROVAL to setOf(
             TaskStatus.APPROVED_PENDING_EXECUTION,
+            TaskStatus.REVISION,
             TaskStatus.QUEUED,     // owner requested changes
+            TaskStatus.REJECTED,   // owner rejected
             TaskStatus.CANCELLED,  // owner rejected
             TaskStatus.FAILED,
             TaskStatus.PAUSED
@@ -60,12 +109,18 @@ object TaskStateMachine {
         ),
         TaskStatus.PAUSED to setOf(
             TaskStatus.QUEUED,
+            TaskStatus.ACCEPTED,
             TaskStatus.WAITING_FOR_DEPENDENCY,
             TaskStatus.APPROVED_PENDING_EXECUTION,
             TaskStatus.CANCELLED
         ),
         TaskStatus.FAILED to setOf(
             TaskStatus.QUEUED, // explicit bounded retry
+            TaskStatus.ESCALATED,
+            TaskStatus.CANCELLED
+        ),
+        TaskStatus.REJECTED to setOf(
+            TaskStatus.REVISION,
             TaskStatus.CANCELLED
         ),
         TaskStatus.COMPLETED to emptySet(), // immutable terminal verified state

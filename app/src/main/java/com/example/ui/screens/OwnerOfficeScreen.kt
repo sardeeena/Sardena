@@ -24,6 +24,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.db.ApprovalEntity
+import com.example.data.db.DepartmentEntity
 import com.example.data.db.MeetingEntity
 import com.example.ui.SardenaUiState
 import com.example.ui.components.*
@@ -39,6 +40,12 @@ fun OwnerOfficeScreen(
     onResumeOps: () -> Unit,
     onEndMeeting: (MeetingEntity, String) -> Unit,
     onLockSession: () -> Unit,
+    onRefreshSummary: () -> Unit = {},
+    onAdvanceDiscussion: (String) -> Unit = {},
+    onDissolveTeam: (String) -> Unit = {},
+    onUpdateCollaborationLimits: (Int, Int, Float) -> Unit = { _, _, _ -> },
+    onToggleDepartmentPause: (DepartmentEntity) -> Unit = {},
+    onOpenMessages: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val ext = SardenaTheme.extended
@@ -85,10 +92,95 @@ fun OwnerOfficeScreen(
 
         // Execution Pipeline Telemetry Grid
         item {
+            val blockedCount = state.tasks.count { it.status == "BLOCKED" }
+            val reviewCount = state.tasks.count { it.status == "REVIEW" }
+            val activeDiscCount = state.discussions.count { it.status in listOf("OPEN", "IN_PROGRESS") }
+            val activeTeamCount = state.teams.count { it.status == "ACTIVE" }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MetricCard("Running", inProgressCount.toString(), "$queuedCount queued", Icons.Filled.Bolt, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
                     MetricCard("Completed", completedCount.toString(), "$failedCount failed", Icons.Filled.TaskAlt, if (failedCount > 0) ext.crimson else ext.emerald, Modifier.weight(1f))
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MetricCard("Blocked", blockedCount.toString(), "$reviewCount in review", Icons.Filled.WarningAmber, if (blockedCount > 0) ext.amber else ext.emerald, Modifier.weight(1f))
+                    MetricCard("Discussions", activeDiscCount.toString(), "$activeTeamCount active team(s)", Icons.Filled.Forum, ext.gold, Modifier.weight(1f))
+                }
+            }
+        }
+
+        // M9 Operational Intelligence Panel
+        item {
+            val summary = state.operationalSummary
+            Surface(
+                modifier = Modifier.fillMaxWidth().testTag("m9_operational_panel"),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Operational Intelligence", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Real Room metrics • zero fabricated activity",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onRefreshSummary,
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("owner_refresh_intelligence_button")
+                        ) { Text("Audit Now") }
+                    }
+                    if (summary != null) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StatusBadge("LOCAL LLM: ${summary.aiOrigins.realLocalLlmCount}", MaterialTheme.colorScheme.primary)
+                            StatusBadge("REMOTE: ${summary.aiOrigins.remoteLlmCount}", ext.emerald)
+                            StatusBadge("OFFLINE: ${summary.aiOrigins.deterministicOfflineCount}", ext.gold)
+                        }
+                        if (summary.warnings.isNotEmpty()) {
+                            summary.warnings.take(4).forEach { w ->
+                                Text("• $w", style = MaterialTheme.typography.bodySmall, color = ext.amber)
+                            }
+                        } else {
+                            Text("No active operational warnings detected.", style = MaterialTheme.typography.bodySmall, color = ext.emerald)
+                        }
+                        if (summary.resourceConflicts.isNotEmpty()) {
+                            summary.resourceConflicts.take(3).forEach { c ->
+                                Text("Conflict: $c", style = MaterialTheme.typography.labelSmall, color = ext.crimson)
+                            }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        state.departments.take(6).forEach { dept ->
+                            val report = summary.departmentReports.firstOrNull { it.departmentId == dept.id }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("${dept.name} (${report?.activeEmployees ?: 0} active)", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        "Mgr: ${report?.managerName ?: "Unassigned"} • ${report?.activeTasks ?: 0} open / ${report?.blockedTasks ?: 0} blocked",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { onToggleDepartmentPause(dept) },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text(if (dept.isPaused) "Resume" else "Pause", color = if (dept.isPaused) ext.emerald else ext.amber)
+                                }
+                            }
+                        }
+                    } else {
+                        Text(
+                            "Tap Audit Now to generate a live department, workload, conflict, and AI-origin snapshot.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
@@ -307,6 +399,115 @@ fun OwnerOfficeScreen(
                         )
                         OutlinedButton(onClick = { onEndMeeting(mtg, meetingSummary) }, modifier = Modifier.align(Alignment.End)) { Text("End & post summary") }
                     }
+                }
+            }
+        }
+
+        // M9 Active Multi-Agent Discussions
+        if (state.discussions.isNotEmpty()) {
+            item { Text("Multi-Agent Discussions (${state.discussions.size})", style = MaterialTheme.typography.titleLarge) }
+            items(state.discussions.take(6), key = { it.id }) { disc ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(disc.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            StatusBadgeForState(disc.status)
+                        }
+                        Text(
+                            "Round ${disc.currentRound}/${disc.maxRounds} • Tokens ${disc.tokensUsed}/${disc.maxTokenBudget}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ext.gold
+                        )
+                        if (disc.consensusSummary.isNotBlank()) {
+                            Text(disc.consensusSummary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (disc.status in listOf("OPEN", "IN_PROGRESS")) {
+                                Button(onClick = { onAdvanceDiscussion(disc.id) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                    Text("Run Next Round")
+                                }
+                            }
+                            OutlinedButton(onClick = onOpenMessages, modifier = Modifier.heightIn(min = 48.dp)) {
+                                Text("Open Thread")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // M9 Active Temporary & Cross-Department Teams
+        val activeTeams = state.teams.filter { it.status == "ACTIVE" }
+        if (activeTeams.isNotEmpty()) {
+            item { Text("Active Collaboration Teams (${activeTeams.size})", style = MaterialTheme.typography.titleLarge) }
+            items(activeTeams.take(4), key = { it.id }) { team ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(team.name, style = MaterialTheme.typography.titleSmall)
+                            Text(team.purpose, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        TextButton(onClick = { onDissolveTeam(team.id) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text("Dissolve", color = ext.crimson)
+                        }
+                    }
+                }
+            }
+        }
+
+        // M9 Collaboration Limits Control
+        item {
+            val limits = state.collaborationLimits
+            var maxRounds by remember(limits?.maxDiscussionRounds) { mutableStateOf((limits?.maxDiscussionRounds ?: 3).toString()) }
+            var maxTokens by remember(limits?.maxDiscussionTokens) { mutableStateOf((limits?.maxDiscussionTokens ?: 4000).toString()) }
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Collaboration Guardrails", style = MaterialTheme.typography.titleMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = maxRounds,
+                            onValueChange = { maxRounds = it.filter(Char::isDigit).take(1) },
+                            label = { Text("Max Rounds") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = maxTokens,
+                            onValueChange = { maxTokens = it.filter(Char::isDigit).take(5) },
+                            label = { Text("Token Budget") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            onUpdateCollaborationLimits(
+                                maxRounds.toIntOrNull() ?: 3,
+                                maxTokens.toIntOrNull() ?: 4000,
+                                limits?.consensusThreshold ?: 0.67f
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("owner_save_limits_button")
+                    ) { Text("Save Collaboration Limits") }
                 }
             }
         }

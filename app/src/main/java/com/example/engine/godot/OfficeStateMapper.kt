@@ -45,7 +45,11 @@ data class OfficeAvatarState(
     val awaitingApproval: Boolean,
     val verifiedCompletionRecent: Boolean,
     val lodTier: OfficeLodTier = OfficeLodTier.FULL,
-    val isSuspended: Boolean = false
+    val isSuspended: Boolean = false,
+    val activeDiscussionId: String? = null,
+    val isBlocked: Boolean = false,
+    val isManagerSupervising: Boolean = false,
+    val workloadCount: Int = 0
 )
 
 data class OfficeHierarchyLink(
@@ -160,6 +164,10 @@ data class OfficeWorldSnapshot(
                     put("verifiedCompletionRecent", a.verifiedCompletionRecent)
                     put("lodTier", a.lodTier.name)
                     put("isSuspended", a.isSuspended)
+                    put("activeDiscussionId", a.activeDiscussionId ?: JSONObject.NULL)
+                    put("isBlocked", a.isBlocked)
+                    put("isManagerSupervising", a.isManagerSupervising)
+                    put("workloadCount", a.workloadCount)
                 })
             }
         })
@@ -427,7 +435,12 @@ object OfficeStateMapper {
                         awaitingApproval = mapped.awaitingApproval,
                         verifiedCompletionRecent = mapped.verifiedCompletionRecent,
                         lodTier = effectiveLod,
-                        isSuspended = emp.status == "SUSPENDED"
+                        isSuspended = emp.status == "SUSPENDED",
+                        isBlocked = mapped.task?.status == TaskStatus.BLOCKED.name,
+                        isManagerSupervising = emp.seniority in setOf("DIRECTOR", "MANAGER", "C_LEVEL") && dept?.directorEmployeeId == emp.id,
+                        workloadCount = tasksByAssignee[emp.id]?.count {
+                            it.status !in setOf(TaskStatus.COMPLETED.name, TaskStatus.CANCELLED.name, TaskStatus.REJECTED.name)
+                        } ?: 0
                     )
                 )
             }
@@ -579,6 +592,30 @@ object OfficeStateMapper {
                 activityLabel = approvalTask?.let { "Awaiting approval: ${it.title}" } ?: "Awaiting Owner approval",
                 task = approvalTask,
                 awaitingApproval = true
+            )
+        }
+        val blockedTask = tasks.firstOrNull { it.status == TaskStatus.BLOCKED.name || it.status == TaskStatus.ESCALATED.name }
+        if (blockedTask != null) {
+            return MappedActivity(
+                animationState = AvatarAnimationState.WAITING,
+                activityLabel = "Blocked — waiting for assistance: ${blockedTask.title}",
+                task = blockedTask
+            )
+        }
+        val reviewTask = tasks.firstOrNull { it.status == TaskStatus.REVIEW.name }
+        if (reviewTask != null) {
+            return MappedActivity(
+                animationState = AvatarAnimationState.READING,
+                activityLabel = "In review: ${reviewTask.title}",
+                task = reviewTask
+            )
+        }
+        val revisionTask = tasks.firstOrNull { it.status == TaskStatus.REVISION.name }
+        if (revisionTask != null) {
+            return MappedActivity(
+                animationState = AvatarAnimationState.TYPING,
+                activityLabel = "Revising deliverable: ${revisionTask.title}",
+                task = revisionTask
             )
         }
         if (isCollaborating && inProgressTask != null) {

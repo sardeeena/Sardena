@@ -43,9 +43,18 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CeoPlanEntity::class,
         CeoPlanStepEntity::class,
         DeliverableVersionEntity::class,
-        AgentPerformanceRecordEntity::class
+        AgentPerformanceRecordEntity::class,
+        CollaborationTeamEntity::class,
+        CollaborationTeamMemberEntity::class,
+        DelegationPolicyEntity::class,
+        DiscussionEntity::class,
+        DiscussionParticipantEntity::class,
+        DiscussionContributionEntity::class,
+        KnowledgeVersionEntity::class,
+        DepartmentModelPolicyEntity::class,
+        CollaborationLimitsEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class SardenaDatabase : RoomDatabase() {
@@ -61,6 +70,7 @@ abstract class SardenaDatabase : RoomDatabase() {
     abstract fun knowledgeDao(): KnowledgeDao
     abstract fun governanceDao(): GovernanceDao
     abstract fun ceoDao(): CeoDao
+    abstract fun m9Dao(): M9CollaborationDao
 
     companion object {
         @Volatile
@@ -326,6 +336,209 @@ abstract class SardenaDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Forward-only non-destructive M9 migration (v5 -> v6).
+         * Preserves every existing M1-M8 row while adding autonomous communication metadata,
+         * multi-agent discussions, temporary teams, delegation policies, knowledge versioning,
+         * department model policies, and collaboration limits.
+         */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Additive task review/blocker/escalation columns
+                db.execSQL("ALTER TABLE tasks ADD COLUMN reviewerEmployeeId TEXT")
+                db.execSQL("ALTER TABLE tasks ADD COLUMN requiresIndependentReview INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE tasks ADD COLUMN blockerReason TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE tasks ADD COLUMN escalationTargetId TEXT")
+
+                // Additive conversation metadata
+                db.execSQL("ALTER TABLE conversations ADD COLUMN isTemporary INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE conversations ADD COLUMN purpose TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE conversations ADD COLUMN expiresAt INTEGER")
+
+                // Additive message metadata
+                db.execSQL("ALTER TABLE messages ADD COLUMN priority TEXT NOT NULL DEFAULT 'NORMAL'")
+                db.execSQL("ALTER TABLE messages ADD COLUMN relatedDeliverableId TEXT")
+                db.execSQL("ALTER TABLE messages ADD COLUMN discussionId TEXT")
+
+                // Additive company_memory governance & versioning columns
+                db.execSQL("ALTER TABLE company_memory ADD COLUMN ownerEmployeeId TEXT")
+                db.execSQL("ALTER TABLE company_memory ADD COLUMN versionNumber INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE company_memory ADD COLUMN topicKey TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE company_memory ADD COLUMN expiresAt INTEGER")
+                db.execSQL("ALTER TABLE company_memory ADD COLUMN reviewDueAt INTEGER")
+
+                // collaboration_teams
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS collaboration_teams (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        companyId TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        purpose TEXT NOT NULL,
+                        projectId TEXT,
+                        leadEmployeeId TEXT,
+                        status TEXT NOT NULL DEFAULT 'ACTIVE',
+                        isTemporary INTEGER NOT NULL DEFAULT 1,
+                        createdByEmployeeId TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL,
+                        dissolvedAt INTEGER
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_collaboration_teams_companyId ON collaboration_teams(companyId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_collaboration_teams_projectId ON collaboration_teams(projectId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_collaboration_teams_status ON collaboration_teams(status)")
+
+                // collaboration_team_members
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS collaboration_team_members (
+                        teamId TEXT NOT NULL,
+                        employeeId TEXT NOT NULL,
+                        teamRole TEXT NOT NULL DEFAULT 'CONTRIBUTOR',
+                        departmentId TEXT NOT NULL,
+                        joinedAt INTEGER NOT NULL,
+                        PRIMARY KEY(teamId, employeeId)
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_collaboration_team_members_employeeId ON collaboration_team_members(employeeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_collaboration_team_members_departmentId ON collaboration_team_members(departmentId)")
+
+                // delegation_policies
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS delegation_policies (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        companyId TEXT NOT NULL,
+                        departmentId TEXT,
+                        fromSeniority TEXT NOT NULL,
+                        canDelegateCrossDepartment INTEGER NOT NULL DEFAULT 0,
+                        maxActiveTasksPerAssignee INTEGER NOT NULL DEFAULT 5,
+                        requireIndependentReview INTEGER NOT NULL DEFAULT 0,
+                        allowTemporaryTeams INTEGER NOT NULL DEFAULT 1,
+                        updatedAt INTEGER NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_delegation_policies_companyId ON delegation_policies(companyId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_delegation_policies_departmentId ON delegation_policies(departmentId)")
+
+                // discussions
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS discussions (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        companyId TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        objective TEXT NOT NULL,
+                        conversationId TEXT,
+                        teamId TEXT,
+                        projectId TEXT,
+                        taskId TEXT,
+                        initiatorEmployeeId TEXT NOT NULL,
+                        escalationTargetId TEXT,
+                        status TEXT NOT NULL DEFAULT 'OPEN',
+                        currentRound INTEGER NOT NULL DEFAULT 0,
+                        maxRounds INTEGER NOT NULL DEFAULT 3,
+                        maxTokenBudget INTEGER NOT NULL DEFAULT 4000,
+                        tokensUsed INTEGER NOT NULL DEFAULT 0,
+                        timeoutMs INTEGER NOT NULL DEFAULT 30000,
+                        maxRetries INTEGER NOT NULL DEFAULT 1,
+                        consensusThreshold REAL NOT NULL DEFAULT 0.67,
+                        consensusSummary TEXT NOT NULL DEFAULT '',
+                        minorityOpinionsJson TEXT NOT NULL DEFAULT '[]',
+                        finalDecision TEXT NOT NULL DEFAULT '',
+                        startedAt INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        closedAt INTEGER
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_discussions_companyId ON discussions(companyId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_discussions_conversationId ON discussions(conversationId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_discussions_projectId ON discussions(projectId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_discussions_taskId ON discussions(taskId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_discussions_status ON discussions(status)")
+
+                // discussion_participants
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS discussion_participants (
+                        discussionId TEXT NOT NULL,
+                        employeeId TEXT NOT NULL,
+                        departmentId TEXT NOT NULL,
+                        roleInDiscussion TEXT NOT NULL DEFAULT 'CONTRIBUTOR',
+                        stance TEXT NOT NULL DEFAULT 'NEUTRAL',
+                        joinedAt INTEGER NOT NULL,
+                        PRIMARY KEY(discussionId, employeeId)
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_discussion_participants_employeeId ON discussion_participants(employeeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_discussion_participants_departmentId ON discussion_participants(departmentId)")
+
+                // discussion_contributions
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS discussion_contributions (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        discussionId TEXT NOT NULL,
+                        roundNumber INTEGER NOT NULL,
+                        employeeId TEXT NOT NULL,
+                        departmentId TEXT NOT NULL,
+                        contributionType TEXT NOT NULL,
+                        stance TEXT NOT NULL DEFAULT 'NEUTRAL',
+                        content TEXT NOT NULL,
+                        evidenceRef TEXT NOT NULL DEFAULT '',
+                        tokenEstimate INTEGER NOT NULL DEFAULT 0,
+                        executionOrigin TEXT NOT NULL DEFAULT 'DETERMINISTIC_OFFLINE',
+                        providerId TEXT NOT NULL DEFAULT '',
+                        modelId TEXT NOT NULL DEFAULT '',
+                        createdAt INTEGER NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_discussion_contributions_discussionId ON discussion_contributions(discussionId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_discussion_contributions_employeeId ON discussion_contributions(employeeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_discussion_contributions_roundNumber ON discussion_contributions(roundNumber)")
+
+                // knowledge_versions
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS knowledge_versions (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        memoryId TEXT NOT NULL,
+                        versionNumber INTEGER NOT NULL,
+                        title TEXT NOT NULL,
+                        content TEXT NOT NULL,
+                        editedByEmployeeId TEXT NOT NULL,
+                        changeNote TEXT NOT NULL DEFAULT '',
+                        createdAt INTEGER NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_knowledge_versions_memoryId ON knowledge_versions(memoryId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_knowledge_versions_versionNumber ON knowledge_versions(versionNumber)")
+
+                // department_model_policies
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS department_model_policies (
+                        departmentId TEXT NOT NULL PRIMARY KEY,
+                        companyId TEXT NOT NULL,
+                        preferredProviderId TEXT NOT NULL DEFAULT '',
+                        preferredModelId TEXT NOT NULL DEFAULT '',
+                        allowRemoteLlm INTEGER NOT NULL DEFAULT 1,
+                        allowDeterministicFallback INTEGER NOT NULL DEFAULT 1,
+                        monthlyBudgetUsd REAL NOT NULL DEFAULT 0.0,
+                        updatedAt INTEGER NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_department_model_policies_companyId ON department_model_policies(companyId)")
+
+                // collaboration_limits
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS collaboration_limits (
+                        companyId TEXT NOT NULL PRIMARY KEY,
+                        maxDiscussionRounds INTEGER NOT NULL DEFAULT 3,
+                        maxDiscussionTokens INTEGER NOT NULL DEFAULT 4000,
+                        discussionTimeoutMs INTEGER NOT NULL DEFAULT 30000,
+                        maxDiscussionRetries INTEGER NOT NULL DEFAULT 1,
+                        maxConcurrentAgents INTEGER NOT NULL DEFAULT 2,
+                        consensusThreshold REAL NOT NULL DEFAULT 0.67,
+                        maxDiscussionQueueSize INTEGER NOT NULL DEFAULT 20,
+                        updatedAt INTEGER NOT NULL
+                    )
+                """.trimIndent())
+            }
+        }
+
         fun getInstance(context: Context): SardenaDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -333,7 +546,7 @@ abstract class SardenaDatabase : RoomDatabase() {
                     SardenaDatabase::class.java,
                     "sardena_ops.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { INSTANCE = it }
             }

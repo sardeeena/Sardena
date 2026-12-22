@@ -154,4 +154,157 @@ object CapabilityGuard {
                 skillHits * 4 + seniorityBonus + reliabilityBonus
             }
     }
+
+    /**
+     * M9: Enforces that an independent reviewer is active and strictly distinct from the assignee.
+     */
+    fun checkIndependentReviewer(
+        assigneeId: String,
+        reviewer: EmployeeEntity?,
+        requiresIndependentReview: Boolean
+    ): CapabilityCheckResult {
+        if (!requiresIndependentReview) return CapabilityCheckResult.Allowed
+        if (reviewer == null) {
+            return CapabilityCheckResult.Denied("Independent review requires an assigned active reviewer.")
+        }
+        if (reviewer.id == assigneeId) {
+            return CapabilityCheckResult.Denied("Self-verification is forbidden when independent review is required.")
+        }
+        if (reviewer.status.uppercase() in setOf("SUSPENDED", "ARCHIVED")) {
+            return CapabilityCheckResult.Denied("Reviewer ${reviewer.name} is ${reviewer.status} and cannot verify work.")
+        }
+        return CapabilityCheckResult.Allowed
+    }
+
+    /**
+     * M9: Detects circular reporting/delegation relationships before assigning managerId or delegating.
+     */
+    fun wouldCreateReportingCycle(
+        employeeId: String,
+        proposedManagerId: String?,
+        allEmployees: List<EmployeeEntity>
+    ): Boolean {
+        if (proposedManagerId.isNullOrBlank()) return false
+        if (employeeId == proposedManagerId) return true
+        val managerById = allEmployees.associateBy({ it.id }, { it.managerId })
+        var cursor: String? = proposedManagerId
+        val visited = mutableSetOf<String>()
+        while (!cursor.isNullOrBlank()) {
+            if (cursor == employeeId) return true
+            if (!visited.add(cursor)) return true
+            cursor = managerById[cursor]
+        }
+        return false
+    }
+
+    /**
+     * M9: Detects circular task dependency graphs before inserting a new dependency edge.
+     */
+    fun wouldCreateTaskDependencyCycle(
+        taskId: String,
+        dependsOnTaskId: String,
+        existingEdges: List<Pair<String, String>>
+    ): Boolean {
+        if (taskId == dependsOnTaskId) return true
+        val adj = mutableMapOf<String, MutableList<String>>()
+        existingEdges.forEach { (from, to) -> adj.getOrPut(from) { mutableListOf() }.add(to) }
+        val stack = ArrayDeque<String>()
+        val visited = mutableSetOf<String>()
+        stack.addLast(dependsOnTaskId)
+        while (stack.isNotEmpty()) {
+            val current = stack.removeLast()
+            if (current == taskId) return true
+            if (!visited.add(current)) continue
+            adj[current]?.forEach { next -> stack.addLast(next) }
+        }
+        return false
+    }
+
+    /**
+     * M9: Enforces delegation policies (cross-department rules and active workload caps).
+     */
+    fun checkDelegationPolicy(
+        delegator: EmployeeEntity,
+        assignee: EmployeeEntity,
+        activeTasksForAssignee: Int,
+        policies: List<com.example.data.db.DelegationPolicyEntity>,
+        allEmployees: List<EmployeeEntity>
+    ): CapabilityCheckResult {
+        val base = checkDelegationAuthority(delegator, assignee, allEmployees)
+        val policy = policies.firstOrNull {
+            it.fromSeniority.equals(delegator.seniority, ignoreCase = true) &&
+                (it.departmentId == null || it.departmentId == delegator.departmentId)
+        }
+        if (base is CapabilityCheckResult.Denied) {
+            // Allow cross-department only if explicit policy enables it
+            if (delegator.departmentId != assignee.departmentId && policy?.canDelegateCrossDepartment == true) {
+                // Allowed by explicit cross-department delegation policy
+            } else {
+                return base
+            }
+        }
+        if (assignee.status.uppercase() in setOf("SUSPENDED", "ARCHIVED")) {
+            return CapabilityCheckResult.Denied("Cannot delegate to inactive employee ${assignee.name}.")
+        }
+        val cap = policy?.maxActiveTasksPerAssignee ?: 8
+        if (activeTasksForAssignee >= cap) {
+            return CapabilityCheckResult.Denied(
+                "${assignee.name} is at max active workload ($activeTasksForAssignee/$cap)."
+            )
+        }
+        return CapabilityCheckResult.Allowed
+    }
+
+    /**
+     * M9: Verifies whether an agent may access a department's confidential knowledge or private channel.
+     */
+    fun checkDepartmentAccess(
+        actor: EmployeeEntity,
+        targetDepartmentId: String?,
+        accessLevel: String = "DEPARTMENT"
+    ): CapabilityCheckResult {
+        val level = accessLevel.uppercase()
+        if (actor.status.uppercase() in setOf("SUSPENDED", "ARCHIVED")) {
+            return CapabilityCheckResult.Denied("${actor.name} is inactive and cannot access company resources.")
+        }
+        if (level == "OWNER_ONLY") {
+            return if (actor.seniority.equals("OWNER", ignoreCase = true)) {
+                CapabilityCheckResult.Allowed
+            } else {
+                CapabilityCheckResult.Denied("OWNER_ONLY resource is restricted to the human Owner.")
+            }
+        }
+        if (level == "EXECUTIVE") {
+            return if (actor.seniority in setOf("OWNER", "C_LEVEL")) {
+                CapabilityCheckResult.Allowed
+            } else {
+                CapabilityCheckResult.Denied("EXECUTIVE resource is restricted to executives and the Owner.")
+            }
+        }
+        if (level == "COMPANY" || level == "PUBLIC") return CapabilityCheckResult.Allowed
+        if (targetDepartmentId.isNullOrBlank()) return CapabilityCheckResult.Allowed
+        if (actor.seniority in setOf("OWNER", "C_LEVEL")) return CapabilityCheckResult.Allowed
+        if (actor.departmentId == targetDepartmentId) return CapabilityCheckResult.Allowed
+        if (actor.permissionsCsv.uppercase().contains("CROSS_DEPT_READ")) return CapabilityCheckResult.Allowed
+        return CapabilityCheckResult.Denied(
+            "${actor.name} (${actor.departmentId}) cannot access restricted data from department $targetDepartmentId."
+        )
+    }
+
+    /**
+     * M9: Verifies whether an agent can post into a conversation with another participant set.
+     */
+    fun checkMessageSendPermission(
+        sender: EmployeeEntity,
+        activeMemberIds: Set<String>
+    ): CapabilityCheckResult {
+        if (sender.status.uppercase() in setOf("SUSPENDED", "ARCHIVED")) {
+            return CapabilityCheckResult.Denied("${sender.name} is inactive and cannot send messages.")
+        }
+        if (sender.id !in activeMemberIds) {
+            return CapabilityCheckResult.Denied("${sender.name} is not an active member of this conversation.")
+        }
+        return CapabilityCheckResult.Allowed
+    }
 }
+

@@ -280,7 +280,7 @@ class M5CommunicationManagerTest {
         val backupManager = BackupManager(db, files)
         val (archive, _) = backupManager.createEncryptedBackupBytes("secure-test-password")
         val preview = (backupManager.inspectAndDecrypt(archive, "secure-test-password") as com.example.data.backup.RestoreResult.Success).preview
-        assertEquals(6, preview.schemaVersion)
+        assertEquals(7, preview.schemaVersion)
         backupManager.applyRestore(preview, "Test Owner")
         assertTrue(db.communicationDao().getActiveMembers(group.id).any { it.participantId == employee.id })
         assertTrue(db.communicationDao().getAllReactions().any { it.messageId == message.id && it.reaction == "🎉" })
