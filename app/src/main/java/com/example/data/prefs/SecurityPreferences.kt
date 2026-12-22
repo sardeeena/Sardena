@@ -6,6 +6,8 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -30,15 +32,56 @@ class SecurityPreferences(private val context: Context) {
         private val KEY_SESSION_LOCK_ENABLED = booleanPreferencesKey("session_lock_enabled")
         private val KEY_AUTO_EXECUTE = booleanPreferencesKey("auto_execute_tasks")
         private val KEY_NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
+        private val KEY_FAILED_UNLOCK_ATTEMPTS = intPreferencesKey("failed_unlock_attempts")
+        private val KEY_LOCKOUT_UNTIL_MS = longPreferencesKey("lockout_until_ms")
+        private val KEY_SESSION_TIMEOUT_MIN = intPreferencesKey("session_timeout_minutes")
+        private val KEY_LAST_BACKGROUNDED_MS = longPreferencesKey("last_backgrounded_ms")
         private val KEY_SECRET_PREFIX = "enc_secret_"
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
         private const val KEY_ALIAS = "sardena_ops_master_secret_key"
         private const val PBKDF2_ITERATIONS = 120_000
+        const val DEFAULT_SESSION_TIMEOUT_MINUTES = 5
+        const val FREE_ATTEMPTS_BEFORE_LOCKOUT = 3
+        const val MAX_LOCKOUT_MS = 15L * 60L * 1000L // 15 minutes max delay
+
+        /**
+         * Progressive lockout backoff persisted across restarts:
+         * - Attempts 1..3: 0 ms
+         * - Attempt 4: 5 s
+         * - Attempt 5: 15 s
+         * - Attempt 6: 30 s
+         * - Attempt 7: 60 s
+         * - Attempt 8: 5 min
+         * - Attempt 9+: 15 min
+         */
+        fun computeLockoutDurationMs(failedAttempts: Int): Long = when {
+            failedAttempts <= FREE_ATTEMPTS_BEFORE_LOCKOUT -> 0L
+            failedAttempts == 4 -> 5_000L
+            failedAttempts == 5 -> 15_000L
+            failedAttempts == 6 -> 30_000L
+            failedAttempts == 7 -> 60_000L
+            failedAttempts == 8 -> 5L * 60L * 1000L
+            else -> MAX_LOCKOUT_MS
+        }
+    }
+
+    data class LockoutSnapshot(
+        val failedAttempts: Int,
+        val lockoutUntilMs: Long
+    ) {
+        fun remainingLockoutMs(nowMs: Long = System.currentTimeMillis()): Long =
+            (lockoutUntilMs - nowMs).coerceAtLeast(0L)
+
+        fun isLockedOut(nowMs: Long = System.currentTimeMillis()): Boolean =
+            remainingLockoutMs(nowMs) > 0L
     }
 
     val isDarkTheme: Flow<Boolean> = context.sardenaDataStore.data.map { it[KEY_DARK_THEME] ?: true }
     val isSessionLockEnabled: Flow<Boolean> = context.sardenaDataStore.data.map { it[KEY_SESSION_LOCK_ENABLED] ?: true }
     val notificationsEnabled: Flow<Boolean> = context.sardenaDataStore.data.map { it[KEY_NOTIFICATIONS_ENABLED] ?: true }
+    val sessionTimeoutMinutes: Flow<Int> = context.sardenaDataStore.data.map {
+        it[KEY_SESSION_TIMEOUT_MIN] ?: DEFAULT_SESSION_TIMEOUT_MINUTES
+    }
 
     suspend fun setDarkTheme(dark: Boolean) {
         context.sardenaDataStore.edit { it[KEY_DARK_THEME] = dark }
@@ -50,6 +93,53 @@ class SecurityPreferences(private val context: Context) {
 
     suspend fun setNotificationsEnabled(enabled: Boolean) {
         context.sardenaDataStore.edit { it[KEY_NOTIFICATIONS_ENABLED] = enabled }
+    }
+
+    suspend fun setSessionTimeoutMinutes(minutes: Int) {
+        context.sardenaDataStore.edit { it[KEY_SESSION_TIMEOUT_MIN] = minutes.coerceIn(0, 120) }
+    }
+
+    suspend fun recordBackgroundedAt(timestampMs: Long = System.currentTimeMillis()) {
+        context.sardenaDataStore.edit { it[KEY_LAST_BACKGROUNDED_MS] = timestampMs }
+    }
+
+    suspend fun shouldLockOnResume(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val prefs = context.sardenaDataStore.data.first()
+        val lockEnabled = prefs[KEY_SESSION_LOCK_ENABLED] ?: true
+        if (!lockEnabled) return false
+        val timeoutMin = prefs[KEY_SESSION_TIMEOUT_MIN] ?: DEFAULT_SESSION_TIMEOUT_MINUTES
+        if (timeoutMin <= 0) return false
+        val lastBg = prefs[KEY_LAST_BACKGROUNDED_MS] ?: return false
+        return (nowMs - lastBg) >= timeoutMin * 60_000L
+    }
+
+    suspend fun getLockoutSnapshot(): LockoutSnapshot {
+        val prefs = context.sardenaDataStore.data.first()
+        return LockoutSnapshot(
+            failedAttempts = prefs[KEY_FAILED_UNLOCK_ATTEMPTS] ?: 0,
+            lockoutUntilMs = prefs[KEY_LOCKOUT_UNTIL_MS] ?: 0L
+        )
+    }
+
+    suspend fun recordFailedUnlockAttempt(nowMs: Long = System.currentTimeMillis()): LockoutSnapshot {
+        var snapshot = LockoutSnapshot(0, 0L)
+        context.sardenaDataStore.edit { prefs ->
+            val nextAttempts = (prefs[KEY_FAILED_UNLOCK_ATTEMPTS] ?: 0) + 1
+            val delayMs = computeLockoutDurationMs(nextAttempts)
+            val until = if (delayMs > 0L) nowMs + delayMs else (prefs[KEY_LOCKOUT_UNTIL_MS] ?: 0L)
+            prefs[KEY_FAILED_UNLOCK_ATTEMPTS] = nextAttempts
+            prefs[KEY_LOCKOUT_UNTIL_MS] = until
+            snapshot = LockoutSnapshot(nextAttempts, until)
+        }
+        return snapshot
+    }
+
+    suspend fun resetUnlockAttempts() {
+        context.sardenaDataStore.edit { prefs ->
+            prefs.remove(KEY_FAILED_UNLOCK_ATTEMPTS)
+            prefs.remove(KEY_LOCKOUT_UNTIL_MS)
+            prefs.remove(KEY_LAST_BACKGROUNDED_MS)
+        }
     }
 
     suspend fun storeEncryptedSecret(alias: String, plaintext: String) {

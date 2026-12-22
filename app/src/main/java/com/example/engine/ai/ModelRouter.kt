@@ -53,7 +53,9 @@ class ModelRouter(
     private val localEngine: StructuredLocalEngine = StructuredLocalEngine(),
     private val providerFactory: (AiProviderEntity, String) -> AiProvider = { entity, key ->
         OpenAiCompatibleProvider(entity, key)
-    }
+    },
+    private val localRuntime: LocalInferenceRuntime? = null,
+    private val localModelManager: LocalModelManager? = null
 ) {
     companion object {
         const val DEFAULT_MAX_CONTEXT_CHARS = 28_000
@@ -73,6 +75,13 @@ class ModelRouter(
             .replace(Regex("(api[_-]?key|token|secret)\\s*[:=]\\s*['\"]?[A-Za-z0-9._-]{8,}['\"]?", RegexOption.IGNORE_CASE), "$1=[REDACTED]")
     }
 
+    fun classifyBackend(providerEntity: AiProviderEntity?): InferenceBackendKind = when {
+        providerEntity == null || !providerEntity.isEnabled -> InferenceBackendKind.DETERMINISTIC_OFFLINE
+        providerEntity.providerType == "LOCAL_GGUF" -> InferenceBackendKind.REAL_LOCAL_LLM
+        providerEntity.providerType == "LOCAL_ENGINE" -> InferenceBackendKind.DETERMINISTIC_OFFLINE
+        else -> InferenceBackendKind.REMOTE_LLM
+    }
+
     /**
      * Resolves the model & provider for an employee (with optional task-level override).
      */
@@ -85,24 +94,30 @@ class ModelRouter(
             ?: db.aiRegistryDao().getModels().firstOrNull { it.isActive }
             ?: DEFAULT_LOCAL_MODEL
         val providerEntity = db.aiRegistryDao().getProvider(model.providerId)
-        val isExternal = providerEntity != null &&
-            providerEntity.isEnabled &&
-            providerEntity.providerType != "LOCAL_ENGINE"
+        val backendKind = classifyBackend(providerEntity)
+        val isExternal = backendKind == InferenceBackendKind.REMOTE_LLM
 
-        val provider = if (isExternal) {
-            val apiKey = if (providerEntity.requiresApiKey && providerEntity.secretKeyAlias.isNotBlank()) {
-                prefs.readEncryptedSecret(providerEntity.secretKeyAlias)
-            } else ""
-            providerFactory(providerEntity, apiKey)
-        } else {
-            localEngine
+        val provider = when (backendKind) {
+            InferenceBackendKind.REMOTE_LLM -> {
+                val entity = providerEntity!!
+                val apiKey = if (entity.requiresApiKey && entity.secretKeyAlias.isNotBlank()) {
+                    prefs.readEncryptedSecret(entity.secretKeyAlias)
+                } else ""
+                providerFactory(entity, apiKey)
+            }
+            InferenceBackendKind.REAL_LOCAL_LLM -> {
+                val rt = localRuntime
+                val mm = localModelManager
+                if (rt != null && mm != null) LocalGgufAiProvider(rt, mm) else localEngine
+            }
+            InferenceBackendKind.DETERMINISTIC_OFFLINE -> localEngine
         }
 
         return RouteResolution(
             providerEntity = providerEntity,
             modelEntity = model,
             provider = provider,
-            isExternalLlm = isExternal
+            isExternalLlm = isExternal || (backendKind == InferenceBackendKind.REAL_LOCAL_LLM && localRuntime != null && localModelManager != null)
         )
     }
 

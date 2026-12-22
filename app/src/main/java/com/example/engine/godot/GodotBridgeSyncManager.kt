@@ -50,6 +50,19 @@ class GodotBridgeSyncManager(
 
     fun currentSequence(): Long = sequenceGen.get()
 
+    /**
+     * Atomically allocates the next monotonic sequence number.
+     * Preferred over reading currentSequence() + 1L from callers.
+     */
+    fun nextSequence(): Long = sequenceGen.incrementAndGet()
+
+    private fun advanceSequenceTo(seq: Long) {
+        while (true) {
+            val cur = sequenceGen.get()
+            if (seq <= cur || sequenceGen.compareAndSet(cur, seq)) return
+        }
+    }
+
     fun stampAndDispatch(event: OfficeEvent): Boolean {
         synchronized(lock) {
             if (event.id.isBlank()) {
@@ -60,13 +73,28 @@ class GodotBridgeSyncManager(
                 _stats.value = _stats.value.copy(duplicatesIgnored = _stats.value.duplicatesIgnored + 1)
                 return false
             }
-            val seq = if (event.sequenceNumber > 0L) event.sequenceNumber else sequenceGen.incrementAndGet()
-            val stamped = if (event.sequenceNumber > 0L) event else event.copy(sequenceNumber = seq)
-            seenEventIds[stamped.id] = true
 
             val prev = _stats.value
+            val isPreSequenced = event.sequenceNumber > 0L
+            if (isPreSequenced && prev.lastSequenceAccepted > 0L && event.sequenceNumber <= prev.lastSequenceAccepted) {
+                _stats.value = prev.copy(
+                    duplicatesIgnored = prev.duplicatesIgnored + 1,
+                    lastError = "Rejected stale/out-of-order event sequence ${event.sequenceNumber} (last accepted: ${prev.lastSequenceAccepted})."
+                )
+                return false
+            }
+
+            val seq = if (isPreSequenced) {
+                advanceSequenceTo(event.sequenceNumber)
+                event.sequenceNumber
+            } else {
+                sequenceGen.incrementAndGet()
+            }
+            val stamped = if (isPreSequenced) event else event.copy(sequenceNumber = seq)
+            seenEventIds[stamped.id] = true
+
             val unknownBump = if (stamped.type == OfficeEventType.UNKNOWN) 1 else 0
-            // Detect sequence gap only for externally numbered sequences
+            // Detect sequence gap for externally numbered sequences
             val gapDetected = prev.lastSequenceAccepted > 0L && seq > prev.lastSequenceAccepted + 1L
 
             return try {
@@ -75,7 +103,7 @@ class GodotBridgeSyncManager(
                     lastSequenceDispatched = maxOf(prev.lastSequenceDispatched, seq),
                     lastSequenceAccepted = maxOf(prev.lastSequenceAccepted, seq),
                     unknownEventsSeen = prev.unknownEventsSeen + unknownBump,
-                    lastError = if (gapDetected) "Sequence gap detected (${prev.lastSequenceAccepted} -> $seq); resync recommended." else null
+                    lastError = if (gapDetected) "Sequence gap detected (${prev.lastSequenceAccepted} -> $seq); resync triggered." else null
                 )
                 if (gapDetected) {
                     lastSnapshot?.let { triggerFullResync(it, reason = "sequence_gap") }

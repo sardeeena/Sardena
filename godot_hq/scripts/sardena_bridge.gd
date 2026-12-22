@@ -60,6 +60,7 @@ func apply_full_sync(snapshot_json: String) -> void:
 		return # Never roll the scene back to an older full-state snapshot.
 	if seq > 0:
 		_last_sequence = seq
+	_seen_event_ids.clear()
 	full_sync_received.emit(dict)
 
 func receive_sardena_event(event_json: String) -> void:
@@ -77,17 +78,17 @@ func receive_sardena_event(event_json: String) -> void:
 	var event_id := str(evt.get("id", ""))
 	if event_id.is_empty():
 		return
+	var seq := int(evt.get("sequenceNumber", 0))
+	if seq > 0 and _last_sequence > 0 and seq <= _last_sequence:
+		return # Stale or already covered by the last accepted event/full sync.
 	if _seen_event_ids.has(event_id):
 		return # Idempotent duplicate ignore
+	if _last_sequence > 0 and seq > _last_sequence + 1:
+		emit_outbound_intent({"action": "REQUEST_RESYNC", "reason": "sequence_gap_" + str(_last_sequence) + "_to_" + str(seq)})
+		return # Wait for full sync snapshot rather than skipping missing events.
 	_seen_event_ids.append(event_id)
 	if _seen_event_ids.size() > MAX_DEDUP_IDS:
 		_seen_event_ids.pop_front()
-
-	var seq := int(evt.get("sequenceNumber", 0))
-	if seq > 0 and seq <= _last_sequence:
-		return # Stale or already covered by the last full sync.
-	if _last_sequence > 0 and seq > _last_sequence + 1:
-		emit_outbound_intent({"action": "REQUEST_RESYNC", "reason": "sequence_gap"})
 	if seq > _last_sequence:
 		_last_sequence = seq
 

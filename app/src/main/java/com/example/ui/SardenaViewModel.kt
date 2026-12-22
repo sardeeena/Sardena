@@ -224,13 +224,46 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
 
     fun unlockWithPasscode(passcode: String, onResult: (Boolean) -> Unit) {
         viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val lockout = prefs.getLockoutSnapshot()
+            if (lockout.isLockedOut(now)) {
+                val secs = ((lockout.remainingLockoutMs(now) + 999L) / 1000L).coerceAtLeast(1L)
+                _snackbar.value = "Too many failed attempts. Wait ${secs}s before trying again."
+                onResult(false)
+                return@launch
+            }
             val owner = db.ownerDao().getOwner() ?: return@launch onResult(false)
             val ok = prefs.verifyPasscode(passcode, owner.passcodeHash, owner.passcodeSalt)
             if (ok) {
-                db.ownerDao().updateLastUnlocked(owner.id, System.currentTimeMillis())
+                prefs.resetUnlockAttempts()
+                db.ownerDao().updateLastUnlocked(owner.id, now)
                 _authGate.value = AuthGateState.Unlocked(owner)
+                onResult(true)
+            } else {
+                val updated = prefs.recordFailedUnlockAttempt(now)
+                val remainingMs = updated.remainingLockoutMs(now)
+                if (remainingMs > 0L) {
+                    val secs = ((remainingMs + 999L) / 1000L).coerceAtLeast(1L)
+                    _snackbar.value = "Incorrect passcode (${updated.failedAttempts} attempts). Locked for ${secs}s."
+                }
+                onResult(false)
             }
-            onResult(ok)
+        }
+    }
+
+    fun onAppBackgrounded() {
+        viewModelScope.launch {
+            if (_authGate.value is AuthGateState.Unlocked) {
+                prefs.recordBackgroundedAt(System.currentTimeMillis())
+            }
+        }
+    }
+
+    fun onAppResumed() {
+        viewModelScope.launch {
+            if (_authGate.value is AuthGateState.Unlocked && prefs.shouldLockOnResume()) {
+                db.ownerDao().getOwner()?.let { _authGate.value = AuthGateState.Locked(it) }
+            }
         }
     }
 
@@ -411,6 +444,10 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
 
     // --- Strict M2 Approval Lifecycle ---
     fun decideApproval(approval: ApprovalEntity, decision: String, note: String) {
+        if (_authGate.value !is AuthGateState.Unlocked) {
+            _snackbar.value = "Session locked. Unlock as Owner before deciding approvals."
+            return
+        }
         viewModelScope.launch {
             orchestrator.decideApproval(approval.id, decision, note, authOwnerName())
                 .onSuccess { updated ->
@@ -426,6 +463,10 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun executeApprovedAction(approval: ApprovalEntity) {
+        if (_authGate.value !is AuthGateState.Unlocked) {
+            _snackbar.value = "Session locked. Unlock as Owner before executing approved actions."
+            return
+        }
         viewModelScope.launch {
             orchestrator.executeApprovedAction(approval.id, authOwnerName())
                 .onSuccess { msg -> _snackbar.value = msg }

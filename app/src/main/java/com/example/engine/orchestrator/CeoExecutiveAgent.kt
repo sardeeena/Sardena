@@ -500,7 +500,7 @@ class CeoExecutiveAgent(
             if (score == 0) return@mapNotNull null
             val assignee = CapabilityGuard.selectBestAssignee(staff, tokens) ?: return@mapNotNull null
             Triple(dept, assignee, score)
-        }.sortedByDescending { it.third }.take(5)
+        }.sortedByDescending { it.third }.take(16)
 
         val steps = mutableListOf<CeoPlanStepEntity>()
         val stepIds = rankedDepts.map { "step-${UUID.randomUUID().toString().take(8)}" }

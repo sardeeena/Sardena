@@ -105,6 +105,11 @@ fun SettingsScreen(
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text("Native Local Runtime Status", style = MaterialTheme.typography.titleMedium, color = SardenaTheme.extended.gold)
                                 Text(LlamaCppNativeContract.STATUS_NOTE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    "On-device GGUF catalog: ${com.example.engine.ai.LocalModelManager.REFERENCE_CATALOG.size} reference profile(s) (metadata only; zero weights bundled in APK).",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }

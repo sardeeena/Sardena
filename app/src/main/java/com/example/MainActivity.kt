@@ -25,4 +25,14 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onStop() {
+        viewModel.onAppBackgrounded()
+        super.onStop()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        viewModel.onAppResumed()
+    }
 }

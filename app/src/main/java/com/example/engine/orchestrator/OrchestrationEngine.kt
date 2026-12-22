@@ -113,7 +113,7 @@ class OrchestrationEngine(
         meetingId: String? = null,
         metadata: Map<String, String> = emptyMap()
     ) {
-        val nextSeq = godotSyncManager.currentSequence() + 1L
+        val nextSeq = godotSyncManager.nextSequence()
         val event = OfficeEvent(
             id = UUID.randomUUID().toString(),
             type = type,
@@ -2632,16 +2632,23 @@ class OrchestrationEngine(
 
     /**
      * Dynamic relevance matcher across ALL departments (including user-created ones)
-     * and ALL active employees (no fixed team cap).
+     * and ALL active employees with no fixed 4-department ceiling.
+     * Supports multi-employee delegation within the same department when additional
+     * specialists match the directive scope and capacity permits.
      */
-    private fun selectRelevantSpecialists(
+    internal fun selectRelevantSpecialists(
         lowerDirective: String,
         depts: List<DepartmentEntity>,
-        employees: List<EmployeeEntity>
+        employees: List<EmployeeEntity>,
+        maxAssignments: Int = DEFAULT_MAX_DELEGATION_ASSIGNMENTS
     ): List<Pair<DepartmentEntity, EmployeeEntity>> {
         val tokens = lowerDirective.split(Regex("[^a-z0-9]+")).filter { it.length >= 4 }.toSet()
-        val scored = depts.mapNotNull { dept ->
-            val staff = employees.filter { it.departmentId == dept.id }
+        val isLargeScope = lowerDirective.length >= 120 ||
+            listOf("company-wide", "all departments", "cross-functional", "full launch", "enterprise", "comprehensive", "parallel")
+                .any { lowerDirective.contains(it) }
+
+        val rankedDepts = depts.mapNotNull { dept ->
+            val staff = employees.filter { it.departmentId == dept.id && it.status == "ACTIVE" }
             if (staff.isEmpty()) return@mapNotNull null
 
             val deptHaystack = "${dept.name} ${dept.code} ${dept.description} ${dept.objectives}".lowercase()
@@ -2652,10 +2659,10 @@ class OrchestrationEngine(
             if (dept.code == "TECH" && (lowerDirective.contains("app") || lowerDirective.contains("software") || lowerDirective.contains("api") || lowerDirective.contains("security") || lowerDirective.contains("build"))) score += 5
             if (dept.code == "LEG" && (lowerDirective.contains("legal") || lowerDirective.contains("contract") || lowerDirective.contains("compliance") || lowerDirective.contains("invest"))) score += 4
             if (dept.code == "SLS" && (lowerDirective.contains("sales") || lowerDirective.contains("email") || lowerDirective.contains("outreach") || lowerDirective.contains("lead"))) score += 5
+            if (dept.code == "HR" && (lowerDirective.contains("hire") || lowerDirective.contains("recruit") || lowerDirective.contains("talent") || lowerDirective.contains("onboard"))) score += 5
             if (dept.code == "OPS" && score == 0) score = 1
 
-            // Pick best matching specialist/lead by skills & seniority
-            val bestEmp = staff.maxByOrNull { emp ->
+            val scoredStaff = staff.map { emp ->
                 val skillHits = tokens.count { emp.skillsCsv.lowercase().contains(it) || emp.jobTitle.lowercase().contains(it) }
                 val seniorityBonus = when (emp.seniority) {
                     "C_LEVEL" -> 3
@@ -2663,14 +2670,50 @@ class OrchestrationEngine(
                     "MANAGER" -> 1
                     else -> 0
                 }
-                skillHits * 3 + seniorityBonus
-            } ?: return@mapNotNull null
+                emp to (skillHits * 3 + seniorityBonus)
+            }.sortedWith(compareByDescending<Pair<EmployeeEntity, Int>> { it.second }.thenBy { it.first.tasksCompleted })
 
-            Triple(dept, bestEmp, score)
-        }.filter { it.third > 0 }.sortedByDescending { it.third }
+            // Keep every genuinely relevant department (not just top 4).
+            if (score <= 0) return@mapNotNull null
+            Triple(dept, scoredStaff, score)
+        }.sortedByDescending { it.third }
 
-        // Return only genuinely relevant departments (min 1, no spamming every department)
-        return scored.take(4).map { it.first to it.second }
+        val effectiveCap = maxAssignments.coerceIn(1, HARD_MAX_DELEGATION_ASSIGNMENTS)
+        val assignments = mutableListOf<Pair<DepartmentEntity, EmployeeEntity>>()
+
+        // First pass: assign the best-matched specialist from every relevant department.
+        for ((dept, rankedStaff, _) in rankedDepts) {
+            if (assignments.size >= effectiveCap) break
+            assignments.add(dept to rankedStaff.first().first)
+        }
+
+        // Second pass: for broader directives, allow additional matching specialists inside the same department.
+        if (isLargeScope) {
+            for ((dept, rankedStaff, _) in rankedDepts) {
+                for ((emp, empScore) in rankedStaff.drop(1)) {
+                    if (assignments.size >= effectiveCap) break
+                    if (empScore >= 3 || rankedDepts.size <= 3) {
+                        assignments.add(dept to emp)
+                    }
+                }
+            }
+        }
+
+        // Fallback if no department scored above 0 (e.g., all custom departments without matching keywords)
+        if (assignments.isEmpty()) {
+            val fallbackDept = depts.firstOrNull()
+            val fallbackEmp = fallbackDept?.let { d -> employees.firstOrNull { it.departmentId == d.id && it.status == "ACTIVE" } }
+            if (fallbackDept != null && fallbackEmp != null) {
+                assignments.add(fallbackDept to fallbackEmp)
+            }
+        }
+
+        return assignments
+    }
+
+    companion object {
+        const val DEFAULT_MAX_DELEGATION_ASSIGNMENTS = 16
+        const val HARD_MAX_DELEGATION_ASSIGNMENTS = 32
     }
 
     private fun detectSensitiveActionType(lower: String): String? = when {

@@ -9,13 +9,17 @@ const WORLD_SCALE := 2.4
 var _grid: AStarGrid2D
 var _world_w := 0.0
 var _world_h := 0.0
+var _cell_size := CELL
 
 func rebuild(snapshot: Dictionary) -> void:
-	_world_w = float(snapshot.get("worldWidth", 10.0)) * WORLD_SCALE
-	_world_h = float(snapshot.get("worldHeight", 10.0)) * WORLD_SCALE
+	_world_w = maxf(4.0, float(snapshot.get("worldWidth", 10.0)) * WORLD_SCALE)
+	_world_h = maxf(4.0, float(snapshot.get("worldHeight", 10.0)) * WORLD_SCALE)
+	# Scale cell size softly for very large headquarters so grid rebuild stays bounded on Android.
+	var max_dim := maxf(_world_w, _world_h)
+	_cell_size = maxf(CELL, max_dim / 120.0)
 	_grid = AStarGrid2D.new()
-	_grid.region = Rect2i(0, 0, maxi(2, ceili(_world_w / CELL)), maxi(2, ceili(_world_h / CELL)))
-	_grid.cell_size = Vector2(CELL, CELL)
+	_grid.region = Rect2i(0, 0, clampi(ceili(_world_w / _cell_size), 2, 160), clampi(ceili(_world_h / _cell_size), 2, 160))
+	_grid.cell_size = Vector2(_cell_size, _cell_size)
 	_grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_NEVER
 	_grid.default_compute_heuristic = AStarGrid2D.HEURISTIC_MANHATTAN
 	_grid.default_estimate_heuristic = AStarGrid2D.HEURISTIC_MANHATTAN
@@ -97,7 +101,7 @@ func _mark_zone_obstacles(zone: Dictionary) -> void:
 
 func _mark_segment(a: Vector2, b: Vector2) -> void:
 	var distance := a.distance_to(b)
-	var steps := maxi(1, ceili(distance / (CELL * 0.45)))
+	var steps := maxi(1, ceili(distance / (_cell_size * 0.45)))
 	for i in range(steps + 1):
 		var p := a.lerp(b, float(i) / float(steps))
 		var id := _world_to_cell(Vector3(p.x, 0.0, p.y))
@@ -127,10 +131,10 @@ func _nearest_walkable(origin: Vector2i) -> Vector2i:
 	return Vector2i(-1, -1)
 
 func _world_to_cell(pos: Vector3) -> Vector2i:
-	return Vector2i(roundi((pos.x + _world_w * 0.5) / CELL), roundi((pos.z + _world_h * 0.5) / CELL))
+	return Vector2i(roundi((pos.x + _world_w * 0.5) / _cell_size), roundi((pos.z + _world_h * 0.5) / _cell_size))
 
 func _cell_to_world(id: Vector2i) -> Vector3:
-	return Vector3(float(id.x) * CELL - _world_w * 0.5, 0.05, float(id.y) * CELL - _world_h * 0.5)
+	return Vector3(float(id.x) * _cell_size - _world_w * 0.5, 0.05, float(id.y) * _cell_size - _world_h * 0.5)
 
 func _logical_to_world(gx: float, gy: float) -> Vector3:
 	return Vector3(gx * WORLD_SCALE - _world_w * 0.5, 0.05, gy * WORLD_SCALE - _world_h * 0.5)

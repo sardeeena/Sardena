@@ -6,16 +6,21 @@ import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Xml
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import androidx.core.content.FileProvider
 import com.example.data.db.CompanySeeder
 import com.example.data.db.DeliverableEntity
 import com.example.data.db.ExecutionOrigin
+import org.xmlpull.v1.XmlPullParser
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 class DeliverableFileManager(private val context: Context) {
@@ -32,6 +37,28 @@ class DeliverableFileManager(private val context: Context) {
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             "application/vnd.openxmlformats-officedocument.presentationml.presentation"
         )
+
+        private const val MAX_XLSX_ENTRIES = 64
+        private const val MAX_XLSX_UNCOMPRESSED_BYTES = 16L * 1024L * 1024L // 16 MB zip-bomb cap
+        private const val MAX_XLSX_ROWS = 5000
+        private const val MAX_XLSX_COLS = 128
+
+        private val FORMULA_TRIGGER_CHARS = setOf('=', '+', '-', '@', '\t', '\r')
+        private val SAFE_FORMULA_REGEX = Regex("^[A-Za-z0-9_.,:+\\-*/()\\s$]{1,200}$")
+        private val BLOCKED_FORMULA_TOKENS = listOf("WEBSERVICE", "HYPERLINK", "IMPORT", "DDE", "CMD|", "EXEC", "SHELL", "FILTERXML")
+
+        fun neutralizeSpreadsheetText(raw: String): String {
+            if (raw.isEmpty()) return raw
+            return if (raw.first() in FORMULA_TRIGGER_CHARS) "'$raw" else raw
+        }
+
+        internal fun sanitizeTrustedFormula(raw: String): String? {
+            val expr = raw.trim().removePrefix("=").trim()
+            if (expr.isEmpty() || !SAFE_FORMULA_REGEX.matches(expr)) return null
+            val upper = expr.uppercase()
+            if (BLOCKED_FORMULA_TOKENS.any { upper.contains(it) }) return null
+            return expr
+        }
     }
 
     fun importConversationAttachment(
@@ -285,6 +312,13 @@ class DeliverableFileManager(private val context: Context) {
 
     /**
      * Generates a standards-compliant OpenXML .xlsx workbook locally without heavy POI dependencies.
+     *
+     * Security guarantees:
+     * - Ordinary values from [headers] and [rows] are NEVER emitted as spreadsheet formulas (`<f>`).
+     * - Strings beginning with spreadsheet formula triggers (`=`, `+`, `-`, `@`, `\t`, `\r`) are
+     *   neutralized as safe text values.
+     * - Only entries explicitly supplied in [trustedFormulas] (keyed by 0-based `(dataRowIndex, colIndex)`)
+     *   may emit `<f>` formula nodes, and formula syntax is restricted to safe non-external expressions.
      */
     fun writeXlsxDeliverable(
         title: String,
@@ -299,7 +333,8 @@ class DeliverableFileManager(private val context: Context) {
         executionOrigin: String = ExecutionOrigin.NONE.name,
         validationStatus: String = "PENDING",
         validationNotes: String = "",
-        currentVersion: Int = 1
+        currentVersion: Int = 1,
+        trustedFormulas: Map<Pair<Int, Int>, String> = emptyMap()
     ): DeliverableEntity {
         val fileName = sanitizeFileName(title, "xlsx")
         val file = safeResolve(fileName)
@@ -314,13 +349,19 @@ class DeliverableFileManager(private val context: Context) {
                 append("""<row r="$rNum">""")
                 row.forEachIndexed { cIdx, cellVal ->
                     val ref = "${colLetter(cIdx)}$rNum"
-                    val numeric = if (rIdx > 0) cellVal.toDoubleOrNull() else null
-                    if (numeric != null) {
-                        append("""<c r="$ref"><v>$numeric</v></c>""")
-                    } else if (cellVal.startsWith("=")) {
-                        append("""<c r="$ref"><f>${escapeXml(cellVal.drop(1))}</f></c>""")
-                    } else {
-                        append("""<c r="$ref" t="inlineStr"><is><t>${escapeXml(cellVal)}</t></is></c>""")
+                    val trustedFormula = if (rIdx > 0) trustedFormulas[(rIdx - 1) to cIdx] else null
+                    val numeric = if (rIdx > 0 && trustedFormula == null) cellVal.toDoubleOrNull()?.takeIf { it.isFinite() } else null
+                    when {
+                        trustedFormula != null -> {
+                            val cleanFormula = sanitizeTrustedFormula(trustedFormula)
+                            if (cleanFormula != null) {
+                                append("""<c r="$ref"><f>${escapeXml(cleanFormula)}</f></c>""")
+                            } else {
+                                append("""<c r="$ref" t="inlineStr"><is><t>${escapeXml(neutralizeSpreadsheetText(cellVal))}</t></is></c>""")
+                            }
+                        }
+                        numeric != null -> append("""<c r="$ref"><v>$numeric</v></c>""")
+                        else -> append("""<c r="$ref" t="inlineStr"><is><t>${escapeXml(neutralizeSpreadsheetText(cellVal))}</t></is></c>""")
                     }
                 }
                 append("</row>")
@@ -358,12 +399,187 @@ class DeliverableFileManager(private val context: Context) {
         )
     }
 
+    data class XlsxWorksheetData(
+        val sheetName: String,
+        val rows: List<List<String>>
+    )
+
+    /**
+     * Safely reads worksheets from an OpenXML `.xlsx` archive with strict zip-bomb bounds
+     * and XXE-disabled XML parsing. Formulas are never evaluated during import.
+     */
+    fun readXlsxWorkbook(bytes: ByteArray): Result<List<XlsxWorksheetData>> =
+        readXlsxWorkbook(ByteArrayInputStream(bytes))
+
+    fun readXlsxWorkbook(inputStream: InputStream): Result<List<XlsxWorksheetData>> = runCatching {
+        val entries = mutableMapOf<String, ByteArray>()
+        var totalBytes = 0L
+        var entryCount = 0
+
+        ZipInputStream(inputStream).use { zip ->
+            var entry = zip.nextEntry
+            while (entry != null) {
+                entryCount++
+                require(entryCount <= MAX_XLSX_ENTRIES) { "XLSX archive exceeds max entry count ($MAX_XLSX_ENTRIES)." }
+                val name = entry.name.replace('\\', '/')
+                require(!name.contains("..") && !name.startsWith("/")) { "Unsafe XLSX entry path: $name" }
+                if (!entry.isDirectory && (name == "xl/workbook.xml" || name == "xl/sharedStrings.xml" || name.startsWith("xl/worksheets/"))) {
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(8192)
+                    var read = zip.read(buf)
+                    while (read != -1) {
+                        totalBytes += read
+                        require(totalBytes <= MAX_XLSX_UNCOMPRESSED_BYTES) { "XLSX decompressed content exceeds 16 MB safety limit." }
+                        out.write(buf, 0, read)
+                        read = zip.read(buf)
+                    }
+                    entries[name] = out.toByteArray()
+                }
+                zip.closeEntry()
+                entry = zip.nextEntry
+            }
+        }
+
+        val sharedStrings = entries["xl/sharedStrings.xml"]?.let { parseSharedStrings(it) }.orEmpty()
+        val sheetNames = entries["xl/workbook.xml"]?.let { parseWorkbookSheetNames(it) }.orEmpty()
+        val worksheetEntries = entries.entries
+            .filter { it.key.startsWith("xl/worksheets/sheet") && it.key.endsWith(".xml") }
+            .sortedBy { it.key }
+        require(worksheetEntries.isNotEmpty()) { "No worksheets found in XLSX archive." }
+
+        worksheetEntries.mapIndexed { idx, (_, xmlBytes) ->
+            val label = sheetNames.getOrNull(idx)?.ifBlank { null } ?: "Sheet${idx + 1}"
+            XlsxWorksheetData(sheetName = label, rows = parseWorksheetRows(xmlBytes, sharedStrings))
+        }
+    }
+
+    private fun newSafeXmlParser(bytes: ByteArray): XmlPullParser {
+        val parser = Xml.newPullParser()
+        runCatching { parser.setFeature("http://xml.org/sax/features/external-general-entities", false) }
+        runCatching { parser.setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+        runCatching { parser.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+        parser.setInput(ByteArrayInputStream(bytes), "UTF-8")
+        return parser
+    }
+
+    private fun parseSharedStrings(xmlBytes: ByteArray): List<String> {
+        val list = mutableListOf<String>()
+        val parser = newSafeXmlParser(xmlBytes)
+        var inSi = false
+        var inT = false
+        val current = StringBuilder()
+        var event = parser.eventType
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> when (parser.name) {
+                    "si" -> { inSi = true; current.setLength(0) }
+                    "t" -> if (inSi) inT = true
+                }
+                XmlPullParser.TEXT -> if (inSi && inT) current.append(parser.text)
+                XmlPullParser.END_TAG -> when (parser.name) {
+                    "t" -> inT = false
+                    "si" -> { inSi = false; list.add(current.toString()) }
+                }
+            }
+            event = parser.next()
+        }
+        return list
+    }
+
+    private fun parseWorkbookSheetNames(xmlBytes: ByteArray): List<String> {
+        val names = mutableListOf<String>()
+        val parser = newSafeXmlParser(xmlBytes)
+        var event = parser.eventType
+        while (event != XmlPullParser.END_DOCUMENT) {
+            if (event == XmlPullParser.START_TAG && parser.name == "sheet") {
+                names.add(parser.getAttributeValue(null, "name").orEmpty())
+            }
+            event = parser.next()
+        }
+        return names
+    }
+
+    private fun parseWorksheetRows(xmlBytes: ByteArray, sharedStrings: List<String>): List<List<String>> {
+        val rows = mutableListOf<List<String>>()
+        val parser = newSafeXmlParser(xmlBytes)
+        var currentRow: MutableList<String>? = null
+        var currentCellType = ""
+        var currentColIdx = -1
+        var inValue = false
+        var inInlineText = false
+        var inFormula = false
+        val cellBuf = StringBuilder()
+        var event = parser.eventType
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> when (parser.name) {
+                    "row" -> if (rows.size < MAX_XLSX_ROWS) currentRow = mutableListOf()
+                    "c" -> {
+                        currentCellType = parser.getAttributeValue(null, "t").orEmpty()
+                        val ref = parser.getAttributeValue(null, "r").orEmpty()
+                        currentColIdx = parseColumnIndex(ref)
+                        cellBuf.setLength(0)
+                    }
+                    "v" -> inValue = true
+                    "t" -> inInlineText = true
+                    "f" -> inFormula = true
+                }
+                XmlPullParser.TEXT -> if (inValue || inInlineText) cellBuf.append(parser.text)
+                XmlPullParser.END_TAG -> when (parser.name) {
+                    "v" -> inValue = false
+                    "t" -> inInlineText = false
+                    "f" -> inFormula = false
+                    "c" -> {
+                        val row = currentRow
+                        if (row != null && currentColIdx in 0 until MAX_XLSX_COLS) {
+                            while (row.size < currentColIdx) row.add("")
+                            val rawText = cellBuf.toString()
+                            val value = when {
+                                currentCellType == "s" -> rawText.toIntOrNull()?.let { sharedStrings.getOrNull(it) }.orEmpty()
+                                currentCellType == "b" -> if (rawText == "1") "TRUE" else "FALSE"
+                                currentCellType == "inlineStr" || currentCellType == "str" -> rawText
+                                inFormula -> ""
+                                else -> rawText
+                            }
+                            if (row.size == currentColIdx) row.add(value) else row[currentColIdx] = value
+                        }
+                    }
+                    "row" -> {
+                        currentRow?.let { rows.add(it) }
+                        currentRow = null
+                    }
+                }
+            }
+            event = parser.next()
+        }
+        return rows
+    }
+
+    private fun parseColumnIndex(cellRef: String): Int {
+        val letters = cellRef.takeWhile { it.isLetter() }.uppercase()
+        if (letters.isEmpty()) return -1
+        var idx = 0
+        for (ch in letters) {
+            idx = idx * 26 + (ch - 'A' + 1)
+        }
+        return idx - 1
+    }
+
     fun readPreview(deliverable: DeliverableEntity): String {
         val file = safeResolve(deliverable.fileName)
         if (!file.exists()) return "File not found on local storage."
         return when (deliverable.format.uppercase()) {
             "PDF" -> "PDF Document • ${deliverable.sizeBytes} bytes\nSHA-256: ${deliverable.sha256.take(16)}...\n\nSummary:\n${deliverable.summary}\n\nTap Export / Open to view full PDF in your device reader."
-            "XLSX" -> "Excel OpenXML Workbook (.xlsx) • ${deliverable.sizeBytes} bytes\nSHA-256: ${deliverable.sha256.take(16)}...\n\nSummary:\n${deliverable.summary}\n\nTap Export / Open to open in a spreadsheet viewer."
+            "XLSX" -> {
+                val parsed = runCatching { readXlsxWorkbook(file.readBytes()).getOrNull() }.getOrNull()
+                val sheetSummary = parsed?.joinToString("\n") { sheet ->
+                    val previewRows = sheet.rows.take(8).joinToString("\n") { it.joinToString(" | ") }
+                    "Sheet: ${sheet.sheetName} (${sheet.rows.size} rows)\n$previewRows"
+                }
+                "Excel OpenXML Workbook (.xlsx) • ${deliverable.sizeBytes} bytes\nSHA-256: ${deliverable.sha256.take(16)}...\n\n" +
+                    (sheetSummary ?: "Summary:\n${deliverable.summary}") +
+                    "\n\nTap Export / Open to open in a spreadsheet viewer."
+            }
             else -> runCatching { file.readText(Charsets.UTF_8).take(6000) }.getOrDefault("Unable to read preview.")
         }
     }

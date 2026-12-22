@@ -194,13 +194,15 @@ object ProviderUrlValidator {
         if (originalUri.scheme.equals("https", true) && target.scheme.equals("http", true)) {
             return Result.failure(SecurityException("Blocked HTTPS-to-HTTP redirect downgrade."))
         }
-        val origOrigin = "${originalUri.scheme?.lowercase()}://${originalUri.host?.lowercase()}:${effectivePort(originalUri)}"
-        val targetOrigin = "${target.scheme?.lowercase()}://${target.host?.lowercase()}:${effectivePort(target)}"
-        if (hasApiKey && origOrigin != targetOrigin) {
-            return Result.failure(SecurityException("Blocked cross-origin redirect that could leak API credentials."))
-        }
         val origHost = originalUri.host?.lowercase()?.trim('[', ']').orEmpty()
         val targetHost = target.host?.lowercase()?.trim('[', ']').orEmpty()
+        val origOrigin = "${originalUri.scheme?.lowercase()}://$origHost:${effectivePort(originalUri)}"
+        val targetOrigin = "${target.scheme?.lowercase()}://$targetHost:${effectivePort(target)}"
+        // Always block cross-origin redirects even when no API key is configured,
+        // so prompts, company context, and cookies can never leak to another origin.
+        if (origOrigin != targetOrigin) {
+            return Result.failure(SecurityException("Blocked cross-origin redirect ($origOrigin -> $targetOrigin) to prevent credential or data leakage."))
+        }
         val origIsLoopback = origHost in LOOPBACK_HOSTS || origHost == "10.0.2.2"
         val targetIsLoopback = targetHost in LOOPBACK_HOSTS || targetHost == "10.0.2.2"
         if (!origIsLoopback && targetIsLoopback) {
@@ -542,6 +544,11 @@ class OpenAiCompatibleProvider(
                 return Result.failure(SecurityException(check.exceptionOrNull()?.message ?: "Unsafe redirect blocked."))
             }
             val nextUri = check.getOrThrow()
+            // Preserve HTTP method only for 307/308; reject ambiguous 301/302/303 redirects on POST
+            // rather than silently dropping or re-sending the request payload.
+            if (currentReq.method == "POST" && code !in listOf(307, 308)) {
+                return Result.failure(SecurityException("Blocked HTTP $code redirect on POST request to preserve payload integrity."))
+            }
             currentReq = currentReq.newBuilder().url(nextUri.toString()).build()
             currentUri = nextUri
             redirects++
