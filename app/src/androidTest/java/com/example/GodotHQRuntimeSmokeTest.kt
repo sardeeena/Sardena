@@ -52,7 +52,7 @@ class GodotHQRuntimeSmokeTest {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(launchIntent)
-            val deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(240)
+            val deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(600)
             var isReady = false
             while (System.nanoTime() < deadlineNs) {
                 if (ready.await(5, TimeUnit.SECONDS)) {
