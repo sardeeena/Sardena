@@ -286,7 +286,9 @@ fun SardenaApp(viewModel: SardenaViewModel, initialConversationId: String? = nul
                         onResyncOffice = viewModel::resyncOffice,
                         onFocusZone = viewModel::focusOfficeZone,
                         onFollowEmployee = viewModel::followOfficeEmployee,
-                        onResetCamera = viewModel::resetOfficeCamera
+                        onResetCamera = viewModel::resetOfficeCamera,
+                        workflows = state.workflows,
+                        onOpenWorkflow = { currentRoute = "owner" }
                     )
                     "departments" -> DepartmentsScreen(
                         departments = state.departments,
@@ -447,7 +449,11 @@ fun SardenaApp(viewModel: SardenaViewModel, initialConversationId: String? = nul
                         onCreateBackupBytes = viewModel::createBackupBytes,
                         onInspectBackup = viewModel::inspectBackupArchive,
                         onConfirmRestore = viewModel::confirmRestoreBackup,
-                        onDismissRestore = viewModel::dismissRestorePreview
+                        onDismissRestore = viewModel::dismissRestorePreview,
+                        onRefreshCredentialHealth = viewModel::refreshCredentialHealth,
+                        onResetEncryptedCredentials = viewModel::resetEncryptedCredentialsAndRotateKey,
+                        onRefreshConnectors = viewModel::refreshConnectors,
+                        onSaveEmailConnector = viewModel::saveEmailConnectorConfig
                     )
                 }
             }

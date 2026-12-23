@@ -394,5 +394,13 @@ jobs:
           name: sardena-ops-reports
           path: |
             app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/
             app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-debug.xml
+            ${{ runner.temp }}/sardena-emulator.log
+            ${{ runner.temp }}/sardena-instrumentation.log
+            /tmp/godot-android-import.log
+            /tmp/godot-aar-export.log
+            /tmp/godot-aar-export-retry.log
+          if-no-files-found: warn
           retention-days: 14

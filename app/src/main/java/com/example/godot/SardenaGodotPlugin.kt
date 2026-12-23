@@ -15,8 +15,19 @@ class SardenaGodotPlugin(
     private val initialSnapshot: String
 ) : GodotPlugin(godot) {
 
-    private var engineReady = false
-    private var latestSnapshot: String = initialSnapshot
+    companion object {
+        val ALLOWED_INTENT_ACTIONS: Set<String> = setOf(
+            "SELECT_EMPLOYEE",
+            "SELECT_DEPARTMENT",
+            "SELECT_MEETING",
+            "SELECT_WORKFLOW",
+            "CAMERA_CHANGED",
+            "RENDER_ERROR"
+        )
+    }
+
+    @Volatile private var engineReady = false
+    @Volatile private var latestSnapshot: String = initialSnapshot
     private var pendingSnapshot: String? = null
     private val pendingEvents = ArrayDeque<String>()
 
@@ -33,17 +44,23 @@ class SardenaGodotPlugin(
     )
 
     override fun onGodotMainLoopStarted() {
-        engineReady = true
-        val snapshot = pendingSnapshot ?: initialSnapshot
-        pendingSnapshot = null
-        emitSignal("sardena_full_sync", snapshot)
-        while (pendingEvents.isNotEmpty()) {
-            emitSignal("sardena_event", pendingEvents.removeFirst())
+        val snapshot: String
+        val queuedEvents: List<String>
+        synchronized(pendingEvents) {
+            engineReady = true
+            snapshot = pendingSnapshot ?: initialSnapshot
+            pendingSnapshot = null
+            queuedEvents = pendingEvents.toList()
+            pendingEvents.clear()
         }
+        emitSignal("sardena_full_sync", snapshot)
+        queuedEvents.forEach { emitSignal("sardena_event", it) }
         getActivity()?.let { activity ->
             activity.sendBroadcast(
                 android.content.Intent(GodotHQActivity.ACTION_GODOT_READY)
                     .setPackage(activity.packageName)
+                    .putExtra(GodotHQActivity.EXTRA_RUNTIME_STATE, GodotRuntimeState.MAIN_LOOP_READY.name)
+                    .putExtra(GodotHQActivity.EXTRA_DIAGNOSTIC_DETAIL, "onGodotMainLoopStarted")
             )
         }
     }
@@ -53,7 +70,7 @@ class SardenaGodotPlugin(
         val action = runCatching { JSONObject(payload).optString("action").uppercase() }.getOrDefault("")
         when (action) {
             "REQUEST_RESYNC" -> dispatchFullSyncJson(latestSnapshot)
-            "SELECT_EMPLOYEE", "SELECT_DEPARTMENT", "SELECT_MEETING", "CAMERA_CHANGED", "RENDER_ERROR" -> {
+            in ALLOWED_INTENT_ACTIONS -> {
                 getActivity()?.let { activity ->
                     activity.sendBroadcast(
                         android.content.Intent(GodotHQActivity.ACTION_GODOT_INTENT)
@@ -66,8 +83,13 @@ class SardenaGodotPlugin(
     }
 
     fun dispatchFullSyncJson(snapshotJson: String) {
-        latestSnapshot = snapshotJson
-        if (engineReady) emitSignal("sardena_full_sync", snapshotJson) else pendingSnapshot = snapshotJson
+        val readyNow: Boolean
+        synchronized(pendingEvents) {
+            latestSnapshot = snapshotJson
+            readyNow = engineReady
+            if (!readyNow) pendingSnapshot = snapshotJson
+        }
+        if (readyNow) emitSignal("sardena_full_sync", snapshotJson)
     }
 
     fun dispatchCameraCommand(command: String, targetId: String = "") {
@@ -78,12 +100,15 @@ class SardenaGodotPlugin(
     }
 
     fun dispatchEventJson(eventJson: String) {
-        if (engineReady) {
-            emitSignal("sardena_event", eventJson)
-        } else {
-            if (pendingEvents.size >= 128) pendingEvents.removeFirst()
-            pendingEvents.addLast(eventJson)
+        val readyNow: Boolean
+        synchronized(pendingEvents) {
+            readyNow = engineReady
+            if (!readyNow) {
+                if (pendingEvents.size >= 128) pendingEvents.removeFirst()
+                pendingEvents.addLast(eventJson)
+            }
         }
+        if (readyNow) emitSignal("sardena_event", eventJson)
     }
 
     @UsedByGodot

@@ -86,7 +86,17 @@ class OrchestrationEngine(
     val managementIntelligence = ManagementIntelligenceEngine(db, workforceManager, knowledgeService, godotSyncManager)
     // M10 autonomous operations, workflow execution, tools, QA & metrics engines
     val approvalPolicyEngine = ApprovalPolicyEngine(db)
-    val toolRegistry = ToolRegistryAndExecutor(db, approvalPolicyEngine, files, knowledgeService, agentCommEngine)
+    val externalConnectorRegistry = com.example.engine.operations.ExternalConnectorRegistry().apply {
+        register(com.example.engine.operations.HttpEmailApiConnector(prefs))
+    }
+    val toolRegistry = ToolRegistryAndExecutor(
+        db,
+        approvalPolicyEngine,
+        files,
+        knowledgeService,
+        agentCommEngine,
+        connectorRegistry = externalConnectorRegistry
+    )
     val workflowTemplates = WorkflowTemplates(db)
     val workflowEngine = AutonomousWorkflowEngine(
         db = db,
@@ -1811,12 +1821,27 @@ class OrchestrationEngine(
     }
 
     suspend fun testProviderConnection(provider: AiProviderEntity): ProviderHealthResult {
-        val apiKey = if (provider.requiresApiKey) prefs.readEncryptedSecret(provider.secretKeyAlias) else ""
         if (provider.providerType == "LOCAL_ENGINE") {
             val res = ProviderHealthResult("HEALTHY", "Built-in deterministic offline engine ready (not an LLM).", listOf("sardena-workflow-v1"), true)
             db.aiRegistryDao().updateProviderHealth(provider.id, res.status, res.checkedAt, res.checkedAt, "")
             return res
         }
+        val apiKey = if (provider.requiresApiKey && provider.secretKeyAlias.isNotBlank()) {
+            when (val secret = prefs.readEncryptedSecretResult(provider.secretKeyAlias)) {
+                is SecurityPreferences.SecretReadResult.Found -> secret.value
+                is SecurityPreferences.SecretReadResult.Missing -> ""
+                is SecurityPreferences.SecretReadResult.Corrupted -> {
+                    val res = ProviderHealthResult("AUTH_ERROR", "Stored API key is corrupted: ${secret.reason}")
+                    db.aiRegistryDao().updateProviderHealth(provider.id, res.status, res.checkedAt, null, res.message)
+                    return res
+                }
+                is SecurityPreferences.SecretReadResult.KeystoreUnavailable -> {
+                    val res = ProviderHealthResult("AUTH_ERROR", "Keystore unavailable: ${secret.reason}")
+                    db.aiRegistryDao().updateProviderHealth(provider.id, res.status, res.checkedAt, null, res.message)
+                    return res
+                }
+            }
+        } else ""
         val models = db.aiRegistryDao().getModels().filter { it.providerId == provider.id }
         val openAiProv = OpenAiCompatibleProvider(provider, apiKey)
         val res = openAiProv.testConnection(models.firstOrNull()?.modelIdentifier)
@@ -1926,12 +1951,32 @@ class OrchestrationEngine(
                 ?: AiModelEntity("local-deterministic-v1", "prov-local-engine", "Sardena Structured Workflow v1", "sardena-workflow-v1", "GENERAL", "Built-in", true)
             val prov = db.aiRegistryDao().getProvider(model.providerId)
             val useExternal = prov != null && prov.isEnabled && prov.providerType != "LOCAL_ENGINE"
-            val aiProv: AiProvider = if (useExternal) providerFactory(prov!!, prefs.readEncryptedSecret(prov.secretKeyAlias)) else localFallback
-
-            val resp = aiProv.generate(
-                AiRequest(replyByEmployee.systemInstructions, body, replyByEmployee.jobTitle, dept?.name ?: "Operations", replyByEmployee.name),
-                model
-            )
+            val resp = if (useExternal) {
+                var credentialError: AiResponse.Failure? = null
+                val secretKey = if (prov.requiresApiKey && prov.secretKeyAlias.isNotBlank()) {
+                    when (val secret = prefs.readEncryptedSecretResult(prov.secretKeyAlias)) {
+                        is SecurityPreferences.SecretReadResult.Found -> secret.value
+                        is SecurityPreferences.SecretReadResult.Missing -> ""
+                        is SecurityPreferences.SecretReadResult.Corrupted -> {
+                            credentialError = AiResponse.Failure("Stored API key is corrupted: ${secret.reason}", recoverable = false, isAuthError = true)
+                            ""
+                        }
+                        is SecurityPreferences.SecretReadResult.KeystoreUnavailable -> {
+                            credentialError = AiResponse.Failure("Keystore unavailable: ${secret.reason}", recoverable = false, isAuthError = true)
+                            ""
+                        }
+                    }
+                } else ""
+                credentialError ?: providerFactory(prov, secretKey).generate(
+                    AiRequest(replyByEmployee.systemInstructions, body, replyByEmployee.jobTitle, dept?.name ?: "Operations", replyByEmployee.name),
+                    model
+                )
+            } else {
+                localFallback.generate(
+                    AiRequest(replyByEmployee.systemInstructions, body, replyByEmployee.jobTitle, dept?.name ?: "Operations", replyByEmployee.name),
+                    model
+                )
+            }
             val replyText = when (resp) {
                 is AiResponse.Success -> "[${resp.executionOrigin.name}]\n${resp.content}"
                 is AiResponse.Failure -> "[FAILED] Provider unreachable (${resp.message}). No silent fallback applied in direct chat."

@@ -52,9 +52,26 @@ class GodotHQRuntimeSmokeTest {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(launchIntent)
-            assertTrue("Godot Android main loop never reported ready", ready.await(240, TimeUnit.SECONDS))
-            SystemClock.sleep(1_500)
+            val deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(240)
+            var isReady = false
+            while (System.nanoTime() < deadlineNs) {
+                if (ready.await(5, TimeUnit.SECONDS)) {
+                    isReady = true
+                    break
+                }
+                // Query live readiness in case the one-shot broadcast raced with process startup.
+                context.sendBroadcast(
+                    Intent(GodotHQActivity.ACTION_QUERY_READY).setPackage(context.packageName)
+                )
+            }
             val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            val hostProcessAliveNow = manager.runningAppProcesses
+                ?.any { it.processName == context.packageName + ":godot" } == true
+            assertTrue(
+                "Godot Android main loop never reported ready (hostProcessAlive=$hostProcessAliveNow, detail=${diagnostics.detail})",
+                isReady
+            )
+            SystemClock.sleep(1_500)
             val hostProcessAlive = manager.runningAppProcesses
                 ?.any { it.processName == context.packageName + ":godot" } == true
             assertTrue("Godot host process exited immediately after startup", hostProcessAlive)

@@ -36,7 +36,11 @@ class SecurityPreferences(private val context: Context) {
         private val KEY_LOCKOUT_UNTIL_MS = longPreferencesKey("lockout_until_ms")
         private val KEY_SESSION_TIMEOUT_MIN = intPreferencesKey("session_timeout_minutes")
         private val KEY_LAST_BACKGROUNDED_MS = longPreferencesKey("last_backgrounded_ms")
+        private val KEY_EMAIL_ENDPOINT = stringPreferencesKey("email_connector_endpoint")
+        private val KEY_EMAIL_FROM = stringPreferencesKey("email_connector_from")
+        private val KEY_EMAIL_ENABLED = booleanPreferencesKey("email_connector_enabled")
         private val KEY_SECRET_PREFIX = "enc_secret_"
+        const val EMAIL_API_KEY_ALIAS = "connector_email_api_key"
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
         private const val KEY_ALIAS = "sardena_ops_master_secret_key"
         private const val PBKDF2_ITERATIONS = 120_000
@@ -142,6 +146,18 @@ class SecurityPreferences(private val context: Context) {
         }
     }
 
+    /**
+     * Explicit outcome when reading an Android Keystore-protected secret from DataStore.
+     * Distinguishes absent values from corrupted ciphertexts or missing/unavailable keys
+     * so callers never treat decryption failures as an empty/unconfigured secret.
+     */
+    sealed class SecretReadResult {
+        data object Missing : SecretReadResult()
+        data class Found(val value: String) : SecretReadResult()
+        data class Corrupted(val reason: String) : SecretReadResult()
+        data class KeystoreUnavailable(val reason: String) : SecretReadResult()
+    }
+
     suspend fun storeEncryptedSecret(alias: String, plaintext: String) {
         if (alias.isBlank()) return
         val key = stringPreferencesKey(KEY_SECRET_PREFIX + alias)
@@ -149,17 +165,54 @@ class SecurityPreferences(private val context: Context) {
             if (plaintext.isBlank()) {
                 prefs.remove(key)
             } else {
-                prefs[key] = encryptWithKeystore(plaintext)
+                val hasOtherSecrets = prefs.asMap().keys.any { prefKey ->
+                    prefKey.name.startsWith(KEY_SECRET_PREFIX) && prefKey.name != key.name
+                }
+                val ksKey = getExistingKeystoreKey()
+                if (ksKey == null && hasOtherSecrets) {
+                    throw IllegalStateException(
+                        "Android Keystore master key is unavailable while encrypted secrets exist. " +
+                            "Use controlled credential reset before saving new secrets."
+                    )
+                }
+                prefs[key] = encryptWithKeystore(plaintext, ksKey ?: createKeystoreKey())
             }
         }
     }
 
-    suspend fun readEncryptedSecret(alias: String): String {
-        if (alias.isBlank()) return ""
+    suspend fun readEncryptedSecretResult(alias: String): SecretReadResult {
+        if (alias.isBlank()) return SecretReadResult.Missing
         val key = stringPreferencesKey(KEY_SECRET_PREFIX + alias)
-        val stored = context.sardenaDataStore.data.first()[key] ?: return ""
-        return runCatching { decryptWithKeystore(stored) }.getOrDefault("")
+        val stored = context.sardenaDataStore.data.first()[key] ?: return SecretReadResult.Missing
+        if (stored.isBlank()) return SecretReadResult.Corrupted("Stored secret entry is blank.")
+        val ksKey = try {
+            getExistingKeystoreKey()
+        } catch (e: Exception) {
+            return SecretReadResult.KeystoreUnavailable(e.message ?: "Android Keystore cannot be accessed.")
+        } ?: return SecretReadResult.KeystoreUnavailable(
+            "Android Keystore master key is missing; existing encrypted secret cannot be decrypted."
+        )
+        return try {
+            SecretReadResult.Found(decryptWithKeystore(stored, ksKey))
+        } catch (e: IllegalArgumentException) {
+            SecretReadResult.Corrupted(e.message ?: "Stored ciphertext format is invalid.")
+        } catch (e: javax.crypto.AEADBadTagException) {
+            SecretReadResult.Corrupted("Encrypted secret failed authentication check (corrupted or key mismatch).")
+        } catch (e: Exception) {
+            SecretReadResult.KeystoreUnavailable(e.message ?: "Unable to decrypt secret using Android Keystore.")
+        }
     }
+
+    /**
+     * Convenience accessor returning the decrypted secret only when present and valid.
+     * Prefer [readEncryptedSecretResult] whenever callers need to report corruption or
+     * Keystore recovery states explicitly.
+     */
+    suspend fun readEncryptedSecret(alias: String): String =
+        when (val res = readEncryptedSecretResult(alias)) {
+            is SecretReadResult.Found -> res.value
+            else -> ""
+        }
 
     suspend fun hasSecret(alias: String): Boolean {
         if (alias.isBlank()) return false
@@ -167,10 +220,75 @@ class SecurityPreferences(private val context: Context) {
         return !context.sardenaDataStore.data.first()[key].isNullOrBlank()
     }
 
-    private fun getOrCreateKeystoreKey(): SecretKey {
+    suspend fun hasAnyEncryptedSecret(): Boolean =
+        context.sardenaDataStore.data.first().asMap().keys.any { it.name.startsWith(KEY_SECRET_PREFIX) }
+
+    data class EmailConnectorConfig(
+        val endpointUrl: String = "",
+        val fromAddress: String = "",
+        val enabled: Boolean = false
+    )
+
+    data class CredentialHealthEntry(
+        val alias: String,
+        val label: String,
+        val status: String, // CONFIGURED, MISSING, CORRUPTED, KEYSTORE_UNAVAILABLE
+        val detail: String
+    )
+
+    suspend fun readEmailConnectorConfig(): EmailConnectorConfig {
+        val prefs = context.sardenaDataStore.data.first()
+        return EmailConnectorConfig(
+            endpointUrl = prefs[KEY_EMAIL_ENDPOINT].orEmpty(),
+            fromAddress = prefs[KEY_EMAIL_FROM].orEmpty(),
+            enabled = prefs[KEY_EMAIL_ENABLED] ?: false
+        )
+    }
+
+    suspend fun saveEmailConnectorConfig(endpointUrl: String, fromAddress: String, enabled: Boolean) {
+        context.sardenaDataStore.edit { prefs ->
+            prefs[KEY_EMAIL_ENDPOINT] = endpointUrl.trim()
+            prefs[KEY_EMAIL_FROM] = fromAddress.trim()
+            prefs[KEY_EMAIL_ENABLED] = enabled
+        }
+    }
+
+    suspend fun diagnoseCredentialHealth(aliasesWithLabels: List<Pair<String, String>>): List<CredentialHealthEntry> =
+        aliasesWithLabels.filter { it.first.isNotBlank() }.map { (alias, label) ->
+            when (val res = readEncryptedSecretResult(alias)) {
+                is SecretReadResult.Found -> CredentialHealthEntry(alias, label, "CONFIGURED", "Encrypted in Android Keystore (AES-256-GCM).")
+                is SecretReadResult.Missing -> CredentialHealthEntry(alias, label, "MISSING", "No secret stored yet.")
+                is SecretReadResult.Corrupted -> CredentialHealthEntry(alias, label, "CORRUPTED", res.reason)
+                is SecretReadResult.KeystoreUnavailable -> CredentialHealthEntry(alias, label, "KEYSTORE_UNAVAILABLE", res.reason)
+            }
+        }
+
+    /**
+     * Explicit controlled recovery action when the Android Keystore key has been lost or
+     * invalidated. Removes unreadable encrypted secret entries before deleting/rotating the key
+     * so no ciphertext is silently stranded.
+     */
+    suspend fun resetEncryptedSecretsAndRotateKey(): Int {
+        var cleared = 0
+        context.sardenaDataStore.edit { prefs ->
+            val secretKeys = prefs.asMap().keys.filter { it.name.startsWith(KEY_SECRET_PREFIX) }
+            secretKeys.forEach { prefs.remove(it) }
+            cleared = secretKeys.size
+        }
         val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
-        val existing = ks.getKey(KEY_ALIAS, null)
-        if (existing is SecretKey) return existing
+        if (ks.containsAlias(KEY_ALIAS)) {
+            ks.deleteEntry(KEY_ALIAS)
+        }
+        createKeystoreKey()
+        return cleared
+    }
+
+    private fun getExistingKeystoreKey(): SecretKey? {
+        val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+        return ks.getKey(KEY_ALIAS, null) as? SecretKey
+    }
+
+    private fun createKeystoreKey(): SecretKey {
         val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
         gen.init(
             KeyGenParameterSpec.Builder(
@@ -185,21 +303,26 @@ class SecurityPreferences(private val context: Context) {
         return gen.generateKey()
     }
 
-    private fun encryptWithKeystore(plaintext: String): String {
+    private fun encryptWithKeystore(plaintext: String, key: SecretKey): String {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKeystoreKey())
+        cipher.init(Cipher.ENCRYPT_MODE, key)
         val iv = cipher.iv
         val ciphertext = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
         return Base64.encodeToString(iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(ciphertext, Base64.NO_WRAP)
     }
 
-    private fun decryptWithKeystore(encoded: String): String {
+    private fun decryptWithKeystore(encoded: String, key: SecretKey): String {
         val parts = encoded.split(":")
-        if (parts.size != 2) return ""
+        require(parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+            "Malformed encrypted secret envelope."
+        }
         val iv = Base64.decode(parts[0], Base64.NO_WRAP)
         val ct = Base64.decode(parts[1], Base64.NO_WRAP)
+        require(iv.size == 12 && ct.size >= 16) {
+            "Encrypted secret IV or authentication tag length is invalid."
+        }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, getOrCreateKeystoreKey(), GCMParameterSpec(128, iv))
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
         return String(cipher.doFinal(ct), Charsets.UTF_8)
     }
 

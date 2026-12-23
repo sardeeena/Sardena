@@ -53,7 +53,18 @@ jobs:
         run: |
           set -euo pipefail
           Godot_v4.8-stable_linux.x86_64 --headless --path godot_hq --quit-after 3 2>&1 | tee /tmp/godot-scene.log
-          if grep -E "SCRIPT ERROR:|Parse Error:" /tmp/godot-scene.log; then
-            echo "Godot reported script errors while running the main scene."
+          if grep -E "SCRIPT ERROR:|Parse Error:|ERROR: Failed loading resource:" /tmp/godot-scene.log; then
+            echo "Godot reported script or resource load errors while running the main scene."
             exit 1
           fi
+
+      - name: Upload Godot validation logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: godot-hq-validation-logs
+          path: |
+            /tmp/godot-import.log
+            /tmp/godot-scene.log
+          if-no-files-found: warn
+          retention-days: 14

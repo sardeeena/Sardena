@@ -42,12 +42,17 @@ fun SettingsScreen(
     onInspectBackup: (ByteArray, String, (String) -> Unit) -> Unit,
     onConfirmRestore: () -> Unit,
     onDismissRestore: () -> Unit,
+    onRefreshCredentialHealth: () -> Unit = {},
+    onResetEncryptedCredentials: () -> Unit = {},
+    onRefreshConnectors: () -> Unit = {},
+    onSaveEmailConnector: (endpointUrl: String, fromAddress: String, apiKey: String, enabled: Boolean) -> Unit = { _, _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var tab by remember { mutableIntStateOf(0) } // 0=AI, 1=Memory, 2=Automation, 3=Security/Audit, 4=Backup
+    var tab by remember { mutableIntStateOf(0) } // 0=AI, 1=Memory, 2=Automation, 3=Security/Connectors, 4=Backup
     var editProvider by remember { mutableStateOf<AiProviderEntity?>(null) }
+    var presetUrlForDialog by remember { mutableStateOf<String?>(null) }
     var showAddMemory by remember { mutableStateOf(false) }
 
     // Backup / Restore SAF flow
@@ -113,8 +118,30 @@ fun SettingsScreen(
                             }
                         }
                     }
+                    item {
+                        AiProviderQuickPresetsRow(
+                            onSelectPreset = { preset ->
+                                val target = state.providers.firstOrNull {
+                                    if (preset.isLocalServer) it.providerType == "LOCAL_SERVER"
+                                    else it.providerType != "LOCAL_ENGINE" && it.providerType != "LOCAL_GGUF" && it.providerType != "LOCAL_SERVER"
+                                } ?: state.providers.firstOrNull { it.providerType != "LOCAL_ENGINE" && it.providerType != "LOCAL_GGUF" }
+                                if (target != null) {
+                                    presetUrlForDialog = preset.baseUrl
+                                    editProvider = target
+                                }
+                            }
+                        )
+                    }
                     item { Text("AI Providers", style = MaterialTheme.typography.titleLarge) }
                     items(state.providers, key = { it.id }) { p ->
+                        val backendLabel = when (p.providerType) {
+                            "LOCAL_GGUF" -> "REAL LOCAL LLM"
+                            "LOCAL_ENGINE" -> "DETERMINISTIC"
+                            else -> "REMOTE / HTTP"
+                        }
+                        val credStatus = if (p.requiresApiKey && p.secretKeyAlias.isNotBlank()) {
+                            state.credentialHealth.firstOrNull { it.alias == p.secretKeyAlias }?.status
+                        } else null
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = MaterialTheme.shapes.medium,
@@ -126,13 +153,24 @@ fun SettingsScreen(
                                     Text(p.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                                     StatusBadgeForState(if (p.providerType == "LOCAL_ENGINE") "HEALTHY" else p.healthStatus)
                                 }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    StatusBadge(backendLabel, if (p.providerType == "LOCAL_ENGINE") SardenaTheme.extended.gold else MaterialTheme.colorScheme.primary)
+                                    if (credStatus != null) {
+                                        val cColor = when (credStatus) {
+                                            "CONFIGURED" -> SardenaTheme.extended.emerald
+                                            "MISSING" -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            else -> SardenaTheme.extended.crimson
+                                        }
+                                        StatusBadge("KEY: ${credStatus.replace('_', ' ')}", cColor)
+                                    }
+                                }
                                 Text(p.notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 if (p.baseUrl.isNotBlank()) Text(p.baseUrl, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                                 if (p.lastError.isNotBlank()) Text("Last error: ${p.lastError}", style = MaterialTheme.typography.labelSmall, color = SardenaTheme.extended.crimson)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OutlinedButton(onClick = { onTestProvider(p) }) { Text("Test Connection") }
                                     if (p.providerType != "LOCAL_ENGINE") {
-                                        OutlinedButton(onClick = { editProvider = p }) { Text("Configure") }
+                                        OutlinedButton(onClick = { presetUrlForDialog = null; editProvider = p }) { Text("Configure") }
                                     }
                                 }
                             }
@@ -264,6 +302,21 @@ fun SettingsScreen(
                             }
                         }
                     }
+                    item {
+                        CredentialHealthPanel(
+                            entries = state.credentialHealth,
+                            onRefresh = onRefreshCredentialHealth,
+                            onConfirmResetAndRotate = onResetEncryptedCredentials
+                        )
+                    }
+                    item {
+                        ExternalConnectorsPanel(
+                            descriptors = state.connectorDescriptors,
+                            emailConfig = state.emailConnectorConfig,
+                            onRefresh = onRefreshConnectors,
+                            onSaveEmailConfig = onSaveEmailConnector
+                        )
+                    }
                     item { Text("Audit Log (${state.auditLogs.size})", style = MaterialTheme.typography.titleLarge) }
                     items(state.auditLogs.take(40), key = { it.id }) { log ->
                         Surface(
@@ -353,11 +406,11 @@ fun SettingsScreen(
 
     // Provider Config Dialog
     editProvider?.let { p ->
-        var url by remember { mutableStateOf(p.baseUrl) }
-        var key by remember { mutableStateOf("") }
-        var enabled by remember { mutableStateOf(p.isEnabled) }
+        var url by remember(p.id, presetUrlForDialog) { mutableStateOf(presetUrlForDialog ?: p.baseUrl) }
+        var key by remember(p.id) { mutableStateOf("") }
+        var enabled by remember(p.id) { mutableStateOf(p.isEnabled) }
         AlertDialog(
-            onDismissRequest = { editProvider = null },
+            onDismissRequest = { editProvider = null; presetUrlForDialog = null },
             title = { Text("Configure ${p.name}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -372,9 +425,9 @@ fun SettingsScreen(
                 }
             },
             confirmButton = {
-                Button(onClick = { onSaveProvider(p, url, key, enabled); editProvider = null }) { Text("Save") }
+                Button(onClick = { onSaveProvider(p, url, key, enabled); editProvider = null; presetUrlForDialog = null }) { Text("Save") }
             },
-            dismissButton = { TextButton(onClick = { editProvider = null }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { editProvider = null; presetUrlForDialog = null }) { Text("Cancel") } }
         )
     }
 

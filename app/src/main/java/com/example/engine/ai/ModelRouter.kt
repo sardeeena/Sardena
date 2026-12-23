@@ -12,6 +12,13 @@ import com.example.data.prefs.SecurityPreferences
  * Clearly distinguishes real external LLM providers from the built-in
  * deterministic offline workflow engine.
  */
+data class AiProviderPreset(
+    val label: String,
+    val baseUrl: String,
+    val isLocalServer: Boolean,
+    val hint: String
+)
+
 data class RouteResolution(
     val providerEntity: AiProviderEntity?,
     val modelEntity: AiModelEntity,
@@ -73,7 +80,17 @@ class ModelRouter(
         fun redactSecrets(raw: String?): String = (raw ?: "unknown error")
             .replace(Regex("Bearer\\s+[A-Za-z0-9._-]+", RegexOption.IGNORE_CASE), "Bearer [REDACTED]")
             .replace(Regex("sk-[A-Za-z0-9_-]{8,}"), "[REDACTED]")
+            .replace(Regex("AIza[0-9A-Za-z_\\-]{20,}"), "[REDACTED]")
             .replace(Regex("(api[_-]?key|token|secret)\\s*[:=]\\s*['\"]?[A-Za-z0-9._-]{8,}['\"]?", RegexOption.IGNORE_CASE), "$1=[REDACTED]")
+
+        val PROVIDER_PRESETS: List<AiProviderPreset> = listOf(
+            AiProviderPreset("OpenAI", "https://api.openai.com/v1", false, "HTTPS cloud API (requires API key)"),
+            AiProviderPreset("OpenRouter", "https://openrouter.ai/api/v1", false, "Multi-model HTTPS gateway (requires API key)"),
+            AiProviderPreset("Groq", "https://api.groq.com/openai/v1", false, "Low-latency HTTPS inference (requires API key)"),
+            AiProviderPreset("Ollama (Device)", "http://127.0.0.1:11434/v1", true, "Loopback Ollama server on device"),
+            AiProviderPreset("Ollama (Emulator)", "http://10.0.2.2:11434/v1", true, "Ollama on host machine via emulator"),
+            AiProviderPreset("llama.cpp", "http://127.0.0.1:8080/v1", true, "Local llama-server OpenAI endpoint")
+        )
     }
 
     fun classifyBackend(providerEntity: AiProviderEntity?): InferenceBackendKind = when {
@@ -113,7 +130,32 @@ class ModelRouter(
             InferenceBackendKind.REMOTE_LLM -> {
                 val entity = providerEntity!!
                 val apiKey = if (entity.requiresApiKey && entity.secretKeyAlias.isNotBlank()) {
-                    prefs.readEncryptedSecret(entity.secretKeyAlias)
+                    when (val res = prefs.readEncryptedSecretResult(entity.secretKeyAlias)) {
+                        is SecurityPreferences.SecretReadResult.Found -> res.value
+                        is SecurityPreferences.SecretReadResult.Missing -> ""
+                        is SecurityPreferences.SecretReadResult.Corrupted ->
+                            return RouteResolution(
+                                providerEntity = entity,
+                                modelEntity = model,
+                                provider = CredentialErrorProvider(
+                                    entity.id, entity.name,
+                                    "Stored API key is corrupted: ${res.reason} Re-save the key in Settings → AI Models."
+                                ),
+                                isExternalLlm = true,
+                                backendKind = effectiveKind
+                            )
+                        is SecurityPreferences.SecretReadResult.KeystoreUnavailable ->
+                            return RouteResolution(
+                                providerEntity = entity,
+                                modelEntity = model,
+                                provider = CredentialErrorProvider(
+                                    entity.id, entity.name,
+                                    "Keystore unavailable: ${res.reason} Reset credentials in Settings if the device key was invalidated."
+                                ),
+                                isExternalLlm = true,
+                                backendKind = effectiveKind
+                            )
+                    }
                 } else ""
                 providerFactory(entity, apiKey)
             }
@@ -268,4 +310,17 @@ class ModelRouter(
         // No fabricated pricing: return 0.0 unless provider-specific rate table is supplied
         return 0.0
     }
+}
+
+private class CredentialErrorProvider(
+    override val providerId: String,
+    override val providerLabel: String,
+    private val errorMessage: String
+) : AiProvider {
+    override suspend fun generate(request: AiRequest, model: AiModelEntity): AiResponse =
+        AiResponse.Failure(
+            message = ModelRouter.redactSecrets(errorMessage),
+            recoverable = false,
+            isAuthError = true
+        )
 }

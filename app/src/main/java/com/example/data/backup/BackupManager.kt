@@ -44,9 +44,9 @@ sealed class RestoreResult {
 }
 
 /**
- * Authenticated AES-256-GCM backup archive manager (schema v6).
+ * Authenticated AES-256-GCM backup archive manager (schema v8).
  * Explicitly NEVER exports API keys, Keystore material, or passcodes.
- * Reads legacy v1–v5 .sardena backups; v6 adds validated conversation attachment bytes.
+ * Reads legacy v1–v7 .sardena backups; v8 persists M10 workflows, policies, reviews, and learning records.
  */
 class BackupManager(private val db: SardenaDatabase, private val fileManager: DeliverableFileManager? = null) {
 

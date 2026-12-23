@@ -9,6 +9,7 @@ import com.example.SardenaApplication
 import com.example.data.backup.BackupPreview
 import com.example.data.backup.RestoreResult
 import com.example.data.db.*
+import com.example.data.prefs.SecurityPreferences
 import com.example.engine.godot.BridgeSyncStats
 import com.example.engine.godot.GodotRuntimeDiagnostics
 import com.example.engine.godot.OfficeEvent
@@ -17,6 +18,7 @@ import com.example.engine.godot.OfficeStateMapper
 import com.example.engine.communication.ConversationMembershipManager
 import com.example.engine.godot.OfficeWorldSnapshot
 import com.example.engine.collaboration.CompanyOperationalSummary
+import com.example.engine.operations.ConnectorDescriptor
 import com.example.engine.operations.OperationsMetricsSnapshot
 import com.example.engine.operations.QualityCheckBundle
 import com.example.engine.orchestrator.CeoExecutiveAgent
@@ -86,7 +88,11 @@ data class SardenaUiState(
     val workflowTemplates: List<WorkflowTemplateEntity> = emptyList(),
     val deliverableReviews: List<DeliverableReviewEntity> = emptyList(),
     val learningRecords: List<LearningRecordEntity> = emptyList(),
-    val operationsMetrics: OperationsMetricsSnapshot? = null
+    val operationsMetrics: OperationsMetricsSnapshot? = null,
+    // Diagnostics, Credentials & External Connectors UX
+    val credentialHealth: List<SecurityPreferences.CredentialHealthEntry> = emptyList(),
+    val connectorDescriptors: List<ConnectorDescriptor> = emptyList(),
+    val emailConnectorConfig: SecurityPreferences.EmailConnectorConfig = SecurityPreferences.EmailConnectorConfig()
 )
 
 class SardenaViewModel(application: Application) : AndroidViewModel(application) {
@@ -130,6 +136,8 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
         collectOperationsFlows()
         collectGovernanceFlows()
         observeOfficeSnapshot()
+        refreshCredentialHealth()
+        refreshConnectors()
     }
 
     private fun observeOfficeSnapshot() {
@@ -1055,17 +1063,44 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
 
     fun saveProviderConfig(provider: AiProviderEntity, newBaseUrl: String, newApiKey: String, enabled: Boolean) {
         viewModelScope.launch {
-            val effectiveKey = if (newApiKey.isNotBlank()) newApiKey.trim() else prefs.readEncryptedSecret(provider.secretKeyAlias)
+            val effectiveKey = if (newApiKey.isNotBlank()) {
+                newApiKey.trim()
+            } else {
+                when (val secret = prefs.readEncryptedSecretResult(provider.secretKeyAlias)) {
+                    is SecurityPreferences.SecretReadResult.Found -> secret.value
+                    is SecurityPreferences.SecretReadResult.Missing -> ""
+                    is SecurityPreferences.SecretReadResult.Corrupted -> {
+                        if (enabled && provider.requiresApiKey) {
+                            _snackbar.value = "Stored API key is corrupted (${secret.reason}). Enter a new key to replace it."
+                            return@launch
+                        }
+                        ""
+                    }
+                    is SecurityPreferences.SecretReadResult.KeystoreUnavailable -> {
+                        if (enabled && provider.requiresApiKey) {
+                            _snackbar.value = "Keystore unavailable (${secret.reason}). Reset credentials before enabling."
+                            return@launch
+                        }
+                        ""
+                    }
+                }
+            }
             val valid = com.example.engine.ai.ProviderUrlValidator.validate(newBaseUrl.ifBlank { provider.baseUrl }, effectiveKey.isNotBlank())
             if (enabled && provider.providerType != "LOCAL_ENGINE" && valid.isFailure) {
                 _snackbar.value = "Blocked: ${valid.exceptionOrNull()?.message}"
                 return@launch
             }
-            db.aiRegistryDao().upsertProvider(provider.copy(baseUrl = newBaseUrl.trim(), isEnabled = enabled))
             if (newApiKey.isNotBlank() && provider.secretKeyAlias.isNotBlank()) {
-                prefs.storeEncryptedSecret(provider.secretKeyAlias, newApiKey.trim())
+                try {
+                    prefs.storeEncryptedSecret(provider.secretKeyAlias, newApiKey.trim())
+                } catch (e: Exception) {
+                    _snackbar.value = "Unable to store key securely: ${e.message ?: "Keystore error"}"
+                    return@launch
+                }
             }
+            db.aiRegistryDao().upsertProvider(provider.copy(baseUrl = newBaseUrl.trim(), isEnabled = enabled))
             audit("AI_PROVIDER_UPDATED", "PROVIDER", provider.id, "Updated ${provider.name} (enabled=$enabled).", "WARN")
+            refreshCredentialHealth()
             _snackbar.value = "Saved ${provider.name}."
         }
     }
@@ -1388,6 +1423,78 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
             val cid = _uiState.value.company?.id ?: CompanySeeder.DEFAULT_COMPANY_ID
             runCatching { orchestrator.operationsMetrics.computeSnapshot(cid) }
                 .onSuccess { snap -> _uiState.update { it.copy(operationsMetrics = snap) } }
+        }
+    }
+
+    fun refreshCredentialHealth() {
+        viewModelScope.launch {
+            val providers = runCatching { db.aiRegistryDao().getProviders() }.getOrDefault(emptyList())
+            val aliases = providers
+                .filter { it.requiresApiKey && it.secretKeyAlias.isNotBlank() }
+                .map { it.secretKeyAlias to "${it.name} API Key" } +
+                listOf(SecurityPreferences.EMAIL_API_KEY_ALIAS to "Outbound Email API Key")
+            val entries = runCatching { prefs.diagnoseCredentialHealth(aliases) }.getOrDefault(emptyList())
+            _uiState.update { it.copy(credentialHealth = entries) }
+        }
+    }
+
+    fun refreshConnectors() {
+        viewModelScope.launch {
+            val descriptors = runCatching { orchestrator.externalConnectorRegistry.healthCheckAll() }
+                .getOrDefault(orchestrator.externalConnectorRegistry.listDescriptors())
+            val emailCfg = runCatching { prefs.readEmailConnectorConfig() }
+                .getOrDefault(SecurityPreferences.EmailConnectorConfig())
+            _uiState.update { it.copy(connectorDescriptors = descriptors, emailConnectorConfig = emailCfg) }
+        }
+    }
+
+    fun saveEmailConnectorConfig(endpointUrl: String, fromAddress: String, apiKey: String, enabled: Boolean) {
+        viewModelScope.launch {
+            val cleanUrl = endpointUrl.trim()
+            val cleanFrom = fromAddress.trim()
+            if (enabled) {
+                val urlCheck = com.example.engine.ai.ProviderUrlValidator.validate(cleanUrl, hasApiKey = true, resolveDns = false)
+                if (urlCheck.isFailure) {
+                    _snackbar.value = "Blocked: ${urlCheck.exceptionOrNull()?.message}"
+                    return@launch
+                }
+                if (urlCheck.getOrThrow().scheme.lowercase() != "https") {
+                    _snackbar.value = "Blocked: Email API endpoint must use HTTPS."
+                    return@launch
+                }
+                if (!cleanFrom.contains("@") || !cleanFrom.substringAfter("@").contains(".")) {
+                    _snackbar.value = "Enter a valid sender email address before enabling."
+                    return@launch
+                }
+            }
+            if (apiKey.isNotBlank()) {
+                try {
+                    prefs.storeEncryptedSecret(SecurityPreferences.EMAIL_API_KEY_ALIAS, apiKey.trim())
+                } catch (e: Exception) {
+                    _snackbar.value = "Unable to store Email API key: ${e.message ?: "Keystore error"}"
+                    return@launch
+                }
+            }
+            prefs.saveEmailConnectorConfig(cleanUrl, cleanFrom, enabled)
+            audit("EMAIL_CONNECTOR_UPDATED", "CONNECTOR", "connector.email", "Updated Email API connector (enabled=$enabled).", "WARN")
+            refreshCredentialHealth()
+            refreshConnectors()
+            _snackbar.value = if (enabled) "Outbound Email connector saved (Owner approval still required)." else "Outbound Email connector disabled."
+        }
+    }
+
+    fun resetEncryptedCredentialsAndRotateKey() {
+        viewModelScope.launch {
+            runCatching { prefs.resetEncryptedSecretsAndRotateKey() }
+                .onSuccess { cleared ->
+                    audit("KEYSTORE_CREDENTIALS_RESET", "SECURITY", "keystore", "Cleared $cleared encrypted secret(s) and rotated master key.", "WARN")
+                    refreshCredentialHealth()
+                    refreshConnectors()
+                    _snackbar.value = "Cleared $cleared encrypted secret(s) and rotated Keystore key."
+                }
+                .onFailure { err ->
+                    _snackbar.value = "Credential reset failed: ${err.message ?: "Keystore error"}"
+                }
         }
     }
 

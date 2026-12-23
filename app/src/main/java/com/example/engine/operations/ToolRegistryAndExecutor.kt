@@ -73,7 +73,8 @@ class ToolRegistryAndExecutor(
     private val approvalPolicyEngine: ApprovalPolicyEngine,
     private val deliverableFileManager: DeliverableFileManager,
     private val knowledgeService: OrganizationalKnowledgeService,
-    private val communicationEngine: AgentCommunicationEngine
+    private val communicationEngine: AgentCommunicationEngine,
+    val connectorRegistry: ExternalConnectorRegistry = ExternalConnectorRegistry()
 ) {
     private val definitions = linkedMapOf<String, ToolDefinition>()
     private val handlers = mutableMapOf<String, ToolHandler>()
@@ -601,7 +602,8 @@ class ToolRegistryAndExecutor(
             )
         }
 
-        // Honest external connectors: require Owner approval and NEVER fabricate delivery.
+        // Honest external connectors: routed through ExternalConnectorRegistry,
+        // gated by Owner approval and Emergency Stop, and NEVER fabricating delivery.
         registerTool(
             ToolDefinition(
                 id = "external.email",
@@ -613,12 +615,20 @@ class ToolRegistryAndExecutor(
                 riskLevel = RiskLevel.HIGH,
                 executionMode = "EXTERNAL_UNAVAILABLE"
             )
-        ) { _, _ ->
-            ToolExecutionResult(
-                status = ToolExecutionStatus.FAILED,
-                summary = "External email connector is not configured in this build. Draft saved locally only; email was NOT sent.",
-                errorMessage = "EXTERNAL_CONNECTOR_UNAVAILABLE"
+        ) { params, ctx ->
+            val paused = db.companyDao().getPrimaryCompany()?.isPaused == true
+            val result = connectorRegistry.invoke(
+                connectorId = ExternalConnectorRegistry.ID_EMAIL,
+                payload = params,
+                context = ConnectorInvocationContext(
+                    companyId = ctx.companyId,
+                    actorEmployeeId = ctx.agent.id,
+                    actionName = "external.email",
+                    approvalId = ctx.approvalId,
+                    isEmergencyStopped = paused
+                )
             )
+            mapConnectorResult(result)
         }
 
         registerTool(
@@ -632,13 +642,49 @@ class ToolRegistryAndExecutor(
                 riskLevel = RiskLevel.HIGH,
                 executionMode = "EXTERNAL_UNAVAILABLE"
             )
-        ) { _, _ ->
-            ToolExecutionResult(
-                status = ToolExecutionStatus.FAILED,
-                summary = "External publication connector is not configured in this build. Asset kept as local draft; nothing was published.",
-                errorMessage = "EXTERNAL_CONNECTOR_UNAVAILABLE"
+        ) { params, ctx ->
+            val paused = db.companyDao().getPrimaryCompany()?.isPaused == true
+            val result = connectorRegistry.invoke(
+                connectorId = ExternalConnectorRegistry.ID_SOCIAL_MEDIA,
+                payload = params,
+                context = ConnectorInvocationContext(
+                    companyId = ctx.companyId,
+                    actorEmployeeId = ctx.agent.id,
+                    actionName = "external.publish",
+                    approvalId = ctx.approvalId,
+                    isEmergencyStopped = paused
+                )
             )
+            mapConnectorResult(result)
         }
+    }
+
+    private fun mapConnectorResult(result: ConnectorResult): ToolExecutionResult = when (result) {
+        is ConnectorResult.Executed -> ToolExecutionResult(
+            status = ToolExecutionStatus.SUCCESS,
+            summary = ModelRouter.redactSecrets(result.summary),
+            outputJson = result.metadataJson
+        )
+        is ConnectorResult.Unavailable -> ToolExecutionResult(
+            status = ToolExecutionStatus.FAILED,
+            summary = ModelRouter.redactSecrets(result.message),
+            errorMessage = result.code
+        )
+        is ConnectorResult.AuthRequired -> ToolExecutionResult(
+            status = ToolExecutionStatus.DENIED,
+            summary = ModelRouter.redactSecrets(result.message),
+            errorMessage = "CONNECTOR_AUTH_REQUIRED"
+        )
+        is ConnectorResult.Blocked -> ToolExecutionResult(
+            status = ToolExecutionStatus.DENIED,
+            summary = ModelRouter.redactSecrets(result.reason),
+            errorMessage = "CONNECTOR_BLOCKED"
+        )
+        is ConnectorResult.Failed -> ToolExecutionResult(
+            status = ToolExecutionStatus.FAILED,
+            summary = ModelRouter.redactSecrets(result.message),
+            errorMessage = result.code
+        )
     }
 
     private fun redactAndBound(raw: String): String =

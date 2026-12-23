@@ -83,7 +83,9 @@ fun VirtualOfficeScreen(
     onResyncOffice: () -> Unit = {},
     onFocusZone: (String) -> Unit = {},
     onFollowEmployee: (String?) -> Unit = {},
-    onResetCamera: () -> Unit = {}
+    onResetCamera: () -> Unit = {},
+    workflows: List<WorkflowEntity> = emptyList(),
+    onOpenWorkflow: (WorkflowEntity) -> Unit = {}
 ) {
     val renderMode = officeConfig?.renderMode ?: "BALANCED"
     val enable3D = officeConfig?.enable3D ?: true
@@ -98,6 +100,7 @@ fun VirtualOfficeScreen(
     var selectedZoneId by remember { mutableStateOf<String?>(null) }
     var followEmployeeId by remember { mutableStateOf<String?>(null) }
     var selectedMeetingId by remember { mutableStateOf<String?>(null) }
+    var selectedWorkflowId by remember { mutableStateOf<String?>(null) }
     var showBridgeDialog by remember { mutableStateOf(false) }
     var isLifecycleResumed by remember { mutableStateOf(true) }
 
@@ -157,6 +160,7 @@ fun VirtualOfficeScreen(
         }
     }
 
+    val currentWorkflows by rememberUpdatedState(workflows)
     val godotSelectionReceiver = remember(officeContext) {
         object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
@@ -174,6 +178,10 @@ fun VirtualOfficeScreen(
                     "SELECT_DEPARTMENT" -> {
                         val id = action.optString("departmentId")
                         departments.firstOrNull { it.id == id }?.let(onOpenDepartment)
+                    }
+                    "SELECT_WORKFLOW" -> {
+                        val id = action.optString("workflowId")
+                        if (currentWorkflows.any { it.id == id }) selectedWorkflowId = id
                     }
                     "RENDER_ERROR" -> showBridgeDialog = true
                 }
@@ -385,6 +393,108 @@ fun VirtualOfficeScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // Live HQ & Workflow Status Card Strip (visible before/without Godot AAR)
+        val runningWorkflows = remember(workflows) {
+            workflows.filter { it.status in setOf("RUNNING", "READY", "WAITING", "PAUSED", "BLOCKED") }
+        }
+        val bridgeReady = bridgeDiagnostics?.availability in setOf(
+            GodotBridgeAvailability.READY_AAR_PRESENT,
+            GodotBridgeAvailability.ACTIVE
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .testTag("office_live_status_strip"),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .clickable(enabled = workflows.isNotEmpty()) {
+                        selectedWorkflowId = runningWorkflows.firstOrNull()?.id ?: workflows.firstOrNull()?.id
+                    }
+                    .testTag("office_workflow_status_card"),
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(
+                    1.dp,
+                    if (runningWorkflows.isNotEmpty()) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                    else MaterialTheme.colorScheme.outlineVariant
+                )
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Filled.AccountTree, contentDescription = null, modifier = Modifier.size(16.dp), tint = SardenaTheme.extended.gold)
+                    Column {
+                        Text(
+                            "${runningWorkflows.size} active / ${workflows.size} workflows",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                        val headline = runningWorkflows.firstOrNull()?.title?.take(22) ?: "Tap to inspect workflows"
+                        Text(headline, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+
+            Surface(
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .clickable { showBridgeDialog = true }
+                    .testTag("office_bridge_status_card"),
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(
+                    1.dp,
+                    if (bridgeReady) SardenaTheme.extended.emerald.copy(alpha = 0.5f)
+                    else MaterialTheme.colorScheme.outlineVariant
+                )
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        if (bridgeReady) Icons.Filled.CheckCircle else Icons.Filled.Info,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = if (bridgeReady) SardenaTheme.extended.emerald else SardenaTheme.extended.amber
+                    )
+                    Column {
+                        Text(
+                            if (bridgeReady) "Godot HQ Ready" else "Compose Fallback Active",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                        Text(
+                            "seq #${snapshot.sequenceNumber} • ${events.size} event(s)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = {
+                    officeContext.sendBroadcast(
+                        Intent(GodotHQActivity.ACTION_QUERY_READY).setPackage(officeContext.packageName)
+                    )
+                    onResyncOffice()
+                },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("office_query_ready_button")
+            ) {
+                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Query Ready", style = MaterialTheme.typography.labelSmall)
             }
         }
 
@@ -831,6 +941,40 @@ fun VirtualOfficeScreen(
             employees = employees,
             onDismiss = { selectedMeetingId = null },
             onEndMeeting = onEndMeeting
+        )
+    }
+
+    // Selected Workflow Inspection Dialog (from SELECT_WORKFLOW or live status card)
+    selectedWorkflowId?.let { wfId ->
+        val wf = workflows.firstOrNull { it.id == wfId } ?: return@let
+        AlertDialog(
+            onDismissRequest = { selectedWorkflowId = null },
+            title = { Text(wf.title) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StatusBadge(wf.status, if (wf.status == "COMPLETED") SardenaTheme.extended.emerald else SardenaTheme.extended.gold)
+                    Text(wf.objective, style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "Workflow ID: ${wf.id} • Priority: ${wf.priority}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        selectedWorkflowId = null
+                        onOpenWorkflow(wf)
+                    },
+                    modifier = Modifier.testTag("workflow_dialog_open_ops_button")
+                ) {
+                    Text("Open Operations")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { selectedWorkflowId = null }) { Text("Close") }
+            }
         )
     }
 

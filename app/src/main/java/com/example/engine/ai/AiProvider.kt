@@ -339,6 +339,7 @@ class OpenAiCompatibleProvider(
 
     companion object {
         const val MAX_REQUEST_CHARS = 32_000
+        const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024 // 2 MB cap prevents OOM on hostile/misconfigured endpoints
         const val MAX_SAFE_REDIRECTS = 2
 
         private val sharedConnectionPool = ConnectionPool(6, 5, TimeUnit.MINUTES)
@@ -570,13 +571,40 @@ class OpenAiCompatibleProvider(
 
                 override fun onResponse(call: Call, response: Response) {
                     response.use { r ->
-                        val body = runCatching { r.body?.string().orEmpty() }.getOrDefault("")
+                        val bodyResult = readBoundedBody(r)
                         val location = r.header("Location")
-                        if (cont.isActive) cont.resume(Result.success(Triple(r.code, body, location)))
+                        if (cont.isActive) {
+                            bodyResult.fold(
+                                onSuccess = { body -> cont.resume(Result.success(Triple(r.code, body, location))) },
+                                onFailure = { err -> cont.resume(Result.failure(err)) }
+                            )
+                        }
                     }
                 }
             })
         }
+
+    private fun readBoundedBody(response: Response): Result<String> = runCatching {
+        val body = response.body ?: return@runCatching ""
+        val declared = body.contentLength()
+        if (declared > MAX_RESPONSE_BYTES) {
+            throw IOException("Provider response exceeds safe size limit ($declared > $MAX_RESPONSE_BYTES bytes).")
+        }
+        val stream = body.byteStream()
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val read = stream.read(buf)
+            if (read == -1) break
+            total += read
+            if (total > MAX_RESPONSE_BYTES) {
+                throw IOException("Provider response exceeded safe size limit ($MAX_RESPONSE_BYTES bytes).")
+            }
+            out.write(buf, 0, read)
+        }
+        out.toString(Charsets.UTF_8.name())
+    }
 
     private fun parseModelIds(jsonBody: String): List<String> = runCatching {
         val data = JSONObject(jsonBody).optJSONArray("data") ?: return emptyList()
@@ -585,9 +613,7 @@ class OpenAiCompatibleProvider(
         }
     }.getOrDefault(emptyList())
 
-    private fun sanitizeError(raw: String?): String = (raw ?: "unknown error")
-        .replace(Regex("Bearer\\s+[A-Za-z0-9._-]+", RegexOption.IGNORE_CASE), "Bearer [REDACTED]")
-        .replace(Regex("sk-[A-Za-z0-9_-]{8,}"), "[REDACTED]")
+    private fun sanitizeError(raw: String?): String = ModelRouter.redactSecrets(raw)
 
     private fun buildSystemBoundary(req: AiRequest): String = buildString {
         appendLine("You are ${req.employeeName}, ${req.roleTitle} in the ${req.departmentName} department.")
