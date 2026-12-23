@@ -43,7 +43,7 @@ class GodotHQActivity : GodotActivity() {
         const val EXTRA_SYNC_PAYLOAD = "com.example.godot.SYNC_PAYLOAD"
         const val EXTRA_RUNTIME_STATE = "com.example.godot.RUNTIME_STATE"
         const val EXTRA_DIAGNOSTIC_DETAIL = "com.example.godot.DIAGNOSTIC_DETAIL"
-        const val STARTUP_TIMEOUT_MS = 180_000L
+        const val STARTUP_TIMEOUT_MS = 600_000L
     }
 
     private var godotPlugin: SardenaGodotPlugin? = null
