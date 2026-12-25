@@ -1,5 +1,6 @@
 package com.example.engine.operations
 
+import androidx.room.withTransaction
 import com.example.data.db.*
 import com.example.data.files.DeliverableFileManager
 import com.example.engine.ai.ModelRouter
@@ -198,6 +199,7 @@ class ToolRegistryAndExecutor(
         }
 
         // 4. ApprovalPolicyEngine check (with cryptographic binding check if approvalId provided)
+        var claimedApprovalVersion: Int? = null
         val eval = approvalPolicyEngine.evaluateAction(
             companyId = ctx.companyId,
             actor = ctx.agent,
@@ -243,15 +245,34 @@ class ToolRegistryAndExecutor(
                         now
                     )
                 }
-                val verification = approvalPolicyEngine.verifyExecutionBinding(
-                    approvalId = ctx.approvalId,
-                    expectedActionType = toolId.uppercase().replace('.', '_'),
-                    currentPayloadJson = if (rawParamsJson.isBlank()) "{}" else rawParamsJson,
-                    expectedVersion = ctx.approvalVersion,
-                    expectedTaskId = ctx.taskId.orEmpty(),
-                    expectedCompanyId = ctx.companyId,
-                    nowMs = now
-                )
+                val verification = db.withTransaction {
+                    val checked = approvalPolicyEngine.verifyExecutionBinding(
+                        approvalId = ctx.approvalId,
+                        expectedActionType = toolId.uppercase().replace('.', '_'),
+                        currentPayloadJson = if (rawParamsJson.isBlank()) "{}" else rawParamsJson,
+                        expectedVersion = ctx.approvalVersion,
+                        expectedTaskId = ctx.taskId.orEmpty(),
+                        expectedCompanyId = ctx.companyId,
+                        nowMs = now
+                    )
+                    if (checked is ApprovalVerificationResult.Valid && !checked.isDraftOnly) {
+                        val claimed = db.governanceDao().claimApprovalForExecution(
+                            id = ctx.approvalId,
+                            expectedVersion = ctx.approvalVersion,
+                            now = now
+                        )
+                        if (claimed != 1) {
+                            ApprovalVerificationResult.Invalid(
+                                "Approval could not be claimed atomically; it may already be executing, executed, revoked, or expired."
+                            )
+                        } else {
+                            claimedApprovalVersion = ctx.approvalVersion
+                            checked
+                        }
+                    } else {
+                        checked
+                    }
+                }
                 if (verification is ApprovalVerificationResult.Invalid) {
                     return recordAndReturn(
                         ctx, toolId, def.riskLevel.name, def.executionMode,
@@ -289,8 +310,28 @@ class ToolRegistryAndExecutor(
             )
         }
 
-        if (result.status == ToolExecutionStatus.SUCCESS && !ctx.approvalId.isNullOrBlank()) {
-            approvalPolicyEngine.markApprovalExecuted(ctx.approvalId, now)
+        if (result.status == ToolExecutionStatus.SUCCESS &&
+            !ctx.approvalId.isNullOrBlank() &&
+            claimedApprovalVersion != null
+        ) {
+            val finalized = approvalPolicyEngine.markApprovalExecuted(
+                approvalId = ctx.approvalId,
+                nowMs = now,
+                expectedVersion = claimedApprovalVersion!!
+            )
+            if (!finalized) {
+                return recordAndReturn(
+                    ctx, toolId, def.riskLevel.name, def.executionMode,
+                    sha256(rawParamsJson), redactAndBound(rawParamsJson),
+                    System.currentTimeMillis() - startMs,
+                    ToolExecutionResult(
+                        status = ToolExecutionStatus.FAILED,
+                        summary = "The handler reported success, but approval finalization failed. The approval remains claimed for manual reconciliation; do not retry automatically.",
+                        errorMessage = "APPROVAL_FINALIZATION_REQUIRES_RECONCILIATION"
+                    ),
+                    now
+                )
+            }
         }
 
         return recordAndReturn(
