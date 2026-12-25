@@ -227,7 +227,7 @@ class AgentCommunicationEngine(
             "Message recipient must be ALL or an active member of this conversation."
         }
         if (relatedDeliverableId != null) {
-            val deliverable = db.deliverableDao().getDeliverable(relatedDeliverableId)
+            val deliverable = db.knowledgeDao().getDeliverable(relatedDeliverableId)
                 ?: throw IllegalArgumentException("Attachment deliverable not found.")
             require(deliverable.companyId == conversation.companyId) {
                 "Attachment belongs to another company."
