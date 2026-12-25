@@ -253,8 +253,10 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { ownerScoped(db.m9Dao().observeDiscussions()).collect { v -> _uiState.update { it.copy(discussions = v) } } }
         viewModelScope.launch { ownerScoped(db.m9Dao().observeDepartmentModelPolicies()).collect { v -> _uiState.update { it.copy(departmentModelPolicies = v) } } }
         viewModelScope.launch {
-            val cid = db.companyDao().getPrimaryCompany()?.id ?: CompanySeeder.DEFAULT_COMPANY_ID
-            ownerScoped(db.m9Dao().observeCollaborationLimits(cid)).collect { v -> _uiState.update { it.copy(collaborationLimits = v) } }
+            ownerScoped(flow {
+                val cid = db.companyDao().getPrimaryCompany()?.id ?: CompanySeeder.DEFAULT_COMPANY_ID
+                emitAll(db.m9Dao().observeCollaborationLimits(cid))
+            }).collect { v -> _uiState.update { it.copy(collaborationLimits = v) } }
         }
         viewModelScope.launch { ownerScoped(db.m10Dao().observeWorkflows()).collect { v -> _uiState.update { it.copy(workflows = v) } } }
         viewModelScope.launch { ownerScoped(db.m10Dao().observeAllSteps()).collect { v -> _uiState.update { it.copy(workflowSteps = v) } } }
@@ -264,7 +266,9 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { ownerScoped(db.m10Dao().observeDeliverableReviews()).collect { v -> _uiState.update { it.copy(deliverableReviews = v) } } }
         viewModelScope.launch { ownerScoped(db.m10Dao().observeLearningRecords()).collect { v -> _uiState.update { it.copy(learningRecords = v) } } }
         viewModelScope.launch {
-            _uiState.update { it.copy(effectiveConcurrencyLimit = orchestrator.effectiveConcurrencyLimit()) }
+            ownerScoped(flow { emit(orchestrator.effectiveConcurrencyLimit()) }).collect { limit ->
+                _uiState.update { it.copy(effectiveConcurrencyLimit = limit) }
+            }
         }
     }
 
@@ -1462,28 +1466,30 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
 
     fun refreshCredentialHealth() {
         viewModelScope.launch {
-            _authGate.filterIsInstance<AuthGateState.Unlocked>().first()
-            val providers = runCatching { db.aiRegistryDao().getProviders() }.getOrDefault(emptyList())
-            val aliases = providers
-                .filter { it.requiresApiKey && it.secretKeyAlias.isNotBlank() }
-                .map { it.secretKeyAlias to "${it.name} API Key" } +
-                listOf(SecurityPreferences.EMAIL_API_KEY_ALIAS to "Outbound Email API Key")
-            val entries = runCatching { prefs.diagnoseCredentialHealth(aliases) }.getOrDefault(emptyList())
-            _uiState.update { it.copy(credentialHealth = entries) }
+            ownerScoped(flow {
+                val providers = runCatching { db.aiRegistryDao().getProviders() }.getOrDefault(emptyList())
+                val aliases = providers
+                    .filter { it.requiresApiKey && it.secretKeyAlias.isNotBlank() }
+                    .map { it.secretKeyAlias to "${it.name} API Key" } +
+                    listOf(SecurityPreferences.EMAIL_API_KEY_ALIAS to "Outbound Email API Key")
+                emit(runCatching { prefs.diagnoseCredentialHealth(aliases) }.getOrDefault(emptyList()))
+            }).collect { entries -> _uiState.update { it.copy(credentialHealth = entries) } }
         }
     }
 
     fun refreshConnectors() {
         viewModelScope.launch {
-            _authGate.filterIsInstance<AuthGateState.Unlocked>().first()
-            val descriptors = runCatching { orchestrator.externalConnectorRegistry.healthCheckAll() }
-                .getOrDefault(orchestrator.externalConnectorRegistry.listDescriptors())
-            val emailCfg = runCatching { prefs.readEmailConnectorConfig() }
-                .getOrDefault(SecurityPreferences.EmailConnectorConfig())
-            _uiState.update { it.copy(connectorDescriptors = descriptors, emailConnectorConfig = emailCfg) }
+            ownerScoped(flow {
+                val descriptors = runCatching { orchestrator.externalConnectorRegistry.healthCheckAll() }
+                    .getOrDefault(orchestrator.externalConnectorRegistry.listDescriptors())
+                val emailCfg = runCatching { prefs.readEmailConnectorConfig() }
+                    .getOrDefault(SecurityPreferences.EmailConnectorConfig())
+                emit(descriptors to emailCfg)
+            }).collect { (descriptors, emailCfg) ->
+                _uiState.update { it.copy(connectorDescriptors = descriptors, emailConnectorConfig = emailCfg) }
+            }
         }
     }
-
     fun saveEmailConnectorConfig(endpointUrl: String, fromAddress: String, apiKey: String, enabled: Boolean) {
         viewModelScope.launch {
             val cleanUrl = endpointUrl.trim()
