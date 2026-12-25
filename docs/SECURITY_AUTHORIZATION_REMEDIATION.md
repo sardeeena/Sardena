@@ -115,9 +115,22 @@ A direct review of the WorkManager workflow entry point found that a workflow ID
 
 Added a regression test proving that a workflow belonging to another company is rejected without changing its READY state.
 
-## Deliverable file boundary status
+## Deliverable file boundary remediation
 
-The file-manager audit remains open. The current manager is synchronous and is constructed without a database dependency; its read/preview/share APIs accept caller-supplied DeliverableEntity objects. A correct fix requires changing those APIs and their backup, UI, orchestration, and validator call sites together so each operation resolves the authoritative Room row and validates actor/company/conversation membership. I have not applied a superficial check against caller-supplied company IDs because that would be forgeable and would create a false security boundary.
+The initial file-manager boundary has now been changed:
+- The application injects Room into the file manager.
+- Read, preview, and share APIs accept a deliverable ID plus actor/company scope, then resolve the authoritative Room row before touching the file.
+- Owner access verifies the canonical Owner ID against the persisted employee record, active company, seniority, and account status.
+- Conversation attachment import verifies same-company conversation ownership and active membership.
+- File reads resolve a sanitized filename inside the private deliverables directory and verify stored size and SHA-256; caller-supplied `filePath` is no longer used by these read APIs.
+- Backup export now resolves attachment bytes by persisted deliverable ID and active company.
+- Orchestration/workflow deliverable validation now resolves the persisted Room row and reads the verified managed file; the validator accepts bytes rather than opening an arbitrary entity-supplied path.
+- Regression coverage checks that non-Owner actors, unknown IDs, and foreign-company requests cannot read files, and validates stored PDF/XLSX artifacts through the managed path.
+
+Remaining work:
+- Review backup restore as a complete transaction, including archive company identity, attachment metadata, and failure rollback.
+- Review every file-manager writer and every DAO/file deletion path for authorization and orphan cleanup.
+- Confirm the new Android CI run passes; no local Android SDK/emulator or physical-device run is claimed.
 
 ## Approval-policy authorization boundary
 
