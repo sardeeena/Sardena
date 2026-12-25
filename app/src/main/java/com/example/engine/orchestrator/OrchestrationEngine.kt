@@ -696,7 +696,7 @@ class OrchestrationEngine(
         _activeJobCount.value = runningTaskIds.size
         return try {
             val task = db.taskDao().getById(taskId) ?: return Result.failure(IllegalArgumentException("Task not found."))
-            val convId = task.projectId?.let { "conv-$it" } ?: "conv-exec-room"
+            val convId = task.projectId?.let { "conv-$it" }.orEmpty()
             val outcome = executeSingleTaskInternal(taskId, convId)
             outcome ?: Result.failure(IllegalStateException("Task did not execute (paused, blocked, or failed)."))
         } finally {
