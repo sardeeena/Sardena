@@ -106,7 +106,8 @@ class OrchestrationEngine(
         workforceManager = workforceManager,
         workflowTemplates = workflowTemplates,
         communicationEngine = agentCommEngine,
-        godotSyncManager = godotSyncManager
+        godotSyncManager = godotSyncManager,
+        fileManager = files
     )
     val qualityAndLearning = QualityAndLearningService(db, knowledgeService, godotSyncManager)
     val operationsMetrics = OperationsMetricsService(db)
