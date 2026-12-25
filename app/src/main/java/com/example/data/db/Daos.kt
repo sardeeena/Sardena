@@ -798,6 +798,9 @@ interface GovernanceDao {
     @Query("SELECT * FROM budgets ORDER BY departmentId ASC")
     fun observeBudgets(): Flow<List<BudgetEntity>>
 
+    @Query("SELECT * FROM budgets")
+    suspend fun getAllBudgets(): List<BudgetEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertBudgets(budgets: List<BudgetEntity>)
 
