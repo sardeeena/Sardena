@@ -973,7 +973,9 @@ class AutonomousWorkflowEngine(
                 )
                 step.taskId?.let { taskId ->
                     db.taskDao().getById(taskId)?.let { task ->
-                        if (task.status in setOf(
+                        // A corrupted or forged workflow-step link must never mutate a task
+                        // outside the active company, even during process-death recovery.
+                        if (task.companyId == activeCompany.id && task.status in setOf(
                             TaskStatus.IN_PROGRESS.name,
                             TaskStatus.APPROVED_PENDING_EXECUTION.name
                         )) {
