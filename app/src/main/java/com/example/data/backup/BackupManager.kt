@@ -749,7 +749,10 @@ class BackupManager(private val db: SardenaDatabase, private val fileManager: De
         }
     }
 
-    suspend fun applyRestore(preview: BackupPreview, actorName: String) = db.withTransaction {
+    suspend fun applyRestore(preview: BackupPreview, actorName: String) {
+        val restoredAttachmentPaths = mutableListOf<String>()
+        try {
+            db.withTransaction {
         val json = preview.rawJson
         val cObj = json.getJSONObject("company")
         val companyId = cObj.getString("id")
@@ -1142,7 +1145,7 @@ class BackupManager(private val db: SardenaDatabase, private val fileManager: De
                         companyId = o.optString("companyId", companyId),
                         createdAt = o.optLong("createdAt", System.currentTimeMillis()),
                         expectedSha256 = o.optString("sha256")
-                    )
+                    ).also { restoredAttachmentPaths += it.filePath }
                 } else DeliverableEntity(
                     id = o.getString("id"),
                     companyId = o.optString("companyId", companyId),
@@ -1623,6 +1626,14 @@ class BackupManager(private val db: SardenaDatabase, private val fileManager: De
                 severity = "WARN"
             )
         )
+            }
+        } catch (failure: Throwable) {
+            // Room rolls back metadata; remove files written before the transaction failed.
+            restoredAttachmentPaths.asReversed().forEach { path ->
+                runCatching { fileManager?.deleteRestoredFile(path) }
+            }
+            throw failure
+        }
     }
 
     private fun managerMaxAttachmentBytes(): Long =
