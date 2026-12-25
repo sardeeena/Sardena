@@ -763,6 +763,7 @@ class AutonomousWorkflowEngine(
 
     suspend fun pauseWorkflow(workflowId: String, reason: String = "Paused by Owner", now: Long = System.currentTimeMillis()): WorkflowEntity? {
         val wf = db.m10Dao().getWorkflowById(workflowId) ?: return null
+        if (db.companyDao().getPrimaryCompany()?.id != wf.companyId) return null
         if (WorkflowStateMachine.isTerminal(wf.status)) return wf
         val updated = updateWorkflowStatus(wf, WorkflowStatus.PAUSED, failureReason = reason, now = now)
         emitWorkflowEvent(OfficeEventType.WORKFLOW_PAUSED, updated, "Paused: ${updated.title}", now)
@@ -772,6 +773,7 @@ class AutonomousWorkflowEngine(
 
     suspend fun resumeWorkflow(workflowId: String, now: Long = System.currentTimeMillis()): WorkflowEntity? {
         val wf = db.m10Dao().getWorkflowById(workflowId) ?: return null
+        if (db.companyDao().getPrimaryCompany()?.id != wf.companyId) return null
         if (WorkflowStateMachine.isTerminal(wf.status)) return wf
         val updated = updateWorkflowStatus(wf, WorkflowStatus.READY, failureReason = "", now = now)
         logAudit(updated.companyId, CompanySeeder.OWNER_ID, "WORKFLOW_RESUMED", updated.id, "Resumed workflow '${updated.title}'.", now)
@@ -780,6 +782,7 @@ class AutonomousWorkflowEngine(
 
     suspend fun cancelWorkflow(workflowId: String, reason: String = "Cancelled by Owner", now: Long = System.currentTimeMillis()): WorkflowEntity? {
         val wf = db.m10Dao().getWorkflowById(workflowId) ?: return null
+        if (db.companyDao().getPrimaryCompany()?.id != wf.companyId) return null
         if (WorkflowStateMachine.isTerminal(wf.status)) return wf
         val updated = db.withTransaction {
             db.m10Dao().getStepsForWorkflow(workflowId)
@@ -795,6 +798,7 @@ class AutonomousWorkflowEngine(
 
     suspend fun retryWorkflow(workflowId: String, now: Long = System.currentTimeMillis()): WorkflowEntity? {
         val wf = db.m10Dao().getWorkflowById(workflowId) ?: return null
+        if (db.companyDao().getPrimaryCompany()?.id != wf.companyId) return null
         if (wf.status == WorkflowStatus.COMPLETED.name || wf.status == WorkflowStatus.CANCELLED.name) return wf
         return db.withTransaction {
             db.m10Dao().getStepsForWorkflow(workflowId)
