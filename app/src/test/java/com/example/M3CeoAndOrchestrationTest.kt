@@ -300,6 +300,27 @@ class M3CeoAndOrchestrationTest {
         assertTrue(engine.reassignTask("t-done", cfo.id, "Too late").isFailure)
     }
 
+    @Test
+    fun taskExecution_rejectsTaskOutsideActiveCompany() = runBlocking {
+        val engine = makeEngine()
+        val foreignTask = TaskEntity(
+            id = "t-foreign-company",
+            companyId = "company-not-active",
+            departmentId = "dept-ops",
+            title = "Foreign task",
+            description = "Must not execute",
+            creatorId = "emp-ceo",
+            assigneeId = "emp-ceo",
+            status = TaskStatus.QUEUED.name
+        )
+        db.taskDao().upsert(foreignTask)
+
+        val result = engine.runTaskNow(foreignTask.id)
+        assertTrue("Cross-company task execution must be denied", result.isFailure)
+        assertTrue(result.exceptionOrNull() is SecurityException)
+        assertEquals(TaskStatus.QUEUED.name, db.taskDao().getById(foreignTask.id)?.status)
+    }
+
     // --- 5. Memory Isolation & Prompt-Injection Defense ---
 
     @Test
