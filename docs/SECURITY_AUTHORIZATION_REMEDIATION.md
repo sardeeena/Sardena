@@ -102,3 +102,19 @@ A further pass over the public execute-plan entry point found that a plan ID cou
 - re-runs CapabilityGuard against each proposed assignee, department, required tool grant, and approval requirement before creating the project or tasks.
 
 A regression test rejects cross-company CEO plan execution. Latest-head CI must pass before this tranche is considered validated.
+
+## Workflow execution and lifecycle authorization
+
+A direct review of the WorkManager workflow entry point found that a workflow ID was loaded and executed without comparing its company to the active company. The engine now:
+- rejects workflow execution unless the workflow belongs to the active company;
+- verifies every loaded step is linked to the workflow being executed;
+- rechecks company scope during each execution loop, so a changed or inconsistent workflow cannot continue;
+- validates each step's department belongs to the workflow company;
+- validates the selected assignee belongs to the same company and the step's department, and is not suspended/archived; and
+- scopes pause, resume, cancel, and retry operations to the active company.
+
+Added a regression test proving that a workflow belonging to another company is rejected without changing its READY state.
+
+## Deliverable file boundary status
+
+The file-manager audit remains open. The current manager is synchronous and is constructed without a database dependency; its read/preview/share APIs accept caller-supplied DeliverableEntity objects. A correct fix requires changing those APIs and their backup, UI, orchestration, and validator call sites together so each operation resolves the authoritative Room row and validates actor/company/conversation membership. I have not applied a superficial check against caller-supplied company IDs because that would be forgeable and would create a false security boundary.
