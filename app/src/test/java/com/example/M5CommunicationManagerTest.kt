@@ -37,7 +37,7 @@ class M5CommunicationManagerTest {
             .build()
         CompanySeeder.seedIfNeeded(db, "M5 Test Company", "Technology", "Owner")
         prefs = SecurityPreferences(context)
-        files = DeliverableFileManager(context)
+        files = DeliverableFileManager(context, db)
         manager = ConversationMembershipManager(db)
     }
 
@@ -269,8 +269,17 @@ class M5CommunicationManagerTest {
             listOf(employee.id)
         )
         val attachmentBytes = "%PDF-1.4\\nM5 attachment backup test".toByteArray()
-        val attachment = files.storeConversationAttachment(
-            "brief.pdf", "application/pdf", attachmentBytes, CompanySeeder.OWNER_ID, group.id
+        val attachment = files.restoreConversationAttachment(
+            id = "m5-backup-attachment",
+            title = "brief.pdf",
+            fileName = "brief.pdf",
+            mimeType = "application/pdf",
+            bytes = attachmentBytes,
+            createdByEmployeeId = CompanySeeder.OWNER_ID,
+            companyId = CompanySeeder.DEFAULT_COMPANY_ID,
+            createdAt = 100L,
+            expectedSha256 = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(attachmentBytes).joinToString("") { "%02x".format(it) }
         )
         db.knowledgeDao().upsertDeliverable(attachment)
         val message = manager.sendOwnerMessage(
@@ -285,19 +294,19 @@ class M5CommunicationManagerTest {
         assertTrue(db.communicationDao().getActiveMembers(group.id).any { it.participantId == employee.id })
         assertTrue(db.communicationDao().getAllReactions().any { it.messageId == message.id && it.reaction == "🎉" })
         val restored = db.knowledgeDao().getDeliverable(attachment.id)!!
-        assertArrayEquals(attachmentBytes, files.readStoredBytes(restored))
+        assertArrayEquals(attachmentBytes, files.readStoredBytes(restored.id, CompanySeeder.OWNER_ID, CompanySeeder.DEFAULT_COMPANY_ID))
     }
 
     @Test
     fun attachmentStorageRejectsUnsupportedTypesOversizedAndInvalidSignatures() {
         assertTrue(runCatching {
-            files.storeConversationAttachment("bad.exe", "application/octet-stream", byteArrayOf(1), CompanySeeder.OWNER_ID, "c")
+            files.validateConversationAttachmentPayload("application/octet-stream", byteArrayOf(1))
         }.isFailure)
         assertTrue(runCatching {
-            files.storeConversationAttachment("bad.pdf", "application/pdf", "not a pdf".toByteArray(), CompanySeeder.OWNER_ID, "c")
+            files.validateConversationAttachmentPayload("application/pdf", "not a pdf".toByteArray())
         }.isFailure)
         assertTrue(runCatching {
-            files.storeConversationAttachment("large.txt", "text/plain", ByteArray(20 * 1024 * 1024 + 1), CompanySeeder.OWNER_ID, "c")
+            files.validateConversationAttachmentPayload("text/plain", ByteArray(20 * 1024 * 1024 + 1))
         }.isFailure)
     }
 
