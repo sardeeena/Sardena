@@ -34,3 +34,22 @@ This is not a claim that all authorization paths in Sardena are complete. The ne
 - Source changes are committed on `security/authorization-isolation`.
 - GitHub Actions validation is pending; no local Android SDK/emulator was available in this session.
 - Physical-device and real-provider tests remain outstanding.
+
+
+## Follow-up tranche: conversation recipient isolation
+
+A second review of the inter-agent messaging boundary found that the authorized message reader returned every message in a conversation to every active member, even when a message's `recipientId` targeted a different participant. The sender API also accepted a non-member recipient identifier.
+
+Implemented on this branch:
+- Employee message reads now require an existing conversation in the active company, an active same-company employee, and active conversation membership.
+- Employee message reads return only broadcast messages, messages addressed to that employee, or messages sent by that employee.
+- The Owner observer can still review all messages in a conversation belonging to the active company.
+- Message sends reject recipients other than `ALL` or an active conversation member.
+- Replies cannot target a message addressed exclusively to another participant.
+- Message attachments must resolve to an existing deliverable belonging to the conversation's company.
+- Added regression coverage for recipient isolation, Owner observer access, and rejection of a non-member recipient.
+
+Validation:
+- This tranche is committed on the same security branch.
+- Godot validation and Android CI are running for the latest head; results are not yet final.
+- The raw DAO/UI observation paths (including flows that expose messages without a requester identity) remain under review. This remediation must not be treated as proof that every UI read surface is now authorization-safe.
