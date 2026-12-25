@@ -385,7 +385,7 @@ class AutonomousWorkflowEngine(
             return ""
         }
         val assignee = resolveActiveAssignee(step)
-        if (assignee == null || assignee.companyId != workflow.companyId) {
+        if (assignee == null || assignee.companyId != workflow.companyId || assignee.departmentId != step.departmentId) {
             db.m10Dao().upsertStep(
                 step.copy(
                     status = WorkflowStatus.BLOCKED.name,
