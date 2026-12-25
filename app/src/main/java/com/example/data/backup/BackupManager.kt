@@ -308,7 +308,7 @@ class BackupManager(private val db: SardenaDatabase, private val fileManager: De
                         if (dl.format == "ATTACHMENT") {
                             val manager = fileManager ?: error("Attachment-aware backup requires the private file manager.")
                             val mime = dl.validationNotes.substringAfter("MIME:", "application/octet-stream").substringBefore(";")
-                            val attachmentBytes = manager.readStoredBytes(dl)
+                            val attachmentBytes = manager.readStoredBytesForBackup(dl.id, company.id)
                             attachmentBytesTotal += attachmentBytes.size
                             require(attachmentBytesTotal <= MAX_BACKUP_ATTACHMENT_BYTES) {
                                 "Attachments in one backup are limited to 64 MB total."
