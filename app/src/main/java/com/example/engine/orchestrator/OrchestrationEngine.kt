@@ -947,7 +947,10 @@ class OrchestrationEngine(
                     currentVersion = claimedTask.outputVersion
                 )
 
-                val validation = DeliverableValidator.validateFile(rawDeliv)
+                // Persist the newly generated record first; validation resolves it again from Room
+                // and reads only its managed private-storage file, never caller-supplied filePath.
+                db.knowledgeDao().upsertDeliverable(rawDeliv)
+                val validation = files.validateStoredDeliverable(rawDeliv.id, rawDeliv.companyId)
                 val deliv = rawDeliv.copy(
                     validationStatus = validation.status,
                     validationNotes = validation.notes
