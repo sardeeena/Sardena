@@ -190,7 +190,7 @@ class AutonomousWorkflowEngine(
                 val liveWf = db.m10Dao().getWorkflowById(workflowId) ?: break
                 if (liveCompany == null || liveWf.companyId != liveCompany.id || liveWf.companyId != initial.companyId) {
                     return WorkflowExecutionOutcome(
-                        workflowId, WorkflowStatus.FAILED, 0, stepsCountSafe(workflowId),
+                        workflowId, WorkflowStatus.FAILED, 0, db.m10Dao().getStepsForWorkflow(workflowId).size,
                         "Workflow company scope changed during execution.", liveWf.executionOrigin
                     )
                 }
