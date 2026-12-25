@@ -33,7 +33,7 @@ class M10WorkflowEngineTest {
             EmployeeEntity("emp-ops", "comp-1", "Elena", "Ops Manager", "dept-ops", "MANAGER", toolsCsv = "READ,WRITE,DOC")
         )
         db.employeeDao().upsert(
-            EmployeeEntity("emp-mkt", "comp-1", "Marcus", "Marketing Lead", "dept-mkt", "SENIOR", toolsCsv = "READ,WRITE,DOC")
+            EmployeeEntity("emp-mkt", "comp-1", "Marcus", "Marketing Lead", "dept-mkt", "SENIOR", toolsCsv = "READ,WRITE,DOC,PUBLISH_CONTENT")
         )
         val prefs = SecurityPreferences(context)
         val files = DeliverableFileManager(context, db)
@@ -186,4 +186,57 @@ class M10WorkflowEngineTest {
             db.close()
         }
     }
+    
+    @Test
+    fun policyGeneratedToolApproval_isBoundToWaitingWorkflowTask() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val (db, engine, _) = setupEnv(context)
+        try {
+            val wf = engine.createWorkflow(
+                companyId = "comp-1",
+                title = "Policy Approval Flow",
+                objective = "Verify policy-generated tool approval linkage",
+                steps = listOf(
+                    WorkflowStepEntity(
+                        "wfs-policy-approval",
+                        "wf-policy-approval",
+                        "publish",
+                        1,
+                        "Publish",
+                        "Request Owner approval before publishing.",
+                        "dept-mkt",
+                        toolId = "external.publish"
+                    )
+                )
+            ).getOrThrow()
+
+            val outcome = engine.executeWorkflow(wf.id)
+            assertEquals(WorkflowStatus.WAITING, outcome.finalStatus)
+
+            val step = db.m10Dao().getStepById("wfs-policy-approval")!!
+            val task = db.taskDao().getById(step.taskId!!)!!
+            val approval = db.governanceDao().getApprovalById(step.approvalId!!)!!
+
+            assertEquals(WorkflowStatus.WAITING.name, step.status)
+            assertEquals(TaskStatus.WAITING_FOR_APPROVAL.name, task.status)
+            assertTrue(task.requiresApproval)
+            assertEquals(approval.id, task.approvalId)
+            assertEquals(task.id, approval.relatedTaskId)
+            assertEquals("EXTERNAL_PUBLISH", approval.actionType)
+            assertEquals(approval.actionPayloadJson, task.actionPayloadJson)
+            assertEquals(approval.actionPayloadHash, task.actionPayloadHash)
+            assertEquals(approval.requestVersion, task.outputVersion)
+
+            db.governanceDao().upsertApproval(approval.copy(
+                status = "APPROVED",
+                executionStatus = "APPROVED_PENDING_EXECUTION"
+            ))
+            db.taskDao().upsert(task.copy(status = TaskStatus.APPROVED_PENDING_EXECUTION.name))
+            engine.resumeWorkflow(wf.id)
+            assertEquals(WorkflowStatus.READY.name, db.m10Dao().getStepById("wfs-policy-approval")?.status)
+        } finally {
+            db.close()
+        }
+    }
+
 }
