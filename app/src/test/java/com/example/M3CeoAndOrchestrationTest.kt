@@ -321,6 +321,25 @@ class M3CeoAndOrchestrationTest {
         assertEquals(TaskStatus.QUEUED.name, db.taskDao().getById(foreignTask.id)?.status)
     }
 
+    @Test
+    fun ceoPlanExecution_rejectsPlanOutsideActiveCompany() = runBlocking {
+        val engine = makeEngine()
+        db.ceoDao().upsertPlan(
+            CeoPlanEntity(
+                id = "plan-foreign",
+                companyId = "company-not-active",
+                conversationId = CeoExecutiveAgent.DEFAULT_CEO_CONVERSATION_ID,
+                ownerRequest = "Foreign company plan",
+                status = "PROPOSED"
+            )
+        )
+
+        val result = engine.executeCeoPlan("plan-foreign")
+        assertTrue("Cross-company CEO plan execution must be denied", result.isFailure)
+        assertTrue(result.exceptionOrNull() is SecurityException)
+        assertNull(db.projectDao().getById("plan-foreign"))
+    }
+
     // --- 5. Memory Isolation & Prompt-Injection Defense ---
 
     @Test
