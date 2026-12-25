@@ -120,8 +120,41 @@ class M10ToolsAndGovernanceTest {
             .build()
         try {
             db.companyDao().upsertCompany(CompanyEntity("comp-1", "Sardena", "Ops", "AI", "Remote"))
+            db.employeeDao().upsert(
+                EmployeeEntity("emp-1", "comp-1", "Alex", "Analyst", "dept-ops", "SPECIALIST")
+            )
+            db.companyDao().upsertCompany(CompanyEntity("comp-2", "Other Co", "Ops", "AI", "Remote"))
+            db.employeeDao().upsert(
+                EmployeeEntity("emp-2", "comp-2", "Blair", "Analyst", "dept-other", "SPECIALIST")
+            )
             val policies = ApprovalPolicyEngine(db)
             val now = 1_000_000L
+            val crossCompany = runCatching {
+                policies.createBoundApprovalRequest(
+                    companyId = "comp-2",
+                    requestedByEmployeeId = "emp-2",
+                    actionType = "FINANCIAL_TX",
+                    actionCategory = ApprovalPolicyEngine.CAT_FINANCIAL_TX,
+                    title = "Foreign spend",
+                    justification = "Must be rejected",
+                    payloadJson = """{"amount":1}""",
+                    now = now
+                )
+            }
+            assertTrue("Approval request for a non-active company must be rejected", crossCompany.isFailure)
+            val forgedRequester = runCatching {
+                policies.createBoundApprovalRequest(
+                    companyId = "comp-1",
+                    requestedByEmployeeId = "emp-2",
+                    actionType = "FINANCIAL_TX",
+                    actionCategory = ApprovalPolicyEngine.CAT_FINANCIAL_TX,
+                    title = "Forged requester",
+                    justification = "Must be rejected",
+                    payloadJson = """{"amount":1}""",
+                    now = now
+                )
+            }
+            assertTrue("Requester from another company must be rejected", forgedRequester.isFailure)
             val req = policies.createBoundApprovalRequest(
                 companyId = "comp-1",
                 requestedByEmployeeId = "emp-1",
