@@ -11,7 +11,7 @@ This change set implements the first authorization and private-context isolation
 - Company-memory retrieval is filtered by company ID and passes through the same access-level guard in both knowledge search and model context construction.
 - Department memory is filtered by company and department; cross-department reads are limited to Owner/C-level context.
 - Employee memory is filtered by both company and employee identity.
-- Context construction re-reads the employee record and uses the persisted record for authorization, rather than trusting stale caller-supplied grants.
+- Knowledge search and context construction re-read the employee record and use persisted grants for authorization, rather than trusting stale caller-supplied snapshots.
 - Project context requires same-company ownership, project membership, or an assigned task in that project.
 - Conversation context requires same-company membership. An explicit inactive membership overrides legacy participant CSV data. Deleted messages and messages addressed to other participants are excluded.
 - Projectless task execution and dependent-task handoffs no longer fall back to the shared executive room.
