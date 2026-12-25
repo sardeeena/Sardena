@@ -817,8 +817,10 @@ class AutonomousWorkflowEngine(
      * Safely recovers workflows/steps interrupted by app kill or process death.
      */
     suspend fun recoverInterruptedWorkflows(now: Long = System.currentTimeMillis()): Int {
-        val runningWfs = db.m10Dao().getRunningWorkflows()
-        val runningSteps = db.m10Dao().getRunningSteps()
+        val activeCompany = db.companyDao().getPrimaryCompany() ?: return 0
+        val runningWfs = db.m10Dao().getRunningWorkflows().filter { it.companyId == activeCompany.id }
+        val activeWorkflowIds = runningWfs.map { it.id }.toSet()
+        val runningSteps = db.m10Dao().getRunningSteps().filter { it.workflowId in activeWorkflowIds }
         db.withTransaction {
             runningSteps.forEach { step ->
                 db.m10Dao().upsertStep(
