@@ -189,6 +189,7 @@ class AutomationWorker(
         val approvals = governance.getAllApprovals().filter { it.companyId == company.id }
         val notifications = mutableListOf<com.example.data.db.AppNotificationEntity>()
         val dayBucket = now / 86_400_000L
+        val weekBucket = now / 604_800_000L
         val intervalBucket = now / (auto.intervalMinutes.coerceAtLeast(15).toLong() * 60_000L)
         val dateFormat = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
 
@@ -252,7 +253,7 @@ class AutomationWorker(
                 val spent = budgets.sumOf { it.spentAmount }
                 val remaining = allocated - spent
                 val money = java.text.DecimalFormat("#,##0.00")
-                addNotification("budget:" + dayBucket, "BUDGET_REPORT", "Weekly Budget & Variance Report",
+                addNotification("budget:" + weekBucket, "BUDGET_REPORT", "Weekly Budget & Variance Report",
                     "Persisted budget snapshot (" + budgets.size + " records): allocated " +
                         money.format(allocated) + ", recorded spend " + money.format(spent) +
                         ", remaining " + money.format(remaining) +
@@ -273,7 +274,7 @@ class AutomationWorker(
             }
         }
 
-        notifications.forEach { governance.insertNotification(it) }
+        notifications.forEach { governance.insertNotificationIfAbsent(it) }
         app.orchestrator.recoverInterruptedWork()
         tasks.asSequence().filter { it.status == TaskStatus.QUEUED.name }
             .take(company.maxConcurrency.coerceAtLeast(1))
