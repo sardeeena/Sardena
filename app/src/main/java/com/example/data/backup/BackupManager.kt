@@ -1623,6 +1623,9 @@ class BackupManager(private val db: SardenaDatabase, private val fileManager: De
         )
     }
 
+    private fun managerMaxAttachmentBytes(): Long =
+        com.example.data.files.DeliverableFileManager.MAX_ATTACHMENT_BYTES.toLong()
+
     private fun deriveKey(password: String, salt: ByteArray): SecretKeySpec {
         val spec = PBEKeySpec(password.toCharArray(), salt, ITERATIONS, 256)
         val raw = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
