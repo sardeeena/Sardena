@@ -827,8 +827,8 @@ class AutonomousWorkflowEngine(
             db.m10Dao().getStepsForWorkflow(workflowId)
                 .filter { it.status == WorkflowStatus.WAITING.name && !it.approvalId.isNullOrBlank() }
                 .forEach { step ->
-                    val approval = db.governanceDao().getApprovalById(step.approvalId!!)
-                    when (approval?.status) {
+                    val approval = db.governanceDao().getApprovalById(step.approvalId!!) ?: return@forEach
+                    when (approval.status) {
                         "APPROVED" -> {
                             val task = step.taskId?.let { db.taskDao().getById(it) }
                             val bound = task != null &&
