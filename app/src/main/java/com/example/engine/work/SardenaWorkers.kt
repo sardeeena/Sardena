@@ -49,7 +49,7 @@ class TaskExecutionWorker(
         } catch (t: Throwable) {
             val now = System.currentTimeMillis()
             val stuck = app.database.taskDao().getById(taskId)
-            val errMsg = t.message ?: t::class.java.simpleName
+            val errMsg = ModelRouter.redactSecrets(t.message ?: t::class.java.simpleName)
             if (stuck != null && stuck.status == TaskStatus.IN_PROGRESS.name) {
                 // A connector may have completed a remote side effect before throwing or
                 // losing its response. Never turn an EXECUTING approval into a retryable
