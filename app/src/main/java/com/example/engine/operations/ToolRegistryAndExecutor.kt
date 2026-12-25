@@ -267,6 +267,20 @@ class ToolRegistryAndExecutor(
                             )
                         } else {
                             claimedApprovalVersion = ctx.approvalVersion
+                            db.governanceDao().insertAuditLog(
+                                AuditLogEntity(
+                                    id = UUID.randomUUID().toString(),
+                                    companyId = ctx.companyId,
+                                    actorId = ctx.agent.id,
+                                    actorName = ctx.agent.name,
+                                    action = "APPROVAL_EXECUTION_CLAIMED",
+                                    targetType = "APPROVAL",
+                                    targetId = ctx.approvalId,
+                                    details = "Approval atomically claimed for tool '$toolId' (version ${ctx.approvalVersion}); a crash or ambiguous result requires reconciliation before retry.",
+                                    severity = "WARN",
+                                    timestamp = now
+                                )
+                            )
                             checked
                         }
                     } else {
@@ -307,6 +321,23 @@ class ToolRegistryAndExecutor(
                 status = ToolExecutionStatus.FAILED,
                 summary = "Tool '$toolId' failed: ${ModelRouter.redactSecrets(t.message)}",
                 errorMessage = ModelRouter.redactSecrets(t.message)
+            )
+        }
+
+        if (claimedApprovalVersion != null && result.status != ToolExecutionStatus.SUCCESS) {
+            db.governanceDao().insertAuditLog(
+                AuditLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    companyId = ctx.companyId,
+                    actorId = ctx.agent.id,
+                    actorName = ctx.agent.name,
+                    action = "APPROVAL_EXECUTION_REQUIRES_RECONCILIATION",
+                    targetType = "APPROVAL",
+                    targetId = ctx.approvalId.orEmpty(),
+                    details = "Tool '$toolId' returned ${result.status}; approval remains EXECUTING because provider-side effects may be ambiguous. ${result.errorMessage.take(240)}",
+                    severity = "CRITICAL",
+                    timestamp = System.currentTimeMillis()
+                )
             )
         }
 
