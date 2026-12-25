@@ -249,7 +249,7 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { db.m9Dao().observeDepartmentModelPolicies().collect { v -> _uiState.update { it.copy(departmentModelPolicies = v) } } }
         viewModelScope.launch {
             val cid = db.companyDao().getPrimaryCompany()?.id ?: CompanySeeder.DEFAULT_COMPANY_ID
-            db.m9Dao().observeCollaborationLimits(cid).collect { v -> _uiState.update { it.copy(collaborationLimits = v) } }
+            ownerScoped(db.m9Dao().observeCollaborationLimits(cid)).collect { v -> _uiState.update { it.copy(collaborationLimits = v) } }
         }
         viewModelScope.launch { db.m10Dao().observeWorkflows().collect { v -> _uiState.update { it.copy(workflows = v) } } }
         viewModelScope.launch { db.m10Dao().observeAllSteps().collect { v -> _uiState.update { it.copy(workflowSteps = v) } } }
@@ -264,17 +264,17 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun observeMessages(conversationId: String): Flow<List<MessageEntity>> =
-        db.communicationDao().observeMessages(conversationId)
+        ownerScoped(db.communicationDao().observeMessages(conversationId))
 
-    fun searchMessages(query: String): Flow<List<MessageEntity>> = flow {
+    fun searchMessages(query: String): Flow<List<MessageEntity>> = ownerScoped(flow {
         emit(if (query.isBlank()) emptyList() else db.communicationDao().searchMessages(query.trim()))
-    }
+    })
 
     fun observeConversationUnreadCount(conversationId: String): Flow<Int> =
-        db.communicationDao().observeConversationUnreadCount(conversationId, CompanySeeder.OWNER_ID)
+        ownerScoped(db.communicationDao().observeConversationUnreadCount(conversationId, CompanySeeder.OWNER_ID))
 
     fun observeExecutions(taskId: String): Flow<List<TaskExecutionEntity>> =
-        db.taskDao().observeExecutionsForTask(taskId)
+        ownerScoped(db.taskDao().observeExecutionsForTask(taskId))
 
     fun clearSnackbar() { _snackbar.value = null }
 
@@ -1457,6 +1457,7 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
 
     fun refreshCredentialHealth() {
         viewModelScope.launch {
+            _authGate.filterIsInstance<AuthGateState.Unlocked>().first()
             val providers = runCatching { db.aiRegistryDao().getProviders() }.getOrDefault(emptyList())
             val aliases = providers
                 .filter { it.requiresApiKey && it.secretKeyAlias.isNotBlank() }
@@ -1469,6 +1470,7 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
 
     fun refreshConnectors() {
         viewModelScope.launch {
+            _authGate.filterIsInstance<AuthGateState.Unlocked>().first()
             val descriptors = runCatching { orchestrator.externalConnectorRegistry.healthCheckAll() }
                 .getOrDefault(orchestrator.externalConnectorRegistry.listDescriptors())
             val emailCfg = runCatching { prefs.readEmailConnectorConfig() }
