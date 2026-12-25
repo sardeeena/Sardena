@@ -117,16 +117,13 @@ jobs:
               }
           }
 
-          // Godot's generated Android project declares MavenRepo at project level.
-          // Settings repositories can be ignored when PREFER_PROJECT is active, so
-          // inject the mirror before each generated project configures its repositories.
+          // Keep the generated build's repository policy intact. Its settings
+          // script uses PREFER_SETTINGS, so dependency repositories belong only
+          // in dependencyResolutionManagement above. Add the mirror only to the
+          // separate buildscript classpath repository handler.
           gradle.beforeProject { project ->
               project.buildscript.repositories.maven {
                   name = "SardenaGoogleMavenCentralBuildscriptMirror"
-                  url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
-              }
-              project.repositories.maven {
-                  name = "SardenaGoogleMavenCentralProjectMirror"
                   url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
               }
           }
