@@ -158,7 +158,23 @@ class M10WorkflowEngineTest {
             assertEquals(WorkflowStatus.WAITING, waitingOutcome.finalStatus)
             assertEquals(WorkflowStatus.COMPLETED.name, db.m10Dao().getStepById("wfs-g1")?.status)
             assertEquals(WorkflowStatus.WAITING.name, db.m10Dao().getStepById("wfs-g2")?.status)
-            assertNotNull(db.m10Dao().getStepById("wfs-g2")?.approvalId)
+            val gatedStep = db.m10Dao().getStepById("wfs-g2")!!
+            assertNotNull(gatedStep.approvalId)
+            assertNotNull(gatedStep.taskId)
+            val approval = db.governanceDao().getApprovalById(gatedStep.approvalId!!)!!
+            val gatedTask = db.taskDao().getById(gatedStep.taskId!!)!!
+            assertEquals(gatedTask.id, approval.relatedTaskId)
+            assertEquals(TaskStatus.WAITING_FOR_APPROVAL.name, gatedTask.status)
+            assertEquals(approval.actionPayloadHash, gatedTask.actionPayloadHash)
+
+            // Owner approval must bind to the persisted task before the workflow can resume.
+            db.governanceDao().upsertApproval(approval.copy(
+                status = "APPROVED",
+                executionStatus = "APPROVED_PENDING_EXECUTION"
+            ))
+            db.taskDao().upsert(gatedTask.copy(status = TaskStatus.APPROVED_PENDING_EXECUTION.name))
+            engine.resumeWorkflow(wf.id)
+            assertEquals(WorkflowStatus.READY.name, db.m10Dao().getStepById("wfs-g2")?.status)
 
             // Simulate process death recovery
             db.m10Dao().upsertWorkflow(db.m10Dao().getWorkflowById(wf.id)!!.copy(status = WorkflowStatus.RUNNING.name))
