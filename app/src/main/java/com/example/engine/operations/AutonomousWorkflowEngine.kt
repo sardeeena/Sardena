@@ -694,12 +694,13 @@ class AutonomousWorkflowEngine(
                 val approvalId = toolResult.approvalRequestId?.takeIf { it.isNotBlank() }
                 val approval = approvalId?.let { db.governanceDao().getApprovalById(it) }
                 val expectedActionType = step.toolId.trim().uppercase().replace('.', '_')
-                val bound = approval != null &&
-                    approval.companyId == workflow.companyId &&
-                    approval.relatedTaskId == taskId &&
-                    approval.actionType == expectedActionType &&
-                    approval.status == "PENDING"
-                if (!bound) {
+                if (
+                    approval == null ||
+                    approval.companyId != workflow.companyId ||
+                    approval.relatedTaskId != taskId ||
+                    approval.actionType != expectedActionType ||
+                    approval.status != "PENDING"
+                ) {
                     db.m10Dao().upsertStep(
                         step.copy(
                             assigneeId = assignee.id,
