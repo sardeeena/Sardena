@@ -316,7 +316,7 @@ class ToolRegistryAndExecutor(
         ) {
             val finalized = approvalPolicyEngine.markApprovalExecuted(
                 approvalId = ctx.approvalId,
-                nowMs = now,
+                nowMs = System.currentTimeMillis(),
                 expectedVersion = claimedApprovalVersion!!
             )
             if (!finalized) {
