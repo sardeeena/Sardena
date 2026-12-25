@@ -17,6 +17,9 @@ import com.example.engine.godot.OfficeEventType
 import com.example.engine.godot.OfficeStateMapper
 import com.example.engine.godot.AvatarAnimationState
 import com.example.engine.memory.OrganizationalKnowledgeService
+import com.example.engine.memory.ScopedContextBuilder
+import com.example.engine.orchestrator.CapabilityCheckResult
+import com.example.engine.orchestrator.CapabilityGuard
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.*
@@ -146,6 +149,116 @@ class M9KnowledgeAiAndGodotTest {
         val conflicts = knowledgeService.detectConflicts("comp-1")
         assertTrue(conflicts.any { it.topicKey == "release-policy" })
         assertTrue(recordedEvents.any { it.type == OfficeEventType.KNOWLEDGE_SHARED })
+    }
+
+    @Test
+    fun scopedContext_failsClosedForUnknownScopesForeignCompaniesAndNonMemberConversations() = runTest {
+        val elevatedAnalyst = analyst.copy(knowledgeScope = "COMPANY")
+        db.employeeDao().upsert(elevatedAnalyst)
+
+        val publicPolicy = knowledgeService.recordKnowledge(
+            companyId = "comp-1",
+            title = "Company Release Policy",
+            category = "POLICY",
+            content = "Company release policy is regression testing",
+            accessLevel = "COMPANY"
+        )
+        val executiveSecret = knowledgeService.recordKnowledge(
+            companyId = "comp-1",
+            title = "Executive Acquisition Secret",
+            category = "POLICY",
+            content = "Executive acquisition secret phrase",
+            accessLevel = "EXECUTIVE"
+        )
+        val restrictedSecret = knowledgeService.recordKnowledge(
+            companyId = "comp-1",
+            title = "Restricted Finance Secret",
+            category = "POLICY",
+            content = "Restricted finance secret phrase",
+            accessLevel = "RESTRICTED"
+        )
+        val unknownSecret = knowledgeService.recordKnowledge(
+            companyId = "comp-1",
+            title = "Unknown Scope Secret",
+            category = "POLICY",
+            content = "Unknown scope secret phrase",
+            accessLevel = "TYPO_PRIVATE"
+        )
+        knowledgeService.recordKnowledge(
+            companyId = "comp-foreign",
+            title = "Foreign Company Secret",
+            category = "POLICY",
+            content = "Foreign company secret phrase",
+            accessLevel = "COMPANY"
+        )
+
+        db.knowledgeDao().upsertDepartmentMemory(
+            DepartmentMemoryEntity(
+                id = "foreign-dept-memory",
+                companyId = "comp-foreign",
+                departmentId = "dept-tech",
+                title = "Foreign Department Secret",
+                content = "Foreign department secret phrase"
+            )
+        )
+
+        db.communicationDao().upsertConversation(
+            ConversationEntity(
+                id = "conv-executive-private",
+                companyId = "comp-1",
+                title = "Executive Private Room",
+                conversationType = "PRIVATE",
+                participantIdsCsv = "emp-ceo"
+            )
+        )
+        db.communicationDao().insertMessage(
+            MessageEntity(
+                id = "msg-executive-private",
+                conversationId = "conv-executive-private",
+                senderId = "emp-ceo",
+                senderName = "CEO",
+                recipientId = "ALL",
+                messageType = "TEXT",
+                body = "Executive private room secret phrase"
+            )
+        )
+
+        val scoped = ScopedContextBuilder(db).buildForEmployee(
+            employee = elevatedAnalyst,
+            queryHint = "company release acquisition finance secret",
+            conversationId = "conv-executive-private"
+        )
+        val rendered = scoped.snippets.joinToString(" ")
+
+        assertTrue(rendered.contains(publicPolicy.title))
+        assertFalse(rendered.contains(executiveSecret.title))
+        assertFalse(rendered.contains(restrictedSecret.title))
+        assertFalse(rendered.contains(unknownSecret.title))
+        assertFalse(rendered.contains("Foreign Company Secret"))
+        assertFalse(rendered.contains("Foreign Department Secret"))
+        assertFalse(rendered.contains("Executive private room secret phrase"))
+
+        val analystSearch = knowledgeService.searchForEmployee(
+            elevatedAnalyst,
+            "unknown scope secret",
+            now = System.currentTimeMillis()
+        )
+        assertFalse(analystSearch.any { it.memory.id == unknownSecret.id })
+
+        assertTrue(
+            CapabilityGuard.checkDepartmentAccess(
+                actor = elevatedAnalyst,
+                targetDepartmentId = null,
+                accessLevel = "DEPARTMENT"
+            ) is CapabilityCheckResult.Denied
+        )
+        assertTrue(
+            CapabilityGuard.checkDepartmentAccess(
+                actor = elevatedAnalyst,
+                targetDepartmentId = null,
+                accessLevel = "TYPO_PRIVATE"
+            ) is CapabilityCheckResult.Denied
+        )
     }
 
     @Test
