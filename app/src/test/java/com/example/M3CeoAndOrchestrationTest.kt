@@ -370,7 +370,7 @@ class M3CeoAndOrchestrationTest {
     // --- 6. Deliverable Validation & Task Completion Integrity ---
 
     @Test
-    fun deliverableValidator_validatesJsonCsvMarkdownPdfAndXlsx() {
+    fun deliverableValidator_validatesJsonCsvMarkdownPdfAndXlsx() = runBlocking {
         assertTrue(DeliverableValidator.validateContent("JSON", """{"summary":"ok","items":[1,2]}""", listOf("summary")).passed)
         assertFalse(DeliverableValidator.validateContent("JSON", """{"a":1}{"b":2}""").passed) // trailing garbage
         assertFalse(DeliverableValidator.validateContent("JSON", """{"a":1,"a":2}""").passed) // duplicate keys
@@ -383,16 +383,15 @@ class M3CeoAndOrchestrationTest {
         assertFalse(DeliverableValidator.validateContent("MD", "Too short").passed)
         assertTrue(DeliverableValidator.validateContent("MD", "# Report\nThis is a verified deliverable body exceeding minimum length.").passed)
 
-        val badPdf = File(context.cacheDir, "bad.pdf").apply { writeText("not a pdf") }
-        val badPdfEntity = DeliverableEntity("bp", CompanySeeder.DEFAULT_COMPANY_ID, "Bad", "PDF", "bad.pdf", badPdf.absolutePath, badPdf.length(), "emp-ceo")
-        assertFalse(DeliverableValidator.validateFile(badPdfEntity).passed)
-        badPdf.delete()
+        assertFalse(DeliverableValidator.validateBytes("PDF", "not a pdf".toByteArray()).passed)
 
         val goodPdf = files.writePdfDeliverable("Good", listOf("Executive summary line"), "emp-ceo", "dept-exec", null, null, "sum")
-        assertTrue(DeliverableValidator.validateFile(goodPdf).passed)
+        db.knowledgeDao().upsertDeliverable(goodPdf)
+        assertTrue(files.validateStoredDeliverable(goodPdf.id, CompanySeeder.DEFAULT_COMPANY_ID).passed)
 
         val goodXlsx = files.writeXlsxDeliverable("Sheet", "S1", listOf("A", "B"), listOf(listOf("1", "2")), "emp-ceo", "dept-exec", null, null, "sum")
-        assertTrue(DeliverableValidator.validateFile(goodXlsx).passed)
+        db.knowledgeDao().upsertDeliverable(goodXlsx)
+        assertTrue(files.validateStoredDeliverable(goodXlsx.id, CompanySeeder.DEFAULT_COMPANY_ID).passed)
     }
 
     @Test
