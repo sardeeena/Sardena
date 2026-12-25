@@ -44,7 +44,7 @@ jobs:
           sdkmanager --install \
             "platform-tools" \
             "platforms;android-35" \
-            "platforms;android-37.0" \
+            "platforms;android-37.1" \
             "build-tools;35.0.0" \
             "build-tools;37.0.0"
 
@@ -57,7 +57,7 @@ jobs:
           echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-}"
           test -n "$SDK_DIR"
           test -d "$SDK_DIR/platforms/android-35"
-          test -d "$SDK_DIR/platforms/android-37.0"
+          test -d "$SDK_DIR/platforms/android-37.1"
           test -d "$SDK_DIR/build-tools/35.0.0"
           test -d "$SDK_DIR/build-tools/37.0.0"
           test -d "$SDK_DIR/platform-tools"
