@@ -821,7 +821,50 @@ class AutonomousWorkflowEngine(
         val wf = db.m10Dao().getWorkflowById(workflowId) ?: return null
         if (db.companyDao().getPrimaryCompany()?.id != wf.companyId) return null
         if (WorkflowStateMachine.isTerminal(wf.status)) return wf
-        val updated = updateWorkflowStatus(wf, WorkflowStatus.READY, failureReason = "", now = now)
+        val updated = db.withTransaction {
+            // A workflow approval is resumable only after the matching Owner approval
+            // and its task transition have both committed.
+            db.m10Dao().getStepsForWorkflow(workflowId)
+                .filter { it.status == WorkflowStatus.WAITING.name && !it.approvalId.isNullOrBlank() }
+                .forEach { step ->
+                    val approval = db.governanceDao().getApprovalById(step.approvalId!!)
+                    when (approval?.status) {
+                        "APPROVED" -> {
+                            val task = step.taskId?.let { db.taskDao().getById(it) }
+                            val bound = task != null &&
+                                approval.relatedTaskId == task.id &&
+                                approval.companyId == wf.companyId &&
+                                task.companyId == wf.companyId &&
+                                task.approvalId == approval.id &&
+                                task.status == TaskStatus.APPROVED_PENDING_EXECUTION.name
+                            if (bound) {
+                                db.m10Dao().upsertStep(step.copy(
+                                    status = WorkflowStatus.READY.name,
+                                    outputSummary = "Owner approved; ready for authorized execution.",
+                                    lastError = "",
+                                    updatedAt = now
+                                ))
+                            } else {
+                                db.m10Dao().upsertStep(step.copy(
+                                    status = WorkflowStatus.BLOCKED.name,
+                                    outputSummary = "Approved workflow step is missing its matching approved task binding.",
+                                    lastError = "APPROVED_TASK_BINDING_MISMATCH",
+                                    updatedAt = now
+                                ))
+                            }
+                        }
+                        "REJECTED", "REVOKED", "INVALIDATED" -> db.m10Dao().upsertStep(step.copy(
+                            status = WorkflowStatus.BLOCKED.name,
+                            outputSummary = "Owner approval is ${approval.status.lowercase()}; execution remains blocked.",
+                            lastError = "APPROVAL_${approval.status}",
+                            updatedAt = now
+                        ))
+                        // PENDING and unknown states stay WAITING (fail closed).
+                        else -> Unit
+                    }
+                }
+            updateWorkflowStatus(wf, WorkflowStatus.READY, failureReason = "", now = now)
+        }
         logAudit(updated.companyId, CompanySeeder.OWNER_ID, "WORKFLOW_RESUMED", updated.id, "Resumed workflow '${updated.title}'.", now)
         return updated
     }
