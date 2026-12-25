@@ -99,9 +99,9 @@ class HttpEmailApiConnector(
                 "Keystore unavailable: ${secretState.reason}"
             )
             secretState is SecurityPreferences.SecretReadResult.Found -> Triple(
-                ConnectorStatus.READY,
-                ConnectorAuthState.AUTHENTICATED,
-                "Ready (${cfg.fromAddress} via ${runCatching { URI(cfg.endpointUrl).host }.getOrDefault("configured endpoint")}). Every send still requires Owner approval."
+                ConnectorStatus.UNAVAILABLE,
+                ConnectorAuthState.UNVERIFIED,
+                "Configuration and encrypted API key are present, but remote authentication has not been verified. The first approved request will validate credentials; relay acceptance is not proof of final delivery."
             )
             else -> Triple(ConnectorStatus.UNCONFIGURED, ConnectorAuthState.UNCONFIGURED, "Not configured.")
         }
@@ -177,6 +177,13 @@ class HttpEmailApiConnector(
             )
         }
 
+        val idempotencyKey = context.idempotencyKey?.trim().orEmpty()
+        if (idempotencyKey.isBlank()) {
+            return@withContext ConnectorResult.Blocked(
+                "A stable approval/task idempotency key is required before outbound email can be sent."
+            )
+        }
+
         val jsonBody = JSONObject().apply {
             put("from", cfg.fromAddress.trim())
             put("to", JSONArray().put(to))
@@ -195,6 +202,7 @@ class HttpEmailApiConnector(
             .post(jsonBody.toRequestBody("application/json".toMediaType()))
             .addHeader("Authorization", "Bearer $apiKey")
             .addHeader("Content-Type", "application/json")
+            .addHeader("Idempotency-Key", idempotencyKey)
             .build()
 
         try {
@@ -207,9 +215,10 @@ class HttpEmailApiConnector(
                             .ifBlank { "http-${response.code}" }
                         ConnectorResult.Executed(
                             externalReferenceId = extId,
-                            summary = "Email accepted by relay (HTTP ${response.code}, ref=$extId) for $to.",
+                            summary = "Email accepted by relay (HTTP ${response.code}, ref=$extId) for $to; final delivery is not confirmed.",
                             metadataJson = JSONObject()
-                                .put("delivered", true)
+                                 .put("acceptedByRelay", true)
+                                .put("deliveryConfirmed", false)
                                 .put("httpCode", response.code)
                                 .put("referenceId", extId)
                                 .toString()
