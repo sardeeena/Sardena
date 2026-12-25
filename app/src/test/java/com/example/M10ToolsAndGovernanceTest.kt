@@ -108,20 +108,20 @@ class M10ToolsAndGovernanceTest {
             assertEquals(ToolExecutionStatus.FAILED, unavail.status)
             assertEquals("EXTERNAL_CONNECTOR_UNAVAILABLE", unavail.errorMessage)
             assertEquals(
-                "EXECUTING",
+                "APPROVED_PENDING_EXECUTION",
                 db.governanceDao().getApprovalById(appr.id)?.executionStatus
             )
 
-            // A failed/ambiguous handler result remains claimed: a retry cannot replay a
-            // possible external side effect without a separate reconciliation decision.
+            // Publication is explicitly draft-only in this build, so the unavailable
+            // connector is never claimed as an external execution.
             val replay = registry.execute(
                 "external.publish",
                 """{"channel":"web","title":"Release"}""",
                 ToolExecutionContext("comp-1", agentWithPublish, approvalId = appr.id)
             )
-            assertEquals(ToolExecutionStatus.DENIED, replay.status)
+            assertEquals(ToolExecutionStatus.FAILED, replay.status)
             assertEquals(
-                "EXECUTING",
+                "APPROVED_PENDING_EXECUTION",
                 db.governanceDao().getApprovalById(appr.id)?.executionStatus
             )
         } finally {
