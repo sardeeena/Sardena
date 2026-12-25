@@ -144,7 +144,7 @@ class OwnerUxAndEmailConnectorTest {
     }
 
     @Test
-    fun credentialHealthDiagnostics_reportsMissingAliasesWithoutLeaking = runBlocking {
+    fun credentialHealthDiagnostics_reportsMissingAliasesWithoutLeaking() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = SecurityPreferences(context)
         val report = prefs.diagnoseCredentialHealth(
