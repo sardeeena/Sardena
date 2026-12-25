@@ -10,6 +10,7 @@ import com.example.engine.memory.OrganizationalKnowledgeService
 import com.example.engine.operations.*
 import com.example.engine.orchestrator.ApprovalVerificationResult
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import org.json.JSONObject
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
@@ -21,6 +22,33 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class M10ToolsAndGovernanceTest {
+
+    @Test
+    fun automationNotificationInsertIsIdempotentAndPreservesReadState() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, SardenaDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            db.companyDao().upsertCompany(CompanyEntity("comp-1", "Sardena", "Ops", "AI", "Remote"))
+            val notification = AppNotificationEntity(
+                id = "automation-daily-once",
+                companyId = "comp-1",
+                category = "AUTOMATION_BRIEFING",
+                title = "Daily Briefing",
+                body = "Persisted snapshot"
+            )
+            assertTrue(db.governanceDao().insertNotificationIfAbsent(notification) > 0L)
+            assertEquals(-1L, db.governanceDao().insertNotificationIfAbsent(notification))
+            db.governanceDao().markAllNotificationsRead()
+            assertEquals(-1L, db.governanceDao().insertNotificationIfAbsent(notification))
+            val stored = db.governanceDao().observeNotifications().first().single()
+            assertTrue(stored.isRead)
+            assertEquals("Persisted snapshot", stored.body)
+        } finally {
+            db.close()
+        }
+    }
 
     @Test
     fun tools_enforcePermissionsOversizedPayloadRedactionAndHonestExternalConnectors() = runBlocking {
