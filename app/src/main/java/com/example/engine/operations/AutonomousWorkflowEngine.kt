@@ -438,11 +438,11 @@ class AutonomousWorkflowEngine(
                     assigneeId = assignee.id,
                     requiresApproval = step.requiresApproval,
                     approvalActionType = approvalActionType ?: existing?.approvalActionType,
-                    status = if (step.requiresApproval && existing?.status !in setOf(
+                    status = if (step.requiresApproval && (existing == null || existing.status !in setOf(
                         TaskStatus.APPROVED_PENDING_EXECUTION.name,
                         TaskStatus.COMPLETED.name,
                         TaskStatus.CANCELLED.name
-                    )) TaskStatus.WAITING_FOR_APPROVAL.name else existing?.status ?: initialStatus,
+                    ))) TaskStatus.WAITING_FOR_APPROVAL.name else existing?.status ?: initialStatus,
                     actionPayloadJson = if (step.requiresApproval && existing?.approvalId.isNullOrBlank()) canonicalApprovalPayload else existing?.actionPayloadJson.orEmpty()
                 )
                 db.taskDao().upsert(task)
@@ -466,7 +466,7 @@ class AutonomousWorkflowEngine(
             val actionType = approvalActionType!!
             val payloadJson = canonicalApprovalPayload
             if (step.approvalId.isNullOrBlank()) {
-                val req = db.withTransaction {
+                db.withTransaction {
                     val created = approvalPolicyEngine.createBoundApprovalRequest(
                         companyId = workflow.companyId,
                         requestedByEmployeeId = assignee.id,
