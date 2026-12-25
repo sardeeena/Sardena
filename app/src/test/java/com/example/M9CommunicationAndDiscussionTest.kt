@@ -138,16 +138,16 @@ class M9CommunicationAndDiscussionTest {
                 companyId = "comp-1",
                 title = "Recipient visibility",
                 conversationType = "GROUP",
-                participantIdsCsv = "owner-primary,emp-eng,emp-fin"
+                participantIdsCsv = "${CompanySeeder.OWNER_ID},emp-eng,emp-fin"
             )
         )
         db.communicationDao().insertConversationMembers(
-            listOf("owner-primary", "emp-eng", "emp-fin").map { participantId ->
+            listOf(CompanySeeder.OWNER_ID, "emp-eng", "emp-fin").map { participantId ->
                 ConversationMemberEntity(
                     conversationId = conversationId,
                     participantId = participantId,
-                    participantType = if (participantId == "owner-primary") "OWNER" else "EMPLOYEE",
-                    memberRole = if (participantId == "owner-primary") "OWNER" else "MEMBER"
+                    participantType = if (participantId == CompanySeeder.OWNER_ID) "OWNER" else "EMPLOYEE",
+                    memberRole = if (participantId == CompanySeeder.OWNER_ID) "OWNER" else "MEMBER"
                 )
             }
         )
@@ -189,7 +189,7 @@ class M9CommunicationAndDiscussionTest {
         assertFalse(engineeringView.any { it.id == "msg-to-fin" })
 
         // The Owner observer can still review all messages in this company's conversation.
-        val ownerView = commEngine.readAuthorizedMessages(conversationId, "owner-primary")
+        val ownerView = commEngine.readAuthorizedMessages(conversationId, CompanySeeder.OWNER_ID)
         assertEquals(3, ownerView.size)
 
         val invalidRecipient = runCatching {
