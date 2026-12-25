@@ -691,16 +691,60 @@ class AutonomousWorkflowEngine(
                 origin
             }
             ToolExecutionStatus.NEEDS_APPROVAL -> {
-                db.m10Dao().upsertStep(
-                    step.copy(
-                        assigneeId = assignee.id,
-                        taskId = taskId,
-                        approvalId = toolResult.approvalRequestId ?: step.approvalId,
-                        status = WorkflowStatus.WAITING.name,
-                        outputSummary = toolResult.summary,
-                        updatedAt = now
+                val approvalId = toolResult.approvalRequestId?.takeIf { it.isNotBlank() }
+                val approval = approvalId?.let { db.governanceDao().getApprovalById(it) }
+                val expectedActionType = step.toolId.trim().uppercase().replace('.', '_')
+                val bound = approval != null &&
+                    approval.companyId == workflow.companyId &&
+                    approval.relatedTaskId == taskId &&
+                    approval.actionType == expectedActionType &&
+                    approval.status == "PENDING"
+                if (!bound) {
+                    db.m10Dao().upsertStep(
+                        step.copy(
+                            assigneeId = assignee.id,
+                            taskId = taskId,
+                            status = WorkflowStatus.BLOCKED.name,
+                            outputSummary = "Tool requested approval without a valid same-company task-bound approval.",
+                            lastError = "WORKFLOW_TOOL_APPROVAL_BINDING_MISMATCH",
+                            updatedAt = now
+                        )
                     )
-                )
+                    db.taskDao().getById(taskId)?.let { task ->
+                        db.taskDao().upsert(task.copy(
+                            status = TaskStatus.BLOCKED.name,
+                            lastError = "Tool approval binding could not be verified.",
+                            updatedAt = now
+                        ))
+                    }
+                    return ""
+                }
+                val task = db.taskDao().getById(taskId)
+                    ?: throw IllegalStateException("Approval-bound workflow task disappeared.")
+                db.withTransaction {
+                    db.taskDao().upsert(task.copy(
+                        requiresApproval = true,
+                        approvalId = approval.id,
+                        approvalActionType = approval.actionType,
+                        actionPayloadJson = approval.actionPayloadJson,
+                        actionPayloadHash = approval.actionPayloadHash,
+                        outputVersion = approval.requestVersion,
+                        status = TaskStatus.WAITING_FOR_APPROVAL.name,
+                        lastError = "",
+                        updatedAt = now
+                    ))
+                    db.m10Dao().upsertStep(
+                        step.copy(
+                            assigneeId = assignee.id,
+                            taskId = taskId,
+                            approvalId = approval.id,
+                            status = WorkflowStatus.WAITING.name,
+                            outputSummary = toolResult.summary,
+                            lastError = "",
+                            updatedAt = now
+                        )
+                    )
+                }
                 ""
             }
             ToolExecutionStatus.DENIED -> {
