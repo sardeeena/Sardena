@@ -20,8 +20,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.db.CompanySeeder
 import com.example.data.db.DeliverableEntity
 import com.example.data.files.DeliverableFileManager
+import kotlinx.coroutines.launch
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.StatusBadge
 import com.example.ui.components.formatTimeShort
@@ -31,12 +33,23 @@ import com.example.ui.theme.SardenaTheme
 fun ReportsDeliverablesScreen(
     deliverables: List<DeliverableEntity>,
     fileManager: DeliverableFileManager,
+    actorId: String,
+    companyId: String,
     onGenerateReport: (title: String, format: String, content: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showCreate by remember { mutableStateOf(false) }
     var previewItem by remember { mutableStateOf<DeliverableEntity?>(null) }
+    var previewContent by remember { mutableStateOf("Loading preview...") }
+
+    LaunchedEffect(previewItem?.id, actorId, companyId) {
+        val selectedId = previewItem?.id
+        previewContent = if (selectedId == null) "" else runCatching {
+            fileManager.readPreview(selectedId, actorId, companyId)
+        }.getOrElse { it.message ?: "Could not load deliverable preview." }
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
@@ -116,7 +129,6 @@ fun ReportsDeliverablesScreen(
     }
 
     previewItem?.let { deliv ->
-        val content = remember(deliv.id) { fileManager.readPreview(deliv) }
         AlertDialog(
             onDismissRequest = { previewItem = null },
             title = { Text(deliv.title, maxLines = 2) },
@@ -124,21 +136,23 @@ fun ReportsDeliverablesScreen(
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     StatusBadge("${deliv.format} • ${deliv.sizeBytes} B", SardenaTheme.extended.gold)
                     Text(
-                        content,
+                        previewContent,
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
                     )
                 }
             },
             confirmButton = {
                 Button(onClick = {
-                    runCatching {
-                        val uri = fileManager.getShareUri(deliv)
-                        val share = Intent(Intent.ACTION_SEND).apply {
-                            type = "*/*"
-                            putExtra(Intent.EXTRA_STREAM, uri)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        context.startActivity(Intent.createChooser(share, "Share ${deliv.fileName}"))
+                    scope.launch {
+                        runCatching { fileManager.getShareUri(deliv.id, actorId, companyId) }
+                            .onSuccess { uri ->
+                                val share = Intent(Intent.ACTION_SEND).apply {
+                                    type = "*/*"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(Intent.createChooser(share, "Share ${deliv.fileName}"))
+                            }
                     }
                 }) {
                     Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
