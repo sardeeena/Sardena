@@ -10,6 +10,7 @@ import com.example.engine.memory.OrganizationalKnowledgeService
 import com.example.engine.operations.*
 import com.example.engine.orchestrator.ApprovalVerificationResult
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
@@ -221,7 +222,7 @@ class M10ToolsAndGovernanceTest {
                 toolsCsv = "EXTERNAL_EMAIL"
             )
             db.employeeDao().upsert(agent)
-            val payload = """{"to":["client@example.com"],"subject":"Approved","text":"Hello"}"""
+            val payload = """{"to":"client@example.com","subject":"Approved","body":"Hello"}"""
             val approvalPolicy = ApprovalPolicyEngine(db)
             val approval = approvalPolicy.createBoundApprovalRequest(
                 companyId = "comp-email",
