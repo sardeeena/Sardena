@@ -176,15 +176,31 @@ class M10WorkflowEngineTest {
             engine.resumeWorkflow(wf.id)
             assertEquals(WorkflowStatus.READY.name, db.m10Dao().getStepById("wfs-g2")?.status)
 
-            // Simulate process death recovery
+            // A corrupted workflow-step task reference must not mutate another company's task.
+            db.companyDao().upsertCompany(CompanyEntity("comp-2", "Other Company", "Ops", "AI", "Remote"))
+            db.taskDao().upsert(
+                TaskEntity(
+                    id = "foreign-task", companyId = "comp-2", departmentId = "foreign-dept",
+                    title = "Foreign task", description = "Must remain untouched", creatorId = "foreign-owner",
+                    assigneeId = "foreign-employee", status = TaskStatus.IN_PROGRESS.name
+                )
+            )
+            // Simulate process death recovery with one valid and one forged task link.
             db.m10Dao().upsertWorkflow(db.m10Dao().getWorkflowById(wf.id)!!.copy(status = WorkflowStatus.RUNNING.name))
             db.m10Dao().upsertStep(db.m10Dao().getStepById("wfs-g2")!!.copy(status = WorkflowStatus.RUNNING.name))
+            db.m10Dao().upsertStep(
+                db.m10Dao().getStepById("wfs-g2")!!.copy(
+                    id = "wfs-foreign-link", stepKey = "foreign-link",
+                    taskId = "foreign-task", status = WorkflowStatus.RUNNING.name
+                )
+            )
             val recovered = engine.recoverInterruptedWorkflows()
-            assertEquals(2, recovered)
+            assertEquals(3, recovered)
             assertEquals(WorkflowStatus.READY.name, db.m10Dao().getWorkflowById(wf.id)?.status)
             assertEquals(WorkflowStatus.BLOCKED.name, db.m10Dao().getStepById("wfs-g2")?.status)
             assertEquals("INTERRUPTED_EXECUTION_REQUIRES_RECONCILIATION", db.m10Dao().getStepById("wfs-g2")?.lastError)
             assertEquals(TaskStatus.BLOCKED.name, db.taskDao().getById(gatedTask.id)?.status)
+            assertEquals(TaskStatus.IN_PROGRESS.name, db.taskDao().getById("foreign-task")?.status)
         } finally {
             db.close()
         }
