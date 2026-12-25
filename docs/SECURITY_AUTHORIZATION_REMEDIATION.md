@@ -53,3 +53,20 @@ Validation:
 - This tranche is committed on the same security branch.
 - Godot validation and Android CI are running for the latest head; results are not yet final.
 - The raw DAO/UI observation paths (including flows that expose messages without a requester identity) remain under review. This remediation must not be treated as proof that every UI read surface is now authorization-safe.
+## Follow-up tranche: Owner-session data boundary
+
+A review of `SardenaViewModel` found that sensitive Room/operations flows were subscribed during ViewModel initialization, before the Owner authentication gate resolved. Those subscriptions continued while the UI displayed the Lock Screen, and sensitive state remained in memory after the session was locked.
+
+Implemented on this branch:
+- Added an `ownerScoped` flow boundary that starts Owner data subscriptions only while `AuthGateState.Unlocked` is active and cancels them when the session is locked, onboarding is required, or authentication is loading.
+- Applied the boundary to company, workforce, project/task, conversation/message, meeting, deliverable, memory, AI registry, governance, workflow, approval, audit, and operational status streams.
+- Applied the same boundary to message search/observation, unread counts, task execution observation, collaboration limits, and the Godot office snapshot/resynchronization path.
+- Clear sensitive Owner UI state and buffered office events when the session leaves the unlocked state.
+- Credential-health and connector-health refreshes now wait for an unlocked Owner session and run within the same session-scoped flow.
+
+Regression/test note:
+- The recipient-isolation fixture was corrected to use Sardena's canonical `CompanySeeder.OWNER_ID` and to model a private message sent by a third conversation member. The sender is intentionally allowed to retain visibility of their own sent message.
+- Android CI must pass on the latest branch head before this change is considered validated.
+
+Remaining boundary:
+- This protects the Owner ViewModel/UI subscription lifecycle; it does not replace authorization inside orchestrator entry points, background workers, direct DAO callers, or file APIs. Those remain separate audit items and must not rely solely on UI visibility.
