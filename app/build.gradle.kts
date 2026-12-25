@@ -148,8 +148,8 @@ dependencies {
   // Godot 4.8 Android runtime (official Maven Central AAR).
   implementation("org.godotengine:godot:4.8.0.stable")
   implementation(fileTree("libs") { include("*.aar", "*.jar") })
-  implementation("androidx.fragment:fragment:1.9.1")
-  implementation("androidx.core:core-splashscreen:1.2.0")
+  implementation(libs.androidx.fragment)
+  implementation(libs.androidx.core.splashscreen)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)
