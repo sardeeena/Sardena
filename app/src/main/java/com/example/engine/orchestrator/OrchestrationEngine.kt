@@ -696,6 +696,11 @@ class OrchestrationEngine(
         _activeJobCount.value = runningTaskIds.size
         return try {
             val task = db.taskDao().getById(taskId) ?: return Result.failure(IllegalArgumentException("Task not found."))
+            val activeCompany = db.companyDao().getPrimaryCompany()
+                ?: return Result.failure(IllegalStateException("Company not initialized."))
+            if (task.companyId != activeCompany.id) {
+                return Result.failure(SecurityException("Task is outside the active company scope."))
+            }
             val convId = task.projectId?.let { "conv-$it" }.orEmpty()
             val outcome = executeSingleTaskInternal(taskId, convId)
             outcome ?: Result.failure(IllegalStateException("Task did not execute (paused, blocked, or failed)."))
@@ -751,8 +756,18 @@ class OrchestrationEngine(
             }
         }
 
-        val emp = db.employeeDao().getById(task.assigneeId) ?: return Result.failure(IllegalStateException("Assignee missing."))
+        if (task.companyId != company.id) {
+            return Result.failure(SecurityException("Task is outside the active company scope."))
+        }
+        val emp = db.employeeDao().getById(task.assigneeId)
+            ?: return Result.failure(IllegalStateException("Assignee missing."))
+        if (emp.companyId != company.id || emp.status in setOf("ARCHIVED", "SUSPENDED")) {
+            return Result.failure(SecurityException("Task assignee is not an active member of the task company."))
+        }
         val dept = db.departmentDao().getById(emp.departmentId)
+        if (dept != null && dept.companyId != company.id) {
+            return Result.failure(SecurityException("Task department is outside the active company scope."))
+        }
         val zone = dept?.floorZone ?: "OPEN_PLAN"
 
         val capCheck = CapabilityGuard.checkEmployeeForTask(
