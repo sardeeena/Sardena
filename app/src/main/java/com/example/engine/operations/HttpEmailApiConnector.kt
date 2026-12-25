@@ -32,7 +32,10 @@ import java.util.concurrent.TimeUnit
  */
 class HttpEmailApiConnector(
     private val prefs: SecurityPreferences,
-    private val clientOverride: OkHttpClient? = null
+    private val clientOverride: OkHttpClient? = null,
+    private val secretReader: suspend () -> SecurityPreferences.SecretReadResult = {
+        prefs.readEncryptedSecretResult(SecurityPreferences.EMAIL_API_KEY_ALIAS)
+    }
 ) : ExternalConnector {
 
     companion object {
@@ -62,7 +65,7 @@ class HttpEmailApiConnector(
 
     override suspend fun healthCheck(): ConnectorDescriptor {
         val cfg = prefs.readEmailConnectorConfig()
-        val secretState = prefs.readEncryptedSecretResult(SecurityPreferences.EMAIL_API_KEY_ALIAS)
+        val secretState = secretReader()
         val urlValidation = if (cfg.endpointUrl.isNotBlank()) {
             ProviderUrlValidator.validate(cfg.endpointUrl, hasApiKey = true, resolveDns = false)
         } else null
@@ -147,7 +150,7 @@ class HttpEmailApiConnector(
             )
         }
 
-        val apiKey = when (val res = prefs.readEncryptedSecretResult(SecurityPreferences.EMAIL_API_KEY_ALIAS)) {
+        val apiKey = when (val res = secretReader()) {
             is SecurityPreferences.SecretReadResult.Found -> res.value
             is SecurityPreferences.SecretReadResult.Missing ->
                 return@withContext ConnectorResult.AuthRequired("Email API key is missing. Configure it in Settings → Security & Connectors.")
