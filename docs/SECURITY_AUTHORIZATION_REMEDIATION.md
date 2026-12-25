@@ -91,3 +91,14 @@ Still under review:
 Validation:
 - Android CI and Godot validation are pending for the latest branch head. The earlier commit 5976bbc5cdfaf948b0c46e6be4ad2bda1ad7682a passed both workflows, but that does not validate these newest changes.
 - No local Android SDK/emulator or physical device test is claimed.
+
+## CEO plan execution preflight
+
+A further pass over the public execute-plan entry point found that a plan ID could be loaded without first proving that the plan belonged to the active company. The preflight now:
+- rejects plans outside the active company;
+- requires the CEO to be an active member of that company;
+- verifies every step belongs to the selected plan;
+- verifies each target department and assignee belongs to the same company and that the assignee is not archived/suspended; and
+- re-runs CapabilityGuard against each proposed assignee, department, required tool grant, and approval requirement before creating the project or tasks.
+
+A regression test rejects cross-company CEO plan execution. Latest-head CI must pass before this tranche is considered validated.
