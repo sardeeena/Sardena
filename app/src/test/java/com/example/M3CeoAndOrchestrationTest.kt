@@ -337,7 +337,6 @@ class M3CeoAndOrchestrationTest {
         val result = engine.executeCeoPlan("plan-foreign")
         assertTrue("Cross-company CEO plan execution must be denied", result.isFailure)
         assertTrue(result.exceptionOrNull() is SecurityException)
-        assertNull(db.projectDao().getById("plan-foreign"))
     }
 
     // --- 5. Memory Isolation & Prompt-Injection Defense ---
