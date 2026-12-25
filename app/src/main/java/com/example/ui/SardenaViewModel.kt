@@ -927,7 +927,13 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
     fun attachFileToConversation(conversation: ConversationEntity, uri: Uri) {
         viewModelScope.launch {
             runCatching {
-                val attachment = fileManager.importConversationAttachment(uri, CompanySeeder.OWNER_ID, conversation.id)
+                val companyId = _uiState.value.company?.id ?: CompanySeeder.DEFAULT_COMPANY_ID
+                val attachment = fileManager.importConversationAttachment(
+                    uri = uri,
+                    conversationId = conversation.id,
+                    actorId = CompanySeeder.OWNER_ID,
+                    companyId = companyId
+                )
                 db.knowledgeDao().upsertDeliverable(attachment)
                 communicationManager.sendOwnerMessage(
                     conversation.id,
@@ -946,8 +952,8 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
                 val attachment = db.knowledgeDao().getDeliverable(deliverableId)
                     ?: throw IllegalArgumentException("Attachment not found.")
                 require(attachment.format == "ATTACHMENT") { "This message does not contain an attachment." }
-                fileManager.readStoredBytes(attachment)
-                val uri = fileManager.getShareUri(attachment)
+                val companyId = _uiState.value.company?.id ?: CompanySeeder.DEFAULT_COMPANY_ID
+                val uri = fileManager.getShareUri(deliverableId, CompanySeeder.OWNER_ID, companyId)
                 val mime = attachment.validationNotes.substringAfter("MIME:", "application/octet-stream").substringBefore(";")
                 val intent = Intent(Intent.ACTION_VIEW).apply {
                     setDataAndType(uri, mime)
