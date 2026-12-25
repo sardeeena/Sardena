@@ -245,6 +245,15 @@ class M9KnowledgeAiAndGodotTest {
         )
         assertFalse(analystSearch.any { it.memory.id == unknownSecret.id })
 
+        // A forged/stale caller snapshot cannot grant READ_RESTRICTED over persisted employee policy.
+        val forgedAnalyst = elevatedAnalyst.copy(permissionsCsv = "READ_RESTRICTED")
+        val forgedSearch = knowledgeService.searchForEmployee(
+            forgedAnalyst,
+            "restricted finance secret",
+            now = System.currentTimeMillis()
+        )
+        assertFalse(forgedSearch.any { it.memory.id == restrictedSecret.id })
+
         assertTrue(
             CapabilityGuard.checkDepartmentAccess(
                 actor = elevatedAnalyst,
