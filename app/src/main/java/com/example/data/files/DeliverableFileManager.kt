@@ -13,6 +13,7 @@ import androidx.core.content.FileProvider
 import com.example.data.db.CompanySeeder
 import com.example.data.db.DeliverableEntity
 import com.example.data.db.ExecutionOrigin
+import com.example.data.db.SardenaDatabase
 import org.xmlpull.v1.XmlPullParser
 import java.io.File
 import java.io.FileOutputStream
@@ -23,7 +24,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
-class DeliverableFileManager(private val context: Context) {
+class DeliverableFileManager(private val context: Context, private val db: SardenaDatabase? = null) {
 
     private val baseDir: File
         get() = File(context.filesDir, "deliverables").apply { if (!exists()) mkdirs() }
@@ -61,11 +62,19 @@ class DeliverableFileManager(private val context: Context) {
         }
     }
 
-    fun importConversationAttachment(
+    suspend fun importConversationAttachment(
         uri: Uri,
-        createdByEmployeeId: String,
-        conversationId: String
+        conversationId: String,
+        actorId: String,
+        companyId: String
     ): DeliverableEntity {
+        requireAuthorizedOwner(actorId, companyId)
+        val conversation = requireNotNull(database().communicationDao().getConversation(conversationId)) {
+            "Conversation not found."
+        }
+        require(conversation.companyId == companyId) { "Conversation belongs to another company." }
+        val membership = database().communicationDao().getMember(conversationId, actorId)
+        require(membership?.membershipStatus == "ACTIVE") { "Active conversation membership is required." }
         val resolver = context.contentResolver
         val mime = (resolver.getType(uri) ?: "application/octet-stream").substringBefore(';').lowercase()
         require(mime in ALLOWED_ATTACHMENT_MIMES) { "This file type is not allowed in conversations." }
@@ -85,14 +94,15 @@ class DeliverableFileManager(private val context: Context) {
                 output.write(buffer, 0, count)
             }
         }
-        return storeConversationAttachment(displayName, mime, output.toByteArray(), createdByEmployeeId, conversationId)
+        return storeConversationAttachment(displayName, mime, output.toByteArray(), actorId, companyId, conversationId)
     }
 
-    fun storeConversationAttachment(
+    private fun storeConversationAttachment(
         displayName: String,
         mimeType: String,
         bytes: ByteArray,
         createdByEmployeeId: String,
+        companyId: String,
         conversationId: String
     ): DeliverableEntity {
         require(mimeType.lowercase() in ALLOWED_ATTACHMENT_MIMES) { "Unsupported attachment type." }
@@ -106,7 +116,7 @@ class DeliverableFileManager(private val context: Context) {
         file.writeBytes(bytes)
         return DeliverableEntity(
             id = "attachment-${UUID.randomUUID()}",
-            companyId = CompanySeeder.DEFAULT_COMPANY_ID,
+            companyId = companyId,
             title = displayName.take(120),
             format = "ATTACHMENT",
             fileName = fileName,
@@ -120,7 +130,15 @@ class DeliverableFileManager(private val context: Context) {
         )
     }
 
-    fun readStoredBytes(deliverable: DeliverableEntity): ByteArray {
+    suspend fun readStoredBytes(deliverableId: String, actorId: String, companyId: String): ByteArray {
+        val deliverable = requireAuthorizedDeliverable(deliverableId, actorId, companyId)
+        return readVerifiedBytes(deliverable)
+    }
+
+    suspend fun readStoredBytesForBackup(deliverableId: String, companyId: String): ByteArray =
+        readStoredBytes(deliverableId, CompanySeeder.OWNER_ID, companyId)
+
+    private fun readVerifiedBytes(deliverable: DeliverableEntity): ByteArray {
         val file = safeResolve(deliverable.fileName)
         require(file.isFile && file.length() == deliverable.sizeBytes) { "Attachment file is missing or has changed." }
         val bytes = file.readBytes()
@@ -128,12 +146,43 @@ class DeliverableFileManager(private val context: Context) {
         return bytes
     }
 
+    private fun database(): SardenaDatabase =
+        requireNotNull(db) { "Deliverable authorization database is not configured." }
+
+    private suspend fun requireAuthorizedOwner(actorId: String, companyId: String) {
+        require(actorId == CompanySeeder.OWNER_ID) { "Only the authenticated Owner may access local deliverables." }
+        val database = database()
+        val activeCompany = database.companyDao().getPrimaryCompany()
+            ?: throw IllegalStateException("No active company is initialized.")
+        require(activeCompany.id == companyId) { "Deliverable access is outside the active company." }
+        val actor = database.employeeDao().getById(actorId)
+            ?: throw IllegalArgumentException("Owner account not found.")
+        require(actor.companyId == activeCompany.id && actor.seniority == "OWNER") {
+            "Persisted Owner identity is required."
+        }
+        require(actor.status !in setOf("SUSPENDED", "ARCHIVED")) {
+            "Inactive Owner accounts cannot access deliverables."
+        }
+    }
+
+    private suspend fun requireAuthorizedDeliverable(
+        deliverableId: String,
+        actorId: String,
+        companyId: String
+    ): DeliverableEntity {
+        requireAuthorizedOwner(actorId, companyId)
+        val deliverable = database().knowledgeDao().getDeliverable(deliverableId)
+            ?: throw IllegalArgumentException("Deliverable not found.")
+        require(deliverable.companyId == companyId) { "Deliverable belongs to another company." }
+        return deliverable
+    }
+
     fun restoreConversationAttachment(
         id: String, title: String, fileName: String, mimeType: String, bytes: ByteArray,
         createdByEmployeeId: String, companyId: String, createdAt: Long, expectedSha256: String
     ): DeliverableEntity {
         require(sha256(bytes) == expectedSha256) { "Backup attachment checksum mismatch." }
-        val stored = storeConversationAttachment(fileName, mimeType, bytes, createdByEmployeeId, "RESTORE")
+        val stored = storeConversationAttachment(fileName, mimeType, bytes, createdByEmployeeId, companyId, "RESTORE")
         return stored.copy(
             id = id, companyId = companyId, title = title, createdAt = createdAt,
             sha256 = expectedSha256, summary = "Restored conversation attachment"
@@ -565,27 +614,31 @@ class DeliverableFileManager(private val context: Context) {
         return idx - 1
     }
 
-    fun readPreview(deliverable: DeliverableEntity): String {
+    suspend fun readPreview(deliverableId: String, actorId: String, companyId: String): String {
+        val deliverable = requireAuthorizedDeliverable(deliverableId, actorId, companyId)
         val file = safeResolve(deliverable.fileName)
         if (!file.exists()) return "File not found on local storage."
+        val bytes = readVerifiedBytes(deliverable)
         return when (deliverable.format.uppercase()) {
-            "PDF" -> "PDF Document • ${deliverable.sizeBytes} bytes\nSHA-256: ${deliverable.sha256.take(16)}...\n\nSummary:\n${deliverable.summary}\n\nTap Export / Open to view full PDF in your device reader."
+            "PDF" -> "PDF Document • ${deliverable.sizeBytes} bytes\\nSHA-256: ${deliverable.sha256.take(16)}...\\n\\nSummary:\\n${deliverable.summary}\\n\\nTap Export / Open to view full PDF in your device reader."
             "XLSX" -> {
-                val parsed = runCatching { readXlsxWorkbook(file.readBytes()).getOrNull() }.getOrNull()
-                val sheetSummary = parsed?.joinToString("\n") { sheet ->
-                    val previewRows = sheet.rows.take(8).joinToString("\n") { it.joinToString(" | ") }
-                    "Sheet: ${sheet.sheetName} (${sheet.rows.size} rows)\n$previewRows"
+                val parsed = runCatching { readXlsxWorkbook(bytes).getOrNull() }.getOrNull()
+                val sheetSummary = parsed?.joinToString("\\n") { sheet ->
+                    val previewRows = sheet.rows.take(8).joinToString("\\n") { it.joinToString(" | ") }
+                    "Sheet: ${sheet.sheetName} (${sheet.rows.size} rows)\\n$previewRows"
                 }
-                "Excel OpenXML Workbook (.xlsx) • ${deliverable.sizeBytes} bytes\nSHA-256: ${deliverable.sha256.take(16)}...\n\n" +
-                    (sheetSummary ?: "Summary:\n${deliverable.summary}") +
-                    "\n\nTap Export / Open to open in a spreadsheet viewer."
+                "Excel OpenXML Workbook (.xlsx) • ${deliverable.sizeBytes} bytes\\nSHA-256: ${deliverable.sha256.take(16)}...\\n\\n" +
+                    (sheetSummary ?: "Summary:\\n${deliverable.summary}") +
+                    "\\n\\nTap Export / Open to open in a spreadsheet viewer."
             }
-            else -> runCatching { file.readText(Charsets.UTF_8).take(6000) }.getOrDefault("Unable to read preview.")
+            else -> runCatching { String(bytes, Charsets.UTF_8).take(6000) }.getOrDefault("Unable to read preview.")
         }
     }
 
-    fun getShareUri(deliverable: DeliverableEntity): Uri {
+    suspend fun getShareUri(deliverableId: String, actorId: String, companyId: String): Uri {
+        val deliverable = requireAuthorizedDeliverable(deliverableId, actorId, companyId)
         val file = safeResolve(deliverable.fileName)
+        readVerifiedBytes(deliverable)
         return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     }
 
