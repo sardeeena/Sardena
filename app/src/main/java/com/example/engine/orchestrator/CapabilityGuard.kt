@@ -263,32 +263,50 @@ object CapabilityGuard {
         targetDepartmentId: String?,
         accessLevel: String = "DEPARTMENT"
     ): CapabilityCheckResult {
-        val level = accessLevel.uppercase()
+        val level = accessLevel.trim().uppercase()
         if (actor.status.uppercase() in setOf("SUSPENDED", "ARCHIVED")) {
             return CapabilityCheckResult.Denied("${actor.name} is inactive and cannot access company resources.")
         }
-        if (level == "OWNER_ONLY") {
-            return if (actor.seniority.equals("OWNER", ignoreCase = true)) {
+        val permissions = parseCsvSet(actor.permissionsCsv)
+        return when (level) {
+            "OWNER_ONLY" -> if (actor.seniority.equals("OWNER", ignoreCase = true)) {
                 CapabilityCheckResult.Allowed
             } else {
                 CapabilityCheckResult.Denied("OWNER_ONLY resource is restricted to the human Owner.")
             }
-        }
-        if (level == "EXECUTIVE") {
-            return if (actor.seniority in setOf("OWNER", "C_LEVEL")) {
+            "EXECUTIVE" -> if (actor.seniority.equals("OWNER", true) || actor.seniority.equals("C_LEVEL", true)) {
                 CapabilityCheckResult.Allowed
             } else {
                 CapabilityCheckResult.Denied("EXECUTIVE resource is restricted to executives and the Owner.")
             }
+            "COMPANY", "PUBLIC" -> CapabilityCheckResult.Allowed
+            "RESTRICTED" -> if (
+                actor.seniority.equals("OWNER", true) ||
+                actor.seniority.equals("C_LEVEL", true) ||
+                "READ_RESTRICTED" in permissions
+            ) {
+                CapabilityCheckResult.Allowed
+            } else {
+                CapabilityCheckResult.Denied("RESTRICTED resource requires executive access or an explicit READ_RESTRICTED grant.")
+            }
+            "DEPARTMENT" -> {
+                if (targetDepartmentId.isNullOrBlank()) {
+                    CapabilityCheckResult.Denied("DEPARTMENT resource has no department scope; access is denied.")
+                } else if (
+                    actor.seniority.equals("OWNER", true) ||
+                    actor.seniority.equals("C_LEVEL", true) ||
+                    actor.departmentId == targetDepartmentId ||
+                    "CROSS_DEPT_READ" in permissions
+                ) {
+                    CapabilityCheckResult.Allowed
+                } else {
+                    CapabilityCheckResult.Denied(
+                        "${actor.name} (${actor.departmentId}) cannot access department $targetDepartmentId."
+                    )
+                }
+            }
+            else -> CapabilityCheckResult.Denied("Unknown access level '$level'; access is denied.")
         }
-        if (level == "COMPANY" || level == "PUBLIC") return CapabilityCheckResult.Allowed
-        if (targetDepartmentId.isNullOrBlank()) return CapabilityCheckResult.Allowed
-        if (actor.seniority in setOf("OWNER", "C_LEVEL")) return CapabilityCheckResult.Allowed
-        if (actor.departmentId == targetDepartmentId) return CapabilityCheckResult.Allowed
-        if (actor.permissionsCsv.uppercase().contains("CROSS_DEPT_READ")) return CapabilityCheckResult.Allowed
-        return CapabilityCheckResult.Denied(
-            "${actor.name} (${actor.departmentId}) cannot access restricted data from department $targetDepartmentId."
-        )
     }
 
     /**
