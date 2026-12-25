@@ -71,11 +71,11 @@ jobs:
           TEMPLATE_DIR="$HOME/.local/share/godot/export_templates/4.8.stable"
           mkdir -p "$GODOT_DIR" "$TEMPLATE_DIR"
           wget -q "https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip" -O "$RUNNER_TEMP/godot.zip"
-          printf 'df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893  %s\\n' "$RUNNER_TEMP/godot.zip" | sha256sum --check --strict
+          printf 'df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893  %s\n' "$RUNNER_TEMP/godot.zip" | sha256sum --check --strict
           unzip -q "$RUNNER_TEMP/godot.zip" -d "$GODOT_DIR"
           chmod +x "$GODOT_DIR/Godot_v4.8-stable_linux.x86_64"
           wget -q "https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz" -O "$RUNNER_TEMP/godot-templates.tpz"
-          printf 'b8469c093e25fab3b78c8e3e12474cd962550116ba363eac7bb83adc9c730c78  %s\\n' "$RUNNER_TEMP/godot-templates.tpz" | sha256sum --check --strict
+          printf 'b8469c093e25fab3b78c8e3e12474cd962550116ba363eac7bb83adc9c730c78  %s\n' "$RUNNER_TEMP/godot-templates.tpz" | sha256sum --check --strict
           mkdir -p "$RUNNER_TEMP/godot-templates"
           unzip -q "$RUNNER_TEMP/godot-templates.tpz" -d "$RUNNER_TEMP/godot-templates"
           if [ -d "$RUNNER_TEMP/godot-templates/templates" ]; then
@@ -157,7 +157,7 @@ jobs:
           ls -lh app/libs/sardena_hq.aar
           # This marker is generated only after the real AAR passed archive validation.
           mkdir -p app/src/main/assets
-          printf 'Godot HQ AAR verified by CI\\n' > app/src/main/assets/sardena_hq_exported.marker
+          printf 'Godot HQ AAR verified by CI\n' > app/src/main/assets/sardena_hq_exported.marker
 
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
