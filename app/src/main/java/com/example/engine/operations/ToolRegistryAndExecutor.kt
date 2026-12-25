@@ -255,7 +255,18 @@ class ToolRegistryAndExecutor(
                         expectedCompanyId = ctx.companyId,
                         nowMs = now
                     )
-                    if (checked is ApprovalVerificationResult.Valid && !checked.isDraftOnly) {
+                    val configuredEmailCanExecute = checked is ApprovalVerificationResult.Valid &&
+                        checked.isDraftOnly &&
+                        toolId == "external.email" &&
+                        runCatching {
+                            connectorRegistry.get(ExternalConnectorRegistry.ID_EMAIL)
+                                ?.healthCheck()
+                                ?.authState == ConnectorAuthState.UNVERIFIED
+                        }.getOrDefault(false)
+                    if (
+                        checked is ApprovalVerificationResult.Valid &&
+                        (!checked.isDraftOnly || configuredEmailCanExecute)
+                    ) {
                         val claimed = db.governanceDao().claimApprovalForExecution(
                             id = ctx.approvalId,
                             expectedVersion = ctx.approvalVersion,
