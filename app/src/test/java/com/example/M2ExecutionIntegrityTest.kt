@@ -44,7 +44,7 @@ class M2ExecutionIntegrityTest {
             .allowMainThreadQueries()
             .build()
         prefs = SecurityPreferences(context)
-        files = DeliverableFileManager(context)
+        files = DeliverableFileManager(context, db)
         fakeProviderBehavior = null
         qaProviderBehavior = null
         engine = OrchestrationEngine(
