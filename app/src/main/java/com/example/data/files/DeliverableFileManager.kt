@@ -165,6 +165,26 @@ class DeliverableFileManager(private val context: Context, private val db: Sarde
         }
     }
 
+    suspend fun validateStoredDeliverable(
+        deliverableId: String,
+        companyId: String,
+        requiredFields: List<String> = emptyList()
+    ): com.example.engine.deliverables.DeliverableValidationResult {
+        val database = database()
+        val activeCompany = database.companyDao().getPrimaryCompany()
+            ?: throw IllegalStateException("No active company is initialized.")
+        require(activeCompany.id == companyId) { "Deliverable validation is outside the active company." }
+        val deliverable = database.knowledgeDao().getDeliverable(deliverableId)
+            ?: throw IllegalArgumentException("Deliverable not found.")
+        require(deliverable.companyId == companyId) { "Deliverable belongs to another company." }
+        val bytes = readVerifiedBytes(deliverable)
+        return com.example.engine.deliverables.DeliverableValidator.validateBytes(
+            deliverable.format,
+            bytes,
+            requiredFields
+        )
+    }
+
     private suspend fun requireAuthorizedDeliverable(
         deliverableId: String,
         actorId: String,
