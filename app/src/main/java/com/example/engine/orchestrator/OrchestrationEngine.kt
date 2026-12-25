@@ -1312,6 +1312,24 @@ class OrchestrationEngine(
                 ?: return@withTransaction ApprovedClaimOutcome.Done(Result.failure(IllegalArgumentException("Approval not found.")))
             val task = approval.relatedTaskId?.let { db.taskDao().getById(it) }
                 ?: return@withTransaction ApprovedClaimOutcome.Done(Result.failure(IllegalStateException("Associated task missing.")))
+            if (approval.companyId != company.id || task.companyId != company.id) {
+                return@withTransaction ApprovedClaimOutcome.Done(
+                    Result.failure(SecurityException("Approval or associated task is outside the active company scope."))
+                )
+            }
+            val assignee = db.employeeDao().getById(task.assigneeId)
+                ?: return@withTransaction ApprovedClaimOutcome.Done(Result.failure(SecurityException("Approved task assignee is missing.")))
+            if (assignee.companyId != company.id || assignee.status.uppercase() in setOf("SUSPENDED", "ARCHIVED")) {
+                return@withTransaction ApprovedClaimOutcome.Done(
+                    Result.failure(SecurityException("Approved task assignee is not active in the approval company."))
+                )
+            }
+            val department = db.departmentDao().getById(assignee.departmentId)
+            if (department != null && department.companyId != company.id) {
+                return@withTransaction ApprovedClaimOutcome.Done(
+                    Result.failure(SecurityException("Approved task department is outside the active company scope."))
+                )
+            }
 
             val check = ApprovalIntegrity.verifyApprovalForExecution(
                 approval = approval,
