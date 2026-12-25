@@ -70,3 +70,24 @@ Regression/test note:
 
 Remaining boundary:
 - This protects the Owner ViewModel/UI subscription lifecycle; it does not replace authorization inside orchestrator entry points, background workers, direct DAO callers, or file APIs. Those remain separate audit items and must not rely solely on UI visibility.
+
+## Follow-up tranche: CEO Owner identity and background task company scope
+
+A review of CEO planning and WorkManager execution found two caller-controlled boundaries that needed service-side checks.
+
+Implemented:
+- CEO request handling now resolves the canonical Owner from the persisted employee record and requires that record to be active, have OWNER seniority, and belong to the active company.
+- Caller-supplied Owner IDs and display names are not trusted for message authorship or CEO reply routing; persisted Owner identity is used.
+- New CEO conversations receive normalized Owner/CEO membership records. Existing CEO conversations are rejected if their company/type is wrong or either required participant is not an active member.
+- Task execution now rejects tasks outside the active company before orchestration begins.
+- The internal execution path independently verifies task company, assignee company/status, and department company before claiming/executing work. This protects both foreground calls and WorkManager callers that reach the same engine boundary.
+- Added regression tests for forged CEO Owner identity, inactive Owner rejection, and cross-company task execution.
+
+Still under review:
+- Deliverable file operations remain a separate boundary: the file manager currently accepts entity objects without an actor/company authorization contract. This needs a coordinated API change across backup, orchestration, validation, and UI call sites; a UI-only check would be insufficient.
+- Direct DAO observation and mutation entry points, CEO plan execution, workflow execution, approval execution, and other public orchestrator methods still require independent caller/actor and company-scope review.
+- Background workers are system principals, but their task/workflow identifiers must continue to be validated by the service entry points, not trusted merely because WorkManager supplied them.
+
+Validation:
+- Android CI and Godot validation are pending for the latest branch head. The earlier commit 5976bbc5cdfaf948b0c46e6be4ad2bda1ad7682a passed both workflows, but that does not validate these newest changes.
+- No local Android SDK/emulator or physical device test is claimed.
