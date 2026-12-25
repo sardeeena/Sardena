@@ -42,7 +42,8 @@ class OwnerUxAndEmailConnectorTest {
     fun emailConnector_healthCheckReportsAccurateSetupStates() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = SecurityPreferences(context)
-        val connector = HttpEmailApiConnector(prefs)
+        var secretState: SecurityPreferences.SecretReadResult = SecurityPreferences.SecretReadResult.Missing
+        val connector = HttpEmailApiConnector(prefs, secretReader = { secretState })
         val registry = ExternalConnectorRegistry().apply { register(connector) }
 
         // Default unconfigured
@@ -53,13 +54,12 @@ class OwnerUxAndEmailConnectorTest {
 
         // Enabled with valid HTTPS endpoint & sender, but missing API key -> AUTH_REQUIRED
         prefs.saveEmailConnectorConfig("https://api.resend.com/emails", "ops@example.com", true)
-        prefs.storeEncryptedSecret(SecurityPreferences.EMAIL_API_KEY_ALIAS, "")
         val d1 = connector.healthCheck()
         assertEquals(ConnectorStatus.AUTH_REQUIRED, d1.status)
         assertEquals(ConnectorAuthState.AUTH_REQUIRED, d1.authState)
 
         // A locally decryptable key is configuration, not proof of remote authentication.
-        prefs.storeEncryptedSecret(SecurityPreferences.EMAIL_API_KEY_ALIAS, "test-api-key")
+        secretState = SecurityPreferences.SecretReadResult.Found("test-api-key")
         val d1Configured = connector.healthCheck()
         assertEquals(ConnectorStatus.UNAVAILABLE, d1Configured.status)
         assertEquals(ConnectorAuthState.UNVERIFIED, d1Configured.authState)
@@ -84,7 +84,8 @@ class OwnerUxAndEmailConnectorTest {
     fun emailConnector_enforcesEmergencyStopApprovalAndValidation() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = SecurityPreferences(context)
-        val connector = HttpEmailApiConnector(prefs)
+        var secretState: SecurityPreferences.SecretReadResult = SecurityPreferences.SecretReadResult.Missing
+        val connector = HttpEmailApiConnector(prefs, secretReader = { secretState })
 
         val payload = JSONObject()
             .put("to", "client@example.com")
@@ -115,7 +116,7 @@ class OwnerUxAndEmailConnectorTest {
 
         // Enabled with missing key returns AuthRequired (not Executed)
         prefs.saveEmailConnectorConfig("https://api.resend.com/emails", "ops@example.com", true)
-        prefs.storeEncryptedSecret(SecurityPreferences.EMAIL_API_KEY_ALIAS, "")
+        secretState = SecurityPreferences.SecretReadResult.Missing
         val authReq = connector.execute(
             payload,
             ConnectorInvocationContext("comp-1", "emp-1", "external.email", approvalId = "appr-1", isEmergencyStopped = false)
@@ -123,7 +124,7 @@ class OwnerUxAndEmailConnectorTest {
         assertTrue(authReq is ConnectorResult.AuthRequired)
 
         // Once configured, a real send still requires a stable idempotency key.
-        prefs.storeEncryptedSecret(SecurityPreferences.EMAIL_API_KEY_ALIAS, "test-api-key")
+        secretState = SecurityPreferences.SecretReadResult.Found("test-api-key")
         val missingIdempotency = connector.execute(
             payload,
             ConnectorInvocationContext("comp-1", "emp-1", "external.email", approvalId = "appr-1", isEmergencyStopped = false)
