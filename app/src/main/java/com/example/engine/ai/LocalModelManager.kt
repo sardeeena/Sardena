@@ -3,6 +3,7 @@ package com.example.engine.ai
 import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
+import java.util.UUID
 
 data class LocalModelDescriptor(
     val id: String,
@@ -188,7 +189,7 @@ class LocalModelManager(
         maxBytes: Long = 8L * 1024L * 1024L * 1024L
     ): Result<InstalledLocalModel> = runCatching {
         val target = safeModelFile(fileName)
-        val tmp = File(modelsDir, "${target.name}.importing.tmp")
+        val tmp = File(modelsDir, "${target.name}.${UUID.randomUUID()}.importing.tmp")
         try {
             val digest = MessageDigest.getInstance("SHA-256")
             var written = 0L
@@ -210,8 +211,9 @@ class LocalModelManager(
                     "SHA-256 verification failed: expected ${expectedSha256.take(12)}..., got ${actualHash.take(12)}..."
                 }
             }
-            if (target.exists()) target.delete()
-            require(tmp.renameTo(target)) { "Failed to finalize installed model file." }
+            // Keep the previous model intact until the verified temporary file is ready.
+            // On Android/Linux rename replaces the destination atomically on the same filesystem.
+            require(tmp.renameTo(target)) { "Failed to atomically finalize installed model file; the previous model was preserved." }
             val descriptor = REFERENCE_CATALOG.firstOrNull { it.fileName.equals(target.name, ignoreCase = true) }
             InstalledLocalModel(
                 descriptorId = descriptor?.id ?: "custom-${target.nameWithoutExtension.lowercase().replace(Regex("[^a-z0-9-]"), "-")}",
