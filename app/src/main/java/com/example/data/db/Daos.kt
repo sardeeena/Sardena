@@ -777,6 +777,9 @@ interface GovernanceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertNotification(notification: AppNotificationEntity)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertNotificationIfAbsent(notification: AppNotificationEntity): Long
+
     @Query("UPDATE notifications SET isRead = 1")
     suspend fun markAllNotificationsRead()
 
