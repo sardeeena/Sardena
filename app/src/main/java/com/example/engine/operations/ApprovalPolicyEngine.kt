@@ -142,6 +142,10 @@ class ApprovalPolicyEngine(private val db: SardenaDatabase) {
         actionCategory: String,
         explicitRequiresApproval: Boolean = false
     ): PolicyEvaluation {
+        val activeCompany = db.companyDao().getPrimaryCompany()
+        if (activeCompany == null || activeCompany.id != companyId || actor.companyId != companyId) {
+            return PolicyEvaluation.Denied("Actor or action is outside the active company scope.")
+        }
         if (actor.status.uppercase() in setOf("SUSPENDED", "ARCHIVED")) {
             return PolicyEvaluation.Denied("${actor.name} is ${actor.status} and cannot execute actions.")
         }
@@ -189,6 +193,19 @@ class ApprovalPolicyEngine(private val db: SardenaDatabase) {
         requestVersion: Int = 1,
         now: Long = System.currentTimeMillis()
     ): ApprovalEntity = db.withTransaction {
+        val activeCompany = db.companyDao().getPrimaryCompany()
+            ?: throw SecurityException("Company is not initialized.")
+        require(activeCompany.id == companyId) { "Approval request is outside the active company scope." }
+        val requester = db.employeeDao().getById(requestedByEmployeeId)
+            ?: throw SecurityException("Approval requester does not exist.")
+        require(requester.companyId == companyId && requester.status !in setOf("SUSPENDED", "ARCHIVED")) {
+            "Approval requester is not an active member of the approval company."
+        }
+        if (!relatedTaskId.isNullOrBlank()) {
+            val task = db.taskDao().getById(relatedTaskId)
+                ?: throw SecurityException("Approval task does not exist.")
+            require(task.companyId == companyId) { "Approval task is outside the active company scope." }
+        }
         ensureDefaultPolicies(companyId)
         val policy = db.m10Dao().getPolicyForCategory(companyId, actionCategory.uppercase())
         val riskLevel = policy?.riskLevel ?: RiskLevel.HIGH.name
@@ -245,6 +262,10 @@ class ApprovalPolicyEngine(private val db: SardenaDatabase) {
         expectedCompanyId: String,
         nowMs: Long = System.currentTimeMillis()
     ): ApprovalVerificationResult {
+        val activeCompany = db.companyDao().getPrimaryCompany()
+        if (activeCompany == null || activeCompany.id != expectedCompanyId) {
+            return ApprovalVerificationResult.Invalid("Approval execution is outside the active company scope.")
+        }
         val approval = db.governanceDao().getApprovalById(approvalId)
             ?: return ApprovalVerificationResult.Invalid("Approval record not found: $approvalId")
         return ApprovalIntegrity.verifyApprovalForExecution(
@@ -263,7 +284,9 @@ class ApprovalPolicyEngine(private val db: SardenaDatabase) {
         nowMs: Long = System.currentTimeMillis(),
         expectedVersion: Int = 1
     ): Boolean = db.withTransaction {
+        val activeCompany = db.companyDao().getPrimaryCompany() ?: return@withTransaction false
         val current = db.governanceDao().getApprovalById(approvalId) ?: return@withTransaction false
+        if (current.companyId != activeCompany.id) return@withTransaction false
         if (current.status != "APPROVED" || current.executedAt != null || current.revokedAt != null) {
             return@withTransaction false
         }
