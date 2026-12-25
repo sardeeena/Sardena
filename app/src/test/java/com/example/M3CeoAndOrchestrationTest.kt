@@ -40,7 +40,7 @@ class M3CeoAndOrchestrationTest {
             .allowMainThreadQueries()
             .build()
         prefs = SecurityPreferences(context)
-        files = DeliverableFileManager(context)
+        files = DeliverableFileManager(context, db)
         CompanySeeder.seedIfNeeded(db, "Sardena M3 Test", "Technology", "Owner")
     }
 
@@ -393,6 +393,61 @@ class M3CeoAndOrchestrationTest {
 
         val goodXlsx = files.writeXlsxDeliverable("Sheet", "S1", listOf("A", "B"), listOf(listOf("1", "2")), "emp-ceo", "dept-exec", null, null, "sum")
         assertTrue(DeliverableValidator.validateFile(goodXlsx).passed)
+    }
+
+    @Test
+    fun deliverableFileReads_requirePersistedOwnerAndRoomRecord() = runBlocking {
+        val securedFiles = DeliverableFileManager(context, db)
+        val deliverable = securedFiles.writeTextDeliverable(
+            title = "Owner private report",
+            format = "TXT",
+            content = "A verified private report body.",
+            createdByEmployeeId = CompanySeeder.OWNER_ID,
+            departmentId = "dept-exec",
+            projectId = null,
+            taskId = null,
+            summary = "Owner-only test artifact"
+        )
+        db.knowledgeDao().upsertDeliverable(deliverable)
+
+        assertEquals(
+            "A verified private report body.",
+            String(
+                securedFiles.readStoredBytes(
+                    deliverable.id,
+                    CompanySeeder.OWNER_ID,
+                    CompanySeeder.DEFAULT_COMPANY_ID
+                ),
+                Charsets.UTF_8
+            )
+        )
+        assertFalse(
+            runCatching {
+                securedFiles.readStoredBytes(
+                    deliverable.id,
+                    "emp-ceo",
+                    CompanySeeder.DEFAULT_COMPANY_ID
+                )
+            }.isSuccess
+        )
+        assertFalse(
+            runCatching {
+                securedFiles.readStoredBytes(
+                    "forged-deliverable-id",
+                    CompanySeeder.OWNER_ID,
+                    CompanySeeder.DEFAULT_COMPANY_ID
+                )
+            }.isSuccess
+        )
+        assertFalse(
+            runCatching {
+                securedFiles.readStoredBytes(
+                    deliverable.id,
+                    CompanySeeder.OWNER_ID,
+                    "another-company"
+                )
+            }.isSuccess
+        )
     }
 
     @Test
