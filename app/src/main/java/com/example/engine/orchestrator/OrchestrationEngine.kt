@@ -1550,6 +1550,9 @@ class OrchestrationEngine(
         }
         val plan = db.ceoDao().getPlanById(planId)
             ?: return Result.failure(IllegalArgumentException("CEO plan not found."))
+        if (plan.companyId != company.id) {
+            return Result.failure(SecurityException("CEO plan is outside the active company scope."))
+        }
         if (plan.status !in setOf("PROPOSED", "APPROVED")) {
             return Result.failure(IllegalStateException("Plan cannot be executed from status ${plan.status}."))
         }
@@ -1560,6 +1563,34 @@ class OrchestrationEngine(
         val ceo = db.employeeDao().getById("emp-ceo")
             ?: db.employeeDao().getAll().firstOrNull { it.seniority == "C_LEVEL" }
             ?: return Result.failure(IllegalStateException("CEO employee missing."))
+        if (ceo.companyId != company.id || ceo.status in setOf("ARCHIVED", "SUSPENDED")) {
+            return Result.failure(SecurityException("CEO is not an active member of the plan company."))
+        }
+        for (step in steps) {
+            if (step.planId != plan.id) {
+                return Result.failure(SecurityException("CEO plan contains a step linked to another plan."))
+            }
+            val department = db.departmentDao().getById(step.departmentId)
+                ?: return Result.failure(IllegalStateException("Plan department is missing: ${step.departmentId}"))
+            if (department.companyId != company.id) {
+                return Result.failure(SecurityException("Plan department is outside the active company scope."))
+            }
+            val assignee = db.employeeDao().getById(step.assigneeId)
+                ?: return Result.failure(IllegalStateException("Plan assignee is missing: ${step.assigneeId}"))
+            if (assignee.companyId != company.id || assignee.status in setOf("ARCHIVED", "SUSPENDED")) {
+                return Result.failure(SecurityException("Plan assignee is not an active member of the plan company."))
+            }
+            val capability = CapabilityGuard.checkEmployeeForTask(
+                employee = assignee,
+                department = department,
+                requiredToolsCsv = step.requiredToolsCsv,
+                requiresApproval = step.requiresApproval,
+                approvalActionType = step.approvalActionType
+            )
+            if (capability is CapabilityCheckResult.Denied) {
+                return Result.failure(SecurityException("Plan step ${step.id} is not authorized: ${capability.reason}"))
+            }
+        }
 
         val now = System.currentTimeMillis()
         val projectId = plan.projectId ?: "proj-${UUID.randomUUID().toString().take(8)}"
