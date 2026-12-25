@@ -28,6 +28,7 @@ M10 connects Sardena OPS's M1–M9 foundations into a persistent, governed auton
 
 ## Background Execution & UI
 - `WorkflowExecutionWorker` in `SardenaWorkers.kt` and `enqueueWorkflow` / `cancelWorkflow` in `SardenaWorkScheduler.kt`; startup `RecoveryWorker` recovers interrupted workflows and re-enqueues `READY` ones.
+- `AutomationWorker` executes the seeded automation types against active-company Room records: `DAILY_BRIEFING` writes a daily task/project/approval snapshot; `DEADLINE_CHECK` creates task/project deadline and overdue notifications; `APPROVAL_REMINDER` creates interval-bucketed reminders for pending approvals; `RECURRING_REPORT` creates a weekly budget snapshot from persisted allocations/spend. Notifications use deterministic IDs and `INSERT IGNORE` so WorkManager retries do not duplicate alerts or reset read state. Reports explicitly describe recorded values and do not invent missing expenses or forecasts. Unknown automation types are warning-audited and not claimed as executed.
 - Godot wire protocol extended with `SELECT_WORKFLOW` and M10 lifecycle events (`WORKFLOW_CREATED`, `WORKFLOW_STARTED`, `WORKFLOW_STEP_COMPLETED`, `WORKFLOW_PAUSED`, `WORKFLOW_BLOCKED`, `WORKFLOW_COMPLETED`, `WORKFLOW_FAILED`, `TOOL_EXECUTED`, `DELIVERABLE_REVIEWED`).
 - `OwnerOfficeScreen` now embeds the modular `OperationsCenterSection` (`ui/screens/OperationsCenterSection.kt`).
 
