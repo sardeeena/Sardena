@@ -138,11 +138,11 @@ class M9CommunicationAndDiscussionTest {
                 companyId = "comp-1",
                 title = "Recipient visibility",
                 conversationType = "GROUP",
-                participantIdsCsv = "${CompanySeeder.OWNER_ID},emp-eng,emp-fin"
+                participantIdsCsv = "${CompanySeeder.OWNER_ID},emp-eng,emp-fin,emp-mkt"
             )
         )
         db.communicationDao().insertConversationMembers(
-            listOf(CompanySeeder.OWNER_ID, "emp-eng", "emp-fin").map { participantId ->
+            listOf(CompanySeeder.OWNER_ID, "emp-eng", "emp-fin", "emp-mkt").map { participantId ->
                 ConversationMemberEntity(
                     conversationId = conversationId,
                     participantId = participantId,
@@ -174,8 +174,8 @@ class M9CommunicationAndDiscussionTest {
                 MessageEntity(
                     id = "msg-to-fin",
                     conversationId = conversationId,
-                    senderId = "emp-eng",
-                    senderName = "Elena Eng",
+                    senderId = "emp-mkt",
+                    senderName = "Maya Mkt",
                     recipientId = "emp-fin",
                     messageType = "TEXT",
                     body = "Finance-only update"
