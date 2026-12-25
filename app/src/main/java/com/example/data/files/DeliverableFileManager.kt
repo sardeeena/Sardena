@@ -620,16 +620,16 @@ class DeliverableFileManager(private val context: Context, private val db: Sarde
         if (!file.exists()) return "File not found on local storage."
         val bytes = readVerifiedBytes(deliverable)
         return when (deliverable.format.uppercase()) {
-            "PDF" -> "PDF Document • ${deliverable.sizeBytes} bytes\\nSHA-256: ${deliverable.sha256.take(16)}...\\n\\nSummary:\\n${deliverable.summary}\\n\\nTap Export / Open to view full PDF in your device reader."
+            "PDF" -> "PDF Document • ${deliverable.sizeBytes} bytes\nSHA-256: ${deliverable.sha256.take(16)}...\n\nSummary:\n${deliverable.summary}\n\nTap Export / Open to view full PDF in your device reader."
             "XLSX" -> {
                 val parsed = runCatching { readXlsxWorkbook(bytes).getOrNull() }.getOrNull()
-                val sheetSummary = parsed?.joinToString("\\n") { sheet ->
-                    val previewRows = sheet.rows.take(8).joinToString("\\n") { it.joinToString(" | ") }
-                    "Sheet: ${sheet.sheetName} (${sheet.rows.size} rows)\\n$previewRows"
+                val sheetSummary = parsed?.joinToString("\n") { sheet ->
+                    val previewRows = sheet.rows.take(8).joinToString("\n") { it.joinToString(" | ") }
+                    "Sheet: ${sheet.sheetName} (${sheet.rows.size} rows)\n$previewRows"
                 }
-                "Excel OpenXML Workbook (.xlsx) • ${deliverable.sizeBytes} bytes\\nSHA-256: ${deliverable.sha256.take(16)}...\\n\\n" +
-                    (sheetSummary ?: "Summary:\\n${deliverable.summary}") +
-                    "\\n\\nTap Export / Open to open in a spreadsheet viewer."
+                "Excel OpenXML Workbook (.xlsx) • ${deliverable.sizeBytes} bytes\nSHA-256: ${deliverable.sha256.take(16)}...\n\n" +
+                    (sheetSummary ?: "Summary:\n${deliverable.summary}") +
+                    "\n\nTap Export / Open to open in a spreadsheet viewer."
             }
             else -> runCatching { String(bytes, Charsets.UTF_8).take(6000) }.getOrDefault("Unable to read preview.")
         }
