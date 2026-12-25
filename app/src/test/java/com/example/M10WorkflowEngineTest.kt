@@ -182,6 +182,9 @@ class M10WorkflowEngineTest {
             val recovered = engine.recoverInterruptedWorkflows()
             assertEquals(2, recovered)
             assertEquals(WorkflowStatus.READY.name, db.m10Dao().getWorkflowById(wf.id)?.status)
+            assertEquals(WorkflowStatus.BLOCKED.name, db.m10Dao().getStepById("wfs-g2")?.status)
+            assertEquals("INTERRUPTED_EXECUTION_REQUIRES_RECONCILIATION", db.m10Dao().getStepById("wfs-g2")?.lastError)
+            assertEquals(TaskStatus.BLOCKED.name, db.taskDao().getById(gatedTask.id)?.status)
         } finally {
             db.close()
         }
