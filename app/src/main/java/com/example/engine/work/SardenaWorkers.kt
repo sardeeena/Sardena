@@ -35,6 +35,7 @@ class TaskExecutionWorker(
         }
 
         val task = app.database.taskDao().getById(taskId) ?: return Result.success()
+        if (task.companyId != company.id) return Result.success()
         if (task.status != TaskStatus.QUEUED.name) {
             // Already running, completed, cancelled, waiting, or paused — idempotent no-op
             return Result.success()
@@ -113,11 +114,11 @@ class RecoveryWorker(
 
         app.orchestrator.recoverInterruptedWork()
         val runnable = app.database.taskDao().getRunnableTasks()
-        runnable.filter { it.status == TaskStatus.QUEUED.name }.forEach { task ->
+        runnable.filter { it.companyId == company.id && it.status == TaskStatus.QUEUED.name }.forEach { task ->
             app.workScheduler.enqueueTask(task.id)
         }
         app.database.m10Dao().getAllWorkflows()
-            .filter { it.status == com.example.data.db.WorkflowStatus.READY.name }
+            .filter { it.companyId == company.id && it.status == com.example.data.db.WorkflowStatus.READY.name }
             .forEach { wf -> app.workScheduler.enqueueWorkflow(wf.id) }
         return Result.success()
     }
@@ -179,7 +180,7 @@ class AutomationWorker(
 
         val auto = app.database.governanceDao().getAutomations().firstOrNull { it.id == autoId }
             ?: return Result.success()
-        if (!auto.isEnabled) return Result.success()
+        if (auto.companyId != company.id || !auto.isEnabled) return Result.success()
 
         val now = System.currentTimeMillis()
         app.database.governanceDao().upsertAutomation(
@@ -191,7 +192,7 @@ class AutomationWorker(
         // Run safe recovery / runnable check on each periodic tick
         app.orchestrator.recoverInterruptedWork()
         app.database.taskDao().getRunnableTasks()
-            .filter { it.status == TaskStatus.QUEUED.name }
+            .filter { it.companyId == company.id && it.status == TaskStatus.QUEUED.name }
             .take(company.maxConcurrency.coerceAtLeast(1))
             .forEach { app.workScheduler.enqueueTask(it.id) }
 
