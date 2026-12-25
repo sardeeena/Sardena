@@ -3,7 +3,6 @@ package com.example.engine.deliverables
 import com.example.data.db.DeliverableEntity
 import com.example.data.db.DeliverableVersionEntity
 import com.example.engine.orchestrator.ApprovalIntegrity
-import java.io.File
 import java.util.UUID
 
 data class DeliverableValidationResult(
@@ -23,23 +22,15 @@ data class DeliverableValidationResult(
  */
 object DeliverableValidator {
 
-    fun validateFile(
-        deliverable: DeliverableEntity,
+    fun validateBytes(
+        format: String,
+        bytes: ByteArray,
         requiredFields: List<String> = emptyList()
     ): DeliverableValidationResult {
-        val file = File(deliverable.filePath)
-        if (!file.exists() || !file.isFile) {
-            return DeliverableValidationResult("INVALID", false, "Deliverable file missing on disk.", 0)
-        }
-        val bytes = runCatching { file.readBytes() }.getOrElse {
-            return DeliverableValidationResult("INVALID", false, "Could not read deliverable file: ${it.message}", 0)
-        }
         if (bytes.isEmpty()) {
             return DeliverableValidationResult("INVALID", false, "Deliverable file is empty (0 bytes).", 0)
         }
-
-        val format = deliverable.format.uppercase()
-        return when (format) {
+        return when (format.uppercase()) {
             "JSON" -> validateJson(String(bytes, Charsets.UTF_8), requiredFields)
             "CSV" -> validateCsv(String(bytes, Charsets.UTF_8), requiredFields)
             "PDF" -> validatePdf(bytes)
