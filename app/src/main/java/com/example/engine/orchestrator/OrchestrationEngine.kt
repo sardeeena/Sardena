@@ -1486,7 +1486,7 @@ class OrchestrationEngine(
                         if (
                             conversation != null &&
                             conversation.companyId == child.companyId &&
-                            parentTask?.assigneeId in participants &&
+                            parentTask != null && parentTask.assigneeId in participants &&
                             child.assigneeId in participants
                         ) {
                             db.communicationDao().insertMessage(
