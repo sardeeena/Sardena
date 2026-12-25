@@ -123,7 +123,7 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         viewModelScope.launch {
-            orchestrator.officeEvents.collect { evt ->
+            ownerScoped(orchestrator.officeEvents).collect { evt ->
                 _officeEvents.update { (listOf(evt) + it).take(40) }
             }
         }
@@ -164,6 +164,7 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
                 approvalPolicies = emptyList(), workflowTemplates = emptyList(),
                 deliverableReviews = emptyList(), learningRecords = emptyList(),
                 operationalSummary = null, operationsMetrics = null, credentialHealth = emptyList(),
+                engineBanner = "Ready • Local-first engine active", effectiveConcurrencyLimit = 2,
                 connectorDescriptors = emptyList(),
                 emailConnectorConfig = SecurityPreferences.EmailConnectorConfig()
             )
