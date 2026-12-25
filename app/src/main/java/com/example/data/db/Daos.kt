@@ -740,6 +740,19 @@ interface GovernanceDao {
     """)
     suspend fun claimApprovalForExecution(id: String, expectedVersion: Int, now: Long): Int
 
+    /** Finalizes only the worker that successfully claimed this approval. */
+    @Query("""
+        UPDATE approvals
+        SET executionStatus = 'EXECUTED', executedAt = :now
+        WHERE id = :id
+          AND status = 'APPROVED'
+          AND executionStatus = 'EXECUTING'
+          AND revokedAt IS NULL
+          AND executedAt IS NULL
+          AND requestVersion = :expectedVersion
+    """)
+    suspend fun completeApprovalExecution(id: String, expectedVersion: Int, now: Long): Int
+
     @Query("DELETE FROM approvals")
     suspend fun clearApprovals()
 
