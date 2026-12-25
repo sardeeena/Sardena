@@ -139,11 +139,23 @@ class AutonomousWorkflowEngine(
         }
 
         val company = db.companyDao().getPrimaryCompany()
-        if (company?.isPaused == true) {
+        if (company == null || initial.companyId != company.id) {
+            return WorkflowExecutionOutcome(
+                workflowId, WorkflowStatus.FAILED, 0, 0,
+                "Workflow is outside the active company scope.", initial.executionOrigin
+            )
+        }
+        if (company.isPaused) {
             return pauseWorkflowInternal(initial, "Paused by Emergency Stop before execution.", now)
         }
 
         val allStepsInitial = db.m10Dao().getStepsForWorkflow(workflowId)
+        if (allStepsInitial.any { it.workflowId != initial.id }) {
+            return WorkflowExecutionOutcome(
+                workflowId, WorkflowStatus.FAILED, 0, allStepsInitial.size,
+                "Workflow contains a step linked to another workflow.", initial.executionOrigin
+            )
+        }
         val graphValid = WorkflowStateMachine.validateStepGraph(allStepsInitial)
         if (graphValid.isFailure) {
             val reason = graphValid.exceptionOrNull()?.message ?: "Invalid workflow step graph."
@@ -176,7 +188,13 @@ class AutonomousWorkflowEngine(
                 // Re-check Emergency Stop and live pause/cancel before every batch
                 val liveCompany = db.companyDao().getPrimaryCompany()
                 val liveWf = db.m10Dao().getWorkflowById(workflowId) ?: break
-                if (liveCompany?.isPaused == true) {
+                if (liveCompany == null || liveWf.companyId != liveCompany.id || liveWf.companyId != initial.companyId) {
+                    return WorkflowExecutionOutcome(
+                        workflowId, WorkflowStatus.FAILED, 0, stepsCountSafe(workflowId),
+                        "Workflow company scope changed during execution.", liveWf.executionOrigin
+                    )
+                }
+                if (liveCompany.isPaused) {
                     return pauseWorkflowInternal(liveWf, "Paused mid-run by Emergency Stop.", System.currentTimeMillis())
                 }
                 if (liveWf.status == WorkflowStatus.PAUSED.name || liveWf.status == WorkflowStatus.CANCELLED.name) {
@@ -346,8 +364,28 @@ class AutonomousWorkflowEngine(
         }
 
         // Resolve assignee with workload balancing & fallback reassignment if unavailable
+        val activeCompany = db.companyDao().getPrimaryCompany()
+        if (activeCompany == null || workflow.companyId != activeCompany.id || step.workflowId != workflow.id) {
+            db.m10Dao().upsertStep(step.copy(
+                status = WorkflowStatus.BLOCKED.name,
+                outputSummary = "Workflow step is outside the active company/workflow scope.",
+                lastError = "WORKFLOW_SCOPE_MISMATCH",
+                updatedAt = now
+            ))
+            return ""
+        }
+        val department = db.departmentDao().getById(step.departmentId)
+        if (department == null || department.companyId != workflow.companyId) {
+            db.m10Dao().upsertStep(step.copy(
+                status = WorkflowStatus.BLOCKED.name,
+                outputSummary = "Workflow department is outside the workflow company.",
+                lastError = "DEPARTMENT_SCOPE_MISMATCH",
+                updatedAt = now
+            ))
+            return ""
+        }
         val assignee = resolveActiveAssignee(step)
-        if (assignee == null) {
+        if (assignee == null || assignee.companyId != workflow.companyId) {
             db.m10Dao().upsertStep(
                 step.copy(
                     status = WorkflowStatus.BLOCKED.name,
@@ -690,7 +728,9 @@ class AutonomousWorkflowEngine(
     private suspend fun resolveActiveAssignee(step: WorkflowStepEntity): EmployeeEntity? {
         step.assigneeId?.takeIf { it.isNotBlank() }?.let { id ->
             db.employeeDao().getById(id)?.takeIf {
-                it.status !in setOf("SUSPENDED", "ARCHIVED")
+                it.companyId == db.companyDao().getPrimaryCompany()?.id &&
+                    it.departmentId == step.departmentId &&
+                    it.status !in setOf("SUSPENDED", "ARCHIVED")
             }?.let { return it }
         }
         val tokens = "${step.title} ${step.objective}".lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 4 }.toSet()
