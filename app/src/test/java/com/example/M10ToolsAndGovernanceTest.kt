@@ -89,7 +89,7 @@ class M10ToolsAndGovernanceTest {
             assertNotNull(needsAppr.approvalRequestId)
 
             val appr = db.governanceDao().getApprovalById(needsAppr.approvalRequestId!!)!!
-            db.governanceDao().upsertApproval(appr.copy(status = "APPROVED", decidedAt = System.currentTimeMillis()))
+            db.governanceDao().upsertApproval(appr.copy(status = "APPROVED", executionStatus = "APPROVED_PENDING_EXECUTION", decidedAt = System.currentTimeMillis()))
 
             // Tampered payload rejected
             val tampered = registry.execute(
@@ -182,7 +182,7 @@ class M10ToolsAndGovernanceTest {
                 payloadJson = """{"amount":500}""",
                 now = now
             )
-            db.governanceDao().upsertApproval(req.copy(status = "APPROVED", decidedAt = now))
+            db.governanceDao().upsertApproval(req.copy(status = "APPROVED", executionStatus = "APPROVED_PENDING_EXECUTION", decidedAt = now))
 
             // Valid before expiry
             assertTrue(
@@ -194,8 +194,11 @@ class M10ToolsAndGovernanceTest {
                 policies.verifyExecutionBinding(req.id, "FINANCIAL_TX", """{"amount":500}""", 1, "", "comp-1", req.expiresAt!! + 1)
                     is ApprovalVerificationResult.Invalid
             )
-            // Replay rejected after execution claim
+            // Only one worker can claim the approval, and completion requires that claim.
+            assertEquals(1, db.governanceDao().claimApprovalForExecution(req.id, 1, now + 1500))
+            assertEquals(0, db.governanceDao().claimApprovalForExecution(req.id, 1, now + 1600))
             assertTrue(policies.markApprovalExecuted(req.id, now + 2000))
+            assertFalse("An already completed approval cannot be finalized twice", policies.markApprovalExecuted(req.id, now + 2100))
             assertTrue(
                 policies.verifyExecutionBinding(req.id, "FINANCIAL_TX", """{"amount":500}""", 1, "", "comp-1", now + 3000)
                     is ApprovalVerificationResult.Invalid
