@@ -498,8 +498,12 @@ class AutonomousWorkflowEngine(
                 }
                 return ""
             }
+            // The creation branch above returns immediately, so reaching this point
+            // requires a persisted, non-blank approval ID. Keep that invariant local
+            // rather than passing the nullable entity property into authorization APIs.
+            val boundApprovalId = step.approvalId?.takeIf { it.isNotBlank() } ?: return ""
             val check = approvalPolicyEngine.verifyExecutionBinding(
-                approvalId = step.approvalId,
+                approvalId = boundApprovalId,
                 expectedActionType = actionType,
                 currentPayloadJson = payloadJson,
                 expectedVersion = 1,
@@ -508,7 +512,7 @@ class AutonomousWorkflowEngine(
                 nowMs = now
             )
             if (check is com.example.engine.orchestrator.ApprovalVerificationResult.Invalid) {
-                val apprStatus = db.governanceDao().getApprovalById(step.approvalId)?.status
+                val apprStatus = db.governanceDao().getApprovalById(boundApprovalId)?.status
                 val targetStatus = if (apprStatus == "PENDING") WorkflowStatus.WAITING else WorkflowStatus.BLOCKED
                 db.m10Dao().upsertStep(step.copy(
                     status = targetStatus.name,
