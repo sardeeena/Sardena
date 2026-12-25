@@ -946,7 +946,7 @@ class OrchestrationEngine(
                     summary = "${origin.name} via ${response.providerLabel}${if (fallbackUsed) " [FALLBACK]" else ""}.",
                     executionOrigin = origin.name,
                     currentVersion = claimedTask.outputVersion
-                )
+                ).copy(companyId = claimedTask.companyId)
 
                 // Persist the newly generated record first; validation resolves it again from Room
                 // and reads only its managed private-storage file, never caller-supplied filePath.
