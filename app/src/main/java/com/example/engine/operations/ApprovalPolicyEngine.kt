@@ -287,21 +287,13 @@ class ApprovalPolicyEngine(private val db: SardenaDatabase) {
         val activeCompany = db.companyDao().getPrimaryCompany() ?: return@withTransaction false
         val current = db.governanceDao().getApprovalById(approvalId) ?: return@withTransaction false
         if (current.companyId != activeCompany.id) return@withTransaction false
-        if (current.status != "APPROVED" || current.executedAt != null || current.revokedAt != null) {
-            return@withTransaction false
-        }
-        if (current.requestVersion != expectedVersion) {
-            return@withTransaction false
-        }
-        if (current.expiresAt != null && nowMs > current.expiresAt) {
-            return@withTransaction false
-        }
-        db.governanceDao().upsertApproval(
-            current.copy(
-                executionStatus = "EXECUTED",
-                executedAt = nowMs
-            )
-        )
-        true
+        if (current.status != "APPROVED" ||
+            current.executionStatus != "EXECUTING" ||
+            current.executedAt != null ||
+            current.revokedAt != null
+        ) return@withTransaction false
+        if (current.requestVersion != expectedVersion) return@withTransaction false
+        if (current.expiresAt != null && nowMs > current.expiresAt) return@withTransaction false
+        db.governanceDao().completeApprovalExecution(approvalId, expectedVersion, nowMs) == 1
     }
 }
