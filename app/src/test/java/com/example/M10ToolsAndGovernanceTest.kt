@@ -107,6 +107,23 @@ class M10ToolsAndGovernanceTest {
             )
             assertEquals(ToolExecutionStatus.FAILED, unavail.status)
             assertEquals("EXTERNAL_CONNECTOR_UNAVAILABLE", unavail.errorMessage)
+            assertEquals(
+                "EXECUTING",
+                db.governanceDao().getApprovalById(appr.id)?.executionStatus
+            )
+
+            // A failed/ambiguous handler result remains claimed: a retry cannot replay a
+            // possible external side effect without a separate reconciliation decision.
+            val replay = registry.execute(
+                "external.publish",
+                """{"channel":"web","title":"Release"}""",
+                ToolExecutionContext("comp-1", agentWithPublish, approvalId = appr.id)
+            )
+            assertEquals(ToolExecutionStatus.DENIED, replay.status)
+            assertEquals(
+                "EXECUTING",
+                db.governanceDao().getApprovalById(appr.id)?.executionStatus
+            )
         } finally {
             db.close()
         }
