@@ -1088,7 +1088,7 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
                     fileManager.writeTextDeliverable(title, "CSV", csv, CompanySeeder.OWNER_ID, "dept-fin", null, null, "Departments CSV export.")
                 }
                 else -> fileManager.writeTextDeliverable(title, format.uppercase(), content, CompanySeeder.OWNER_ID, "dept-exec", null, null, content.take(160))
-            }
+            }.copy(companyId = _uiState.value.company?.id ?: CompanySeeder.DEFAULT_COMPANY_ID)
             db.knowledgeDao().upsertDeliverable(entity)
             audit("DELIVERABLE_GENERATED", "DELIVERABLE", entity.id, "Generated ${entity.format}: ${entity.fileName}.")
             _snackbar.value = "Saved ${entity.fileName}."
