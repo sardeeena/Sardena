@@ -90,6 +90,30 @@ class M3CeoAndOrchestrationTest {
         assertEquals("CANCELLED", db.ceoDao().getPlanById(turn1.plan.id)?.status)
     }
 
+    @Test
+    fun ceoRequest_usesPersistedOwnerIdentity_andRejectsInactiveOwner() = runBlocking {
+        val engine = makeEngine()
+        val result = engine.ceoAgent.handleOwnerRequest(
+            ownerText = "Give me a short status briefing",
+            ownerId = "emp-ceo",
+            ownerName = "Forged CEO Identity"
+        )
+        assertTrue(result.isSuccess)
+        val messages = db.communicationDao().getAllMessages()
+            .filter { it.conversationId == CeoExecutiveAgent.DEFAULT_CEO_CONVERSATION_ID }
+        val ownerMessage = messages.first { it.senderRole == "OWNER" }
+        val ceoReply = messages.first { it.senderRole == "C_LEVEL" && it.recipientId == CompanySeeder.OWNER_ID }
+        assertEquals(CompanySeeder.OWNER_ID, ownerMessage.senderId)
+        assertEquals("Owner", ownerMessage.senderName)
+        assertEquals(CompanySeeder.OWNER_ID, ceoReply.recipientId)
+
+        val owner = db.employeeDao().getById(CompanySeeder.OWNER_ID)!!
+        db.employeeDao().update(owner.copy(status = "SUSPENDED"))
+        val denied = engine.ceoAgent.handleOwnerRequest("Create a plan")
+        assertTrue("Inactive persisted Owner must be denied", denied.isFailure)
+        assertTrue(denied.exceptionOrNull() is SecurityException)
+    }
+
     // --- 2. Mocked External LLM Provider Path (Clearly Distinct From Offline Engine!) ---
 
     @Test
