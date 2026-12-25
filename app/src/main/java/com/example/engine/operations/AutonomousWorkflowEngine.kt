@@ -400,12 +400,18 @@ class AutonomousWorkflowEngine(
         // Create and persist the task BEFORE requesting approval so the approval is bound
         // to a real task, and the task cannot appear IN_PROGRESS before Owner approval.
         val taskId = step.taskId ?: "task-wf-${step.id.takeLast(12)}"
+        val effectiveToolId = step.toolId.trim()
+        val effectiveToolParamsJson = step.toolParamsJson.ifBlank {
+            if (effectiveToolId.isNotEmpty() && effectiveToolId != "document.create") {
+                buildDefaultToolParams(effectiveToolId, workflow, step)
+            } else {
+                """{"stepKey":"${step.stepKey}","workflowId":"${workflow.id}"}"""
+            }
+        }
         val approvalActionType = if (step.requiresApproval) {
-            step.approvalActionType?.ifBlank { null } ?: step.toolId.uppercase().replace('.', '_')
+            step.approvalActionType?.ifBlank { null } ?: effectiveToolId.uppercase().replace('.', '_')
         } else null
-        val approvalPayloadJson = if (step.requiresApproval) {
-            step.toolParamsJson.ifBlank { """{"stepKey":"${step.stepKey}","workflowId":"${workflow.id}"}""" }
-        } else ""
+        val approvalPayloadJson = if (step.requiresApproval) effectiveToolParamsJson else ""
         val canonicalApprovalPayload = if (step.requiresApproval) {
             com.example.engine.orchestrator.ApprovalIntegrity.canonicalizeJson(approvalPayloadJson)
         } else ""
@@ -515,16 +521,13 @@ class AutonomousWorkflowEngine(
         }
 
         // Execute step via ToolRegistry or AI ModelRouter with timeout protection
-        val effectiveToolId = step.toolId.trim()
         var stepOrigin = ExecutionOrigin.DETERMINISTIC_OFFLINE.name
         var deliverableId = step.deliverableId
 
         if (effectiveToolId.isNotEmpty() && effectiveToolId != "document.create") {
             val toolResult = toolExecutor.execute(
                 toolId = effectiveToolId,
-                rawParamsJson = step.toolParamsJson.ifBlank {
-                    buildDefaultToolParams(effectiveToolId, workflow, step)
-                },
+                rawParamsJson = effectiveToolParamsJson,
                 ctx = ToolExecutionContext(
                     companyId = workflow.companyId,
                     agent = assignee,
