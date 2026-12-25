@@ -1477,23 +1477,36 @@ class OrchestrationEngine(
                 )
                 if (updated > 0) {
                     val parentTask = db.taskDao().getById(completedTaskId)
-                    val convId = child.projectId?.let { "conv-$it" } ?: "conv-exec-room"
-                    db.communicationDao().insertMessage(
-                        MessageEntity(
-                            id = UUID.randomUUID().toString(),
-                            conversationId = convId,
-                            senderId = parentTask?.assigneeId ?: "emp-ceo",
-                            senderName = "Workflow Handoff",
-                            recipientId = child.assigneeId,
-                            messageType = "DELEGATION",
-                            body = "Handoff unlocked: prerequisite \"${parentTask?.title ?: completedTaskId}\" completed. \"${child.title}\" is now QUEUED.",
-                            relatedProjectId = child.projectId,
-                            relatedTaskId = child.id,
-                            timestamp = now,
-                            senderRole = "SYSTEM",
-                            threadType = "HANDOFF"
-                        )
-                    )
+                    // Projectless tasks must never write handoff details into a shared executive room.
+                    val convId = child.projectId?.let { "conv-$it" }
+                    if (convId != null) {
+                        val conversation = db.communicationDao().getConversation(convId)
+                        val participants = conversation?.participantIdsCsv.orEmpty()
+                            .split(",").map { it.trim() }.toSet()
+                        if (
+                            conversation != null &&
+                            conversation.companyId == child.companyId &&
+                            parentTask?.assigneeId in participants &&
+                            child.assigneeId in participants
+                        ) {
+                            db.communicationDao().insertMessage(
+                                MessageEntity(
+                                    id = UUID.randomUUID().toString(),
+                                    conversationId = convId,
+                                    senderId = parentTask.assigneeId,
+                                    senderName = "Workflow Handoff",
+                                    recipientId = child.assigneeId,
+                                    messageType = "DELEGATION",
+                                    body = "Handoff unlocked: prerequisite \"${parentTask.title}\" completed. \"${child.title}\" is now QUEUED.",
+                                    relatedProjectId = child.projectId,
+                                    relatedTaskId = child.id,
+                                    timestamp = now,
+                                    senderRole = "SYSTEM",
+                                    threadType = "HANDOFF"
+                                )
+                            )
+                        }
+                    }
                     if (db.companyDao().getPrimaryCompany()?.isPaused != true) {
                         workScheduler.enqueueTask(child.id)
                     }
