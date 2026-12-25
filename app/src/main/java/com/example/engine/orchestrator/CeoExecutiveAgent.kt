@@ -182,7 +182,7 @@ class CeoExecutiveAgent(
             conversationId = conversationId,
             senderId = ceo.id,
             senderName = "${ceo.name} (CEO)",
-            recipientId = ownerId,
+            recipientId = authorizedOwnerId,
             messageType = if (draft.providerError != null) "ESCALATION" else "TEXT",
             body = draft.replyBody,
             timestamp = now + 10,
