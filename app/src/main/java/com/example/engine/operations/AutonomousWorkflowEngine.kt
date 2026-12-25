@@ -407,7 +407,7 @@ class AutonomousWorkflowEngine(
             step.toolParamsJson.ifBlank { """{"stepKey":"${step.stepKey}","workflowId":"${workflow.id}"}""" }
         } else ""
         val canonicalApprovalPayload = if (step.requiresApproval) {
-            ApprovalIntegrity.canonicalizeJson(approvalPayloadJson)
+            com.example.engine.orchestrator.ApprovalIntegrity.canonicalizeJson(approvalPayloadJson)
         } else ""
         val taskLinked = db.withTransaction {
             val existing = db.taskDao().getById(taskId)
