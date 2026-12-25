@@ -352,19 +352,20 @@ class AutonomousWorkflowEngine(
         )
     }
 
-    private suspend fun executeStep(workflow: WorkflowEntity, step: WorkflowStepEntity): String {
+    private suspend fun executeStep(workflow: WorkflowEntity, stepRecord: WorkflowStepEntity): String {
         val now = System.currentTimeMillis()
-        // Atomic claim prevents duplicate execution across concurrent triggers/workers
-        val claimed = db.m10Dao().claimStepForExecution(step.id, now)
+        // Atomic claim prevents duplicate execution across concurrent triggers/workers.
+        val claimed = db.m10Dao().claimStepForExecution(stepRecord.id, now)
         if (claimed == 0) return ""
 
-        // Double-check Emergency Stop right after claiming
+        var step = stepRecord
+        // Double-check Emergency Stop right after claiming.
         if (db.companyDao().getPrimaryCompany()?.isPaused == true) {
             db.m10Dao().upsertStep(step.copy(status = WorkflowStatus.READY.name, updatedAt = now))
             return ""
         }
 
-        // Resolve assignee with workload balancing & fallback reassignment if unavailable
+        // Resolve assignee with workload balancing & fallback reassignment if unavailable.
         val activeCompany = db.companyDao().getPrimaryCompany()
         if (activeCompany == null || workflow.companyId != activeCompany.id || step.workflowId != workflow.id) {
             db.m10Dao().upsertStep(step.copy(
@@ -387,42 +388,108 @@ class AutonomousWorkflowEngine(
         }
         val assignee = resolveActiveAssignee(step)
         if (assignee == null || assignee.companyId != workflow.companyId || assignee.departmentId != step.departmentId) {
-            db.m10Dao().upsertStep(
-                step.copy(
-                    status = WorkflowStatus.BLOCKED.name,
-                    outputSummary = "No active qualified employee available in department ${step.departmentId}.",
-                    lastError = "NO_ACTIVE_ASSIGNEE",
-                    updatedAt = now
-                )
-            )
+            db.m10Dao().upsertStep(step.copy(
+                status = WorkflowStatus.BLOCKED.name,
+                outputSummary = "No active qualified employee available in department ${step.departmentId}.",
+                lastError = "NO_ACTIVE_ASSIGNEE",
+                updatedAt = now
+            ))
             return ""
         }
 
-        // Check explicit approval gate on the step BEFORE executing any tool or marking done
-        if (step.requiresApproval) {
-            val actionType = step.approvalActionType?.ifBlank { null } ?: step.toolId.uppercase().replace('.', '_')
-            val payloadJson = step.toolParamsJson.ifBlank { """{"stepKey":"${step.stepKey}","workflowId":"${workflow.id}"}""" }
-            if (step.approvalId.isNullOrBlank()) {
-                val req = approvalPolicyEngine.createBoundApprovalRequest(
+        // Create and persist the task BEFORE requesting approval so the approval is bound
+        // to a real task, and the task cannot appear IN_PROGRESS before Owner approval.
+        val taskId = step.taskId ?: "task-wf-${step.id.takeLast(12)}"
+        val approvalActionType = if (step.requiresApproval) {
+            step.approvalActionType?.ifBlank { null } ?: step.toolId.uppercase().replace('.', '_')
+        } else null
+        val approvalPayloadJson = if (step.requiresApproval) {
+            step.toolParamsJson.ifBlank { """{"stepKey":"${step.stepKey}","workflowId":"${workflow.id}"}""" }
+        } else ""
+        val canonicalApprovalPayload = if (step.requiresApproval) {
+            ApprovalIntegrity.canonicalizeJson(approvalPayloadJson)
+        } else ""
+        val taskLinked = db.withTransaction {
+            val existing = db.taskDao().getById(taskId)
+            if (existing != null && (existing.companyId != workflow.companyId || existing.departmentId != step.departmentId)) {
+                false
+            } else {
+                val initialStatus = if (step.requiresApproval) TaskStatus.WAITING_FOR_APPROVAL.name else TaskStatus.IN_PROGRESS.name
+                val task = (existing ?: TaskEntity(
+                    id = taskId,
                     companyId = workflow.companyId,
-                    requestedByEmployeeId = assignee.id,
-                    actionType = actionType,
-                    actionCategory = if (step.riskLevel == RiskLevel.CRITICAL.name) ApprovalPolicyEngine.CAT_FINANCIAL_TX else ApprovalPolicyEngine.CAT_EXTERNAL_COMM,
-                    title = "Workflow step approval: ${step.title}",
-                    justification = step.objective.take(400),
-                    payloadJson = payloadJson,
-                    relatedTaskId = step.taskId,
-                    now = now
+                    projectId = workflow.projectId,
+                    title = "[WF] ${step.title}".take(140),
+                    description = step.objective.take(1200),
+                    departmentId = step.departmentId,
+                    creatorId = workflow.ownerActorId,
+                    assigneeId = assignee.id,
+                    status = initialStatus,
+                    requiresApproval = step.requiresApproval,
+                    approvalActionType = approvalActionType,
+                    actionPayloadJson = canonicalApprovalPayload
+                )).copy(
+                    assigneeId = assignee.id,
+                    requiresApproval = step.requiresApproval,
+                    approvalActionType = approvalActionType ?: existing?.approvalActionType,
+                    status = if (step.requiresApproval && existing?.status !in setOf(
+                        TaskStatus.APPROVED_PENDING_EXECUTION.name,
+                        TaskStatus.COMPLETED.name,
+                        TaskStatus.CANCELLED.name
+                    )) TaskStatus.WAITING_FOR_APPROVAL.name else existing?.status ?: initialStatus,
+                    actionPayloadJson = if (step.requiresApproval && existing?.approvalId.isNullOrBlank()) canonicalApprovalPayload else existing?.actionPayloadJson.orEmpty()
                 )
-                db.m10Dao().upsertStep(
-                    step.copy(
-                        assigneeId = assignee.id,
-                        approvalId = req.id,
-                        status = WorkflowStatus.WAITING.name,
-                        outputSummary = "Awaiting Owner approval (${req.id}).",
-                        updatedAt = now
+                db.taskDao().upsert(task)
+                step = step.copy(taskId = taskId, assigneeId = assignee.id, status = WorkflowStatus.RUNNING.name)
+                db.m10Dao().upsertStep(step)
+                true
+            }
+        }
+        if (!taskLinked) {
+            db.m10Dao().upsertStep(step.copy(
+                status = WorkflowStatus.BLOCKED.name,
+                outputSummary = "Linked task is outside the workflow company or department.",
+                lastError = "WORKFLOW_TASK_SCOPE_MISMATCH",
+                updatedAt = now
+            ))
+            return ""
+        }
+
+        // Check explicit approval gate on the step BEFORE executing any tool or marking done.
+        if (step.requiresApproval) {
+            val actionType = approvalActionType!!
+            val payloadJson = canonicalApprovalPayload
+            if (step.approvalId.isNullOrBlank()) {
+                val req = db.withTransaction {
+                    val created = approvalPolicyEngine.createBoundApprovalRequest(
+                        companyId = workflow.companyId,
+                        requestedByEmployeeId = assignee.id,
+                        actionType = actionType,
+                        actionCategory = if (step.riskLevel == RiskLevel.CRITICAL.name) ApprovalPolicyEngine.CAT_FINANCIAL_TX else ApprovalPolicyEngine.CAT_EXTERNAL_COMM,
+                        title = "Workflow step approval: ${step.title}",
+                        justification = step.objective.take(400),
+                        payloadJson = payloadJson,
+                        relatedTaskId = taskId,
+                        now = now
                     )
-                )
+                    val linkedTask = db.taskDao().getById(taskId)
+                        ?: throw IllegalStateException("Workflow approval task disappeared.")
+                    db.taskDao().upsert(linkedTask.copy(
+                        approvalId = created.id,
+                        approvalActionType = actionType,
+                        actionPayloadJson = created.actionPayloadJson,
+                        actionPayloadHash = created.actionPayloadHash,
+                        outputVersion = created.requestVersion,
+                        status = TaskStatus.WAITING_FOR_APPROVAL.name
+                    ))
+                    db.m10Dao().upsertStep(step.copy(
+                        approvalId = created.id,
+                        status = WorkflowStatus.WAITING.name,
+                        outputSummary = "Awaiting Owner approval (${created.id}).",
+                        updatedAt = now
+                    ))
+                    created
+                }
                 return ""
             }
             val check = approvalPolicyEngine.verifyExecutionBinding(
@@ -430,44 +497,20 @@ class AutonomousWorkflowEngine(
                 expectedActionType = actionType,
                 currentPayloadJson = payloadJson,
                 expectedVersion = 1,
-                expectedTaskId = step.taskId.orEmpty(),
+                expectedTaskId = taskId,
                 expectedCompanyId = workflow.companyId,
                 nowMs = now
             )
             if (check is com.example.engine.orchestrator.ApprovalVerificationResult.Invalid) {
                 val apprStatus = db.governanceDao().getApprovalById(step.approvalId)?.status
                 val targetStatus = if (apprStatus == "PENDING") WorkflowStatus.WAITING else WorkflowStatus.BLOCKED
-                db.m10Dao().upsertStep(
-                    step.copy(
-                        assigneeId = assignee.id,
-                        status = targetStatus.name,
-                        outputSummary = check.reason,
-                        lastError = if (targetStatus == WorkflowStatus.BLOCKED) check.reason else "",
-                        updatedAt = now
-                    )
-                )
+                db.m10Dao().upsertStep(step.copy(
+                    status = targetStatus.name,
+                    outputSummary = check.reason,
+                    lastError = if (targetStatus == WorkflowStatus.BLOCKED) check.reason else "",
+                    updatedAt = now
+                ))
                 return ""
-            }
-        }
-
-        // Create/link a persistent task record for visibility & traceability
-        val taskId = step.taskId ?: "task-wf-${step.id.takeLast(12)}".also { tid ->
-            if (db.taskDao().getById(tid) == null) {
-                db.taskDao().upsert(
-                    TaskEntity(
-                        id = tid,
-                        companyId = workflow.companyId,
-                        projectId = workflow.projectId,
-                        title = "[WF] ${step.title}".take(140),
-                        description = step.objective.take(1200),
-                        departmentId = step.departmentId,
-                        creatorId = workflow.ownerActorId,
-                        assigneeId = assignee.id,
-                        status = TaskStatus.IN_PROGRESS.name,
-                        requiresApproval = step.requiresApproval,
-                        approvalActionType = step.approvalActionType
-                    )
-                )
             }
         }
 
