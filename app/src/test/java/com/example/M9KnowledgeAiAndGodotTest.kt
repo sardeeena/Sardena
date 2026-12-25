@@ -223,6 +223,36 @@ class M9KnowledgeAiAndGodotTest {
             )
         )
 
+        // A revoked membership must override a stale participantIdsCsv entry.
+        db.communicationDao().upsertConversation(
+            ConversationEntity(
+                id = "conv-removed-member",
+                companyId = "comp-1",
+                title = "Former Project Room",
+                conversationType = "GROUP",
+                participantIdsCsv = "emp-ceo,emp-ana"
+            )
+        )
+        db.communicationDao().upsertConversationMember(
+            ConversationMemberEntity(
+                conversationId = "conv-removed-member",
+                participantId = "emp-ana",
+                participantType = "EMPLOYEE",
+                membershipStatus = "REMOVED"
+            )
+        )
+        db.communicationDao().insertMessage(
+            MessageEntity(
+                id = "msg-removed-member",
+                conversationId = "conv-removed-member",
+                senderId = "emp-ceo",
+                senderName = "CEO",
+                recipientId = "ALL",
+                messageType = "TEXT",
+                body = "Revoked project room secret phrase"
+            )
+        )
+
         val scoped = ScopedContextBuilder(db).buildForEmployee(
             employee = elevatedAnalyst,
             queryHint = "company release acquisition finance secret",
@@ -237,6 +267,13 @@ class M9KnowledgeAiAndGodotTest {
         assertFalse(rendered.contains("Foreign Company Secret"))
         assertFalse(rendered.contains("Foreign Department Secret"))
         assertFalse(rendered.contains("Executive private room secret phrase"))
+
+        val removedMemberContext = ScopedContextBuilder(db).buildForEmployee(
+            employee = elevatedAnalyst,
+            queryHint = "revoked project room secret",
+            conversationId = "conv-removed-member"
+        )
+        assertFalse(removedMemberContext.snippets.joinToString(" ").contains("Revoked project room secret phrase"))
 
         val analystSearch = knowledgeService.searchForEmployee(
             elevatedAnalyst,
