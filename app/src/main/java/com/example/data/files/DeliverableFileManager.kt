@@ -209,6 +209,16 @@ class DeliverableFileManager(private val context: Context, private val db: Sarde
         )
     }
 
+    /** Deletes only a file created inside the private deliverables directory during a failed restore. */
+    fun deleteRestoredFile(filePath: String) {
+        val root = baseDir.canonicalFile
+        val target = File(filePath).canonicalFile
+        require(target.parentFile == root) { "Refusing to delete a file outside private deliverable storage." }
+        if (target.exists()) require(target.isFile && target.delete()) {
+            "Failed to remove an orphaned restored attachment."
+        }
+    }
+
     private fun extensionForMime(mime: String): String = when (mime) {
         "image/jpeg" -> "jpg"
         "image/png" -> "png"
