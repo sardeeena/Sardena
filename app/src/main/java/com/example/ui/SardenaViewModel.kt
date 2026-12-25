@@ -140,6 +140,35 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
         refreshConnectors()
     }
 
+    private fun <T> ownerScoped(source: Flow<T>): Flow<T> =
+        _authGate.flatMapLatest { gate ->
+            if (gate is AuthGateState.Unlocked) source else emptyFlow()
+        }
+
+    private fun clearOwnerScopedUiState() {
+        _officeEvents.value = emptyList()
+        _uiState.update {
+            it.copy(
+                company = null, departments = emptyList(), employees = emptyList(),
+                projects = emptyList(), tasks = emptyList(), taskDependencies = emptyList(),
+                recentExecutions = emptyList(), conversations = emptyList(), recentMessages = emptyList(),
+                meetings = emptyList(), deliverables = emptyList(), companyMemory = emptyList(),
+                departmentMemory = emptyList(), employeeMemory = emptyList(), providers = emptyList(),
+                models = emptyList(), approvals = emptyList(), auditLogs = emptyList(),
+                notifications = emptyList(), automations = emptyList(), budgets = emptyList(),
+                backups = emptyList(), officeConfig = null, activeJobCount = 0,
+                ceoPlans = emptyList(), ceoPlanSteps = emptyList(), deliverableVersions = emptyList(),
+                performanceRecords = emptyList(), officeSnapshot = null, teams = emptyList(),
+                discussions = emptyList(), collaborationLimits = null, departmentModelPolicies = emptyList(),
+                workflows = emptyList(), workflowSteps = emptyList(), toolExecutions = emptyList(),
+                approvalPolicies = emptyList(), workflowTemplates = emptyList(),
+                deliverableReviews = emptyList(), learningRecords = emptyList(),
+                operationalSummary = null, operationsMetrics = null, credentialHealth = emptyList(),
+                connectorDescriptors = emptyList(),
+                emailConnectorConfig = SecurityPreferences.EmailConnectorConfig()
+            )
+        }
+    }
     private fun observeOfficeSnapshot() {
         viewModelScope.launch {
             _uiState
