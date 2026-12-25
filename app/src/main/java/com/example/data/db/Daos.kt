@@ -108,6 +108,9 @@ interface EmployeeDao {
     @Query("UPDATE employees SET tasksFailed = tasksFailed + 1, status = 'ACTIVE', currentActivity = :activity WHERE id = :id")
     suspend fun incrementFailed(id: String, activity: String)
 
+    @Query("UPDATE employees SET status = 'ACTIVE', currentActivity = 'Idle — operations paused' WHERE companyId = :companyId AND status IN ('WORKING', 'MEETING')")
+    suspend fun suspendActiveExecutionStatesForCompany(companyId: String)
+
     @Query("UPDATE employees SET status = 'ACTIVE', currentActivity = 'Idle — operations paused' WHERE status IN ('WORKING', 'MEETING')")
     suspend fun suspendActiveExecutionStates()
 
