@@ -7,7 +7,7 @@ import com.example.engine.ai.ModelRouter
 import com.example.engine.ai.RoutedGenerationResult
 import com.example.engine.collaboration.AgentCommunicationEngine
 import com.example.engine.collaboration.WorkforceManager
-import com.example.engine.deliverables.DeliverableValidator
+import com.example.data.files.DeliverableFileManager
 import com.example.engine.godot.GodotBridgeSyncManager
 import com.example.engine.godot.OfficeEvent
 import com.example.engine.godot.OfficeEventType
@@ -44,7 +44,8 @@ class AutonomousWorkflowEngine(
     private val workforceManager: WorkforceManager,
     private val workflowTemplates: WorkflowTemplates,
     private val communicationEngine: AgentCommunicationEngine? = null,
-    private val godotSyncManager: GodotBridgeSyncManager? = null
+    private val godotSyncManager: GodotBridgeSyncManager? = null,
+    private val fileManager: DeliverableFileManager? = null
 ) {
 
     suspend fun createWorkflow(
@@ -566,7 +567,9 @@ class AutonomousWorkflowEngine(
 
         // Validate deliverable artifact before marking step COMPLETED
         docResult.deliverable?.let { deliv ->
-            val validation = DeliverableValidator.validateFile(deliv)
+            val validation = requireNotNull(fileManager) {
+                "Secure deliverable validation requires the private file manager."
+            }.validateStoredDeliverable(deliv.id, workflow.companyId)
             db.knowledgeDao().upsertDeliverable(
                 deliv.copy(
                     executionOrigin = stepOrigin,
