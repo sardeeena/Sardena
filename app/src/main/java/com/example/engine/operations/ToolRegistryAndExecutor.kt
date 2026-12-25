@@ -409,7 +409,7 @@ class ToolRegistryAndExecutor(
                 summary = summary,
                 executionOrigin = ExecutionOrigin.DETERMINISTIC_OFFLINE.name,
                 validationStatus = "PENDING"
-            )
+            ).copy(companyId = ctx.companyId)
             db.knowledgeDao().upsertDeliverable(deliverable)
             ToolExecutionResult(
                 status = ToolExecutionStatus.SUCCESS,
@@ -455,7 +455,7 @@ class ToolRegistryAndExecutor(
                 summary = params.optString("summary", "Workbook with ${rows.size} row(s)."),
                 executionOrigin = ExecutionOrigin.DETERMINISTIC_OFFLINE.name,
                 validationStatus = "PENDING"
-            )
+            ).copy(companyId = ctx.companyId)
             db.knowledgeDao().upsertDeliverable(deliverable)
             ToolExecutionResult(
                 status = ToolExecutionStatus.SUCCESS,
@@ -493,7 +493,7 @@ class ToolRegistryAndExecutor(
                 summary = params.optString("summary", "PDF report generated locally."),
                 executionOrigin = ExecutionOrigin.DETERMINISTIC_OFFLINE.name,
                 validationStatus = "PENDING"
-            )
+            ).copy(companyId = ctx.companyId)
             db.knowledgeDao().upsertDeliverable(deliverable)
             ToolExecutionResult(
                 status = ToolExecutionStatus.SUCCESS,
