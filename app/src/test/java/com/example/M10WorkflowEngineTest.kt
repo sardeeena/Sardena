@@ -109,6 +109,29 @@ class M10WorkflowEngineTest {
     }
 
     @Test
+    fun executeWorkflow_rejectsWorkflowOutsideActiveCompany() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val (db, engine, _) = setupEnv(context)
+        try {
+            db.m10Dao().upsertWorkflow(
+                WorkflowEntity(
+                    id = "wf-foreign",
+                    companyId = "company-other",
+                    title = "Foreign workflow",
+                    objective = "Must not execute",
+                    status = WorkflowStatus.READY.name
+                )
+            )
+            val outcome = engine.executeWorkflow("wf-foreign")
+            assertEquals(WorkflowStatus.FAILED, outcome.finalStatus)
+            assertTrue(outcome.message.contains("active company scope", ignoreCase = true))
+            assertEquals(WorkflowStatus.READY.name, db.m10Dao().getWorkflowById("wf-foreign")?.status)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
     fun executeWorkflow_respectsEmergencyStopPauseResumeAndApprovalGates() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val (db, engine, _) = setupEnv(context)
