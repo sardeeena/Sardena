@@ -211,11 +211,20 @@ class OrchestrationEngine(
             val staleTasks = db.taskDao().getInProgressTasks().filter { it.companyId == activeCompany.id }
             staleTasks.forEach { task ->
                 if (task.id in liveIds) return@forEach
-                val nextStatus = if (task.retryCount < task.maxRetries) TaskStatus.QUEUED else TaskStatus.FAILED
-                val note = if (nextStatus == TaskStatus.QUEUED) {
-                    "Recovered after interruption — re-queued (attempt ${task.retryCount + 1}/${task.maxRetries + 1})."
-                } else {
-                    "Interrupted and retry budget exhausted."
+                val approvalExecutionInFlight = db.governanceDao()
+                    .getApprovalsForTask(task.id)
+                    .any { it.executionStatus == "EXECUTING" }
+                val nextStatus = when {
+                    approvalExecutionInFlight -> TaskStatus.BLOCKED
+                    task.retryCount < task.maxRetries -> TaskStatus.QUEUED
+                    else -> TaskStatus.FAILED
+                }
+                val note = when (nextStatus) {
+                    TaskStatus.BLOCKED ->
+                        "Approved action was interrupted while its approval was EXECUTING. Provider-side effects are unknown; manual reconciliation is required and automatic replay is forbidden."
+                    TaskStatus.QUEUED ->
+                        "Recovered after interruption — re-queued (attempt ${task.retryCount + 1}/${task.maxRetries + 1})."
+                    else -> "Interrupted and retry budget exhausted."
                 }
                 val updatedRows = db.taskDao().transitionIfStatus(
                     id = task.id,
@@ -227,10 +236,13 @@ class OrchestrationEngine(
                     now = now
                 )
                 if (updatedRows > 0) {
-                    // Increment retry counter cleanly without clobbering concurrent changes
-                    val refreshed = db.taskDao().getById(task.id)
-                    if (refreshed != null) {
-                        db.taskDao().upsert(refreshed.copy(retryCount = refreshed.retryCount + 1, updatedAt = now))
+                    // Only ordinary idempotent task work consumes a retry budget.
+                    // Claimed approvals stay blocked until an Owner reconciles provider state.
+                    if (nextStatus == TaskStatus.QUEUED) {
+                        val refreshed = db.taskDao().getById(task.id)
+                        if (refreshed != null) {
+                            db.taskDao().upsert(refreshed.copy(retryCount = refreshed.retryCount + 1, updatedAt = now))
+                        }
                     }
                     db.governanceDao().insertAuditLog(
                         AuditLogEntity(
@@ -238,11 +250,11 @@ class OrchestrationEngine(
                             companyId = task.companyId,
                             actorId = "SYSTEM",
                             actorName = "Recovery Engine",
-                            action = "PROCESS_INTERRUPTION_RECOVERY",
+                            action = if (approvalExecutionInFlight) "APPROVED_ACTION_RECONCILIATION_REQUIRED" else "PROCESS_INTERRUPTION_RECOVERY",
                             targetType = "TASK",
                             targetId = task.id,
                             details = note,
-                            severity = "WARN",
+                            severity = if (approvalExecutionInFlight) "CRITICAL" else "WARN",
                             timestamp = now
                         )
                     )
