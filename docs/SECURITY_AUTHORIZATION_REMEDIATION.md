@@ -118,3 +118,14 @@ Added a regression test proving that a workflow belonging to another company is 
 ## Deliverable file boundary status
 
 The file-manager audit remains open. The current manager is synchronous and is constructed without a database dependency; its read/preview/share APIs accept caller-supplied DeliverableEntity objects. A correct fix requires changing those APIs and their backup, UI, orchestration, and validator call sites together so each operation resolves the authoritative Room row and validates actor/company/conversation membership. I have not applied a superficial check against caller-supplied company IDs because that would be forgeable and would create a false security boundary.
+
+## Approval-policy authorization boundary
+
+Approval APIs previously accepted a caller-provided company ID and requester ID without independently resolving either. The policy engine now:
+- requires action evaluation's actor and company to match the active company;
+- resolves the requester from Room and requires an active employee in the active company before creating an approval request;
+- verifies any linked task exists and belongs to that company;
+- refuses execution-binding verification when the expected company is not the active company; and
+- refuses to mark an approval executed when its persisted company differs from the active company.
+
+Regression coverage now checks that both a foreign-company approval request and a forged cross-company requester are rejected. Existing approval fixtures were updated to include a persisted requester record.
