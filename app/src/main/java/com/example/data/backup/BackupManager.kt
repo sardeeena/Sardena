@@ -56,6 +56,7 @@ class BackupManager(private val db: SardenaDatabase, private val fileManager: De
         private const val IV_LEN = 12
         private const val ITERATIONS = 100_000
         private const val MAX_BACKUP_ATTACHMENT_BYTES = 64L * 1024L * 1024L
+        private const val MAX_BACKUP_ARCHIVE_BYTES = 128L * 1024L * 1024L
     }
 
     suspend fun createEncryptedBackupBytes(password: String): Pair<ByteArray, BackupMetadataEntity> {
@@ -671,6 +672,9 @@ class BackupManager(private val db: SardenaDatabase, private val fileManager: De
     }
 
     fun inspectAndDecrypt(archiveBytes: ByteArray, password: String): RestoreResult {
+        if (archiveBytes.size.toLong() > MAX_BACKUP_ARCHIVE_BYTES) {
+            return RestoreResult.Error("Backup archive exceeds the 128 MB safety limit.")
+        }
         if (archiveBytes.size < MAGIC.size + SALT_LEN + IV_LEN + 16) {
             return RestoreResult.Error("Backup archive is corrupted or truncated.")
         }
@@ -686,12 +690,23 @@ class BackupManager(private val db: SardenaDatabase, private val fileManager: De
             val plain = cipher.doFinal(ct)
             val json = JSONObject(String(plain, Charsets.UTF_8))
             var inspectedAttachmentBytes = 0L
+            var inspectedAttachmentBase64Chars = 0L
             json.optJSONArray("deliverables")?.let { attachments ->
                 for (index in 0 until attachments.length()) {
                     val item = attachments.getJSONObject(index)
                     if (item.optString("format") == "ATTACHMENT") {
                         val manager = fileManager ?: error("Attachment-aware backup inspection requires the private file manager.")
-                        val bytes = Base64.decode(item.getString("attachmentBytesBase64"), Base64.DEFAULT)
+                        val encoded = item.getString("attachmentBytesBase64")
+                        val maxEncodedAttachmentChars = ((managerMaxAttachmentBytes() + 2L) / 3L) * 4L
+                        require(encoded.length.toLong() <= maxEncodedAttachmentChars) {
+                            "An attachment exceeds the 20 MB encoded-size limit."
+                        }
+                        inspectedAttachmentBase64Chars += encoded.length
+                        val maxTotalEncodedChars = ((MAX_BACKUP_ATTACHMENT_BYTES + 2L) / 3L) * 4L
+                        require(inspectedAttachmentBase64Chars <= maxTotalEncodedChars) {
+                            "Backup attachment data exceeds the encoded-size safety limit."
+                        }
+                        val bytes = Base64.decode(encoded, Base64.DEFAULT)
                         inspectedAttachmentBytes += bytes.size
                         require(inspectedAttachmentBytes <= MAX_BACKUP_ATTACHMENT_BYTES) {
                             "Backup attachments exceed the 64 MB total limit."
@@ -1102,7 +1117,15 @@ class BackupManager(private val db: SardenaDatabase, private val fileManager: De
                 val format = o.optString("format", "MD")
                 if (format == "ATTACHMENT") {
                     val manager = fileManager ?: error("Attachment restore requires the private file manager.")
-                    val attachmentBytes = Base64.decode(o.getString("attachmentBytesBase64"), Base64.DEFAULT)
+                    val encodedAttachment = o.getString("attachmentBytesBase64")
+                    val maxEncodedAttachmentChars = ((managerMaxAttachmentBytes() + 2L) / 3L) * 4L
+                    require(encodedAttachment.length.toLong() <= maxEncodedAttachmentChars) {
+                        "An attachment exceeds the 20 MB encoded-size limit."
+                    }
+                    val attachmentBytes = Base64.decode(encodedAttachment, Base64.DEFAULT)
+                    require(attachmentBytes.size.toLong() <= managerMaxAttachmentBytes()) {
+                        "An attachment exceeds the 20 MB decoded-size limit."
+                    }
                     restoredAttachmentBytesTotal += attachmentBytes.size
                     require(restoredAttachmentBytesTotal <= MAX_BACKUP_ATTACHMENT_BYTES) {
                         "Restored attachments exceed the 64 MB backup limit."
