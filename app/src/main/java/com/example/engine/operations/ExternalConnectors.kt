@@ -21,6 +21,7 @@ enum class ConnectorAuthState {
     UNCONFIGURED,
     AUTH_REQUIRED,
     AUTHENTICATED,
+    UNVERIFIED,
     EXPIRED,
     ERROR
 }
@@ -58,7 +59,8 @@ data class ConnectorInvocationContext(
     val actionName: String,
     val approvalId: String?,
     val isEmergencyStopped: Boolean,
-    val dryRun: Boolean = false
+    val dryRun: Boolean = false,
+    val idempotencyKey: String? = null
 )
 
 sealed class ConnectorResult {
