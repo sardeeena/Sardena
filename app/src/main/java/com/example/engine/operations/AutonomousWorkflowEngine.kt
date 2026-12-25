@@ -960,19 +960,36 @@ class AutonomousWorkflowEngine(
         val runningSteps = db.m10Dao().getRunningSteps().filter { it.workflowId in activeWorkflowIds }
         db.withTransaction {
             runningSteps.forEach { step ->
+                // A RUNNING step may already have performed an external side effect.
+                // Never replay it automatically after process death; require reconciliation.
                 db.m10Dao().upsertStep(
                     step.copy(
-                        status = WorkflowStatus.READY.name,
-                        outputSummary = "Recovered after interrupted process.",
+                        status = WorkflowStatus.BLOCKED.name,
+                        outputSummary = "Execution was interrupted after it started. Verify provider state before retrying.",
+                        lastError = "INTERRUPTED_EXECUTION_REQUIRES_RECONCILIATION",
                         updatedAt = now
                     )
                 )
+                step.taskId?.let { taskId ->
+                    db.taskDao().getById(taskId)?.let { task ->
+                        if (task.status in setOf(
+                            TaskStatus.IN_PROGRESS.name,
+                            TaskStatus.APPROVED_PENDING_EXECUTION.name
+                        )) {
+                            db.taskDao().upsert(task.copy(
+                                status = TaskStatus.BLOCKED.name,
+                                lastError = "Interrupted execution may have produced a side effect; reconcile before retry.",
+                                updatedAt = now
+                            ))
+                        }
+                    }
+                }
             }
             runningWfs.forEach { wf ->
                 db.m10Dao().upsertWorkflow(
                     wf.copy(
                         status = WorkflowStatus.READY.name,
-                        failureReason = "Recovered after interruption; ready to resume.",
+                        failureReason = "Recovered after interruption; interrupted steps are blocked pending reconciliation.",
                         updatedAt = now
                     )
                 )
