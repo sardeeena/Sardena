@@ -724,4 +724,46 @@ class M2ExecutionIntegrityTest {
         db.employeeDao().upsertAll(extra)
         assertTrue(db.employeeDao().getAll().size >= 45)
     }
+    @Test
+    fun recoverInterruptedWork_blocksTaskWithExecutingApprovalInsteadOfRequeueing() = runTest {
+        seedCompany()
+        val task = seedTask(
+            id = "t-approved-interrupted",
+            status = TaskStatus.IN_PROGRESS.name,
+            retryCount = 0,
+            maxRetries = 3
+        )
+        val approval = ApprovalEntity(
+            id = "ap-approved-interrupted",
+            companyId = CompanySeeder.DEFAULT_COMPANY_ID,
+            requestedByEmployeeId = CompanySeeder.OWNER_ID,
+            actionType = "EXTERNAL_EMAIL",
+            title = "Approved email",
+            justification = "Simulate process death during send",
+            relatedTaskId = task.id,
+            status = "APPROVED",
+            executionStatus = "EXECUTING"
+        )
+        db.governanceDao().upsertApproval(approval)
+        db.taskDao().upsert(task.copy(
+            approvalId = approval.id,
+            approvalActionType = approval.actionType,
+            requiresApproval = true
+        ))
+
+        engine.recoverInterruptedWork()
+
+        val recovered = db.taskDao().getById(task.id)!!
+        assertEquals(TaskStatus.BLOCKED.name, recovered.status)
+        assertEquals(0, recovered.retryCount)
+        assertTrue(recovered.lastError.contains("manual reconciliation", ignoreCase = true))
+        assertTrue(db.governanceDao().getAllAuditLogs().any {
+            it.action == "APPROVED_ACTION_RECONCILIATION_REQUIRED" && it.targetId == task.id
+        })
+        assertEquals(
+            "EXECUTING",
+            db.governanceDao().getApprovalById(approval.id)?.executionStatus
+        )
+    }
+
 }
