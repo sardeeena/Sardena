@@ -1167,6 +1167,16 @@ class OrchestrationEngine(
         val approval = db.governanceDao().getApprovalById(approvalId)
             ?: return@withTransaction Result.failure(IllegalArgumentException("Approval not found."))
         val now = System.currentTimeMillis()
+        if (
+            approval.executionStatus == "EXECUTING" &&
+            decision.uppercase() in setOf("REVOKED", "REJECTED", "CHANGES_REQUESTED")
+        ) {
+            return@withTransaction Result.failure(
+                IllegalStateException(
+                    "This approval is currently executing. Do not change or revoke it while a handler may be performing an external side effect; reconcile execution first."
+                )
+            )
+        }
         val relatedTask = approval.relatedTaskId?.let { db.taskDao().getById(it) }
 
         val updatedApproval = when (decision.uppercase()) {
