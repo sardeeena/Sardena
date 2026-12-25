@@ -207,4 +207,87 @@ class M10ToolsAndGovernanceTest {
             db.close()
         }
     }
+    @Test
+    fun configuredEmailConnector_claimsApprovalAndBlocksAmbiguousReplay() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, SardenaDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            db.companyDao().upsertCompany(CompanyEntity("comp-email", "Email Test", "Ops", "AI", "Remote"))
+            db.departmentDao().upsert(DepartmentEntity("dept-email", "comp-email", "Ops", "OPS", "Ops", "Run"))
+            val agent = EmployeeEntity(
+                "emp-email", "comp-email", "Email Agent", "Coordinator", "dept-email", "SPECIALIST",
+                toolsCsv = "EXTERNAL_EMAIL"
+            )
+            db.employeeDao().upsert(agent)
+            val payload = """{"to":["client@example.com"],"subject":"Approved","text":"Hello"}"""
+            val approvalPolicy = ApprovalPolicyEngine(db)
+            val approval = approvalPolicy.createBoundApprovalRequest(
+                companyId = "comp-email",
+                requestedByEmployeeId = agent.id,
+                actionType = "EXTERNAL_EMAIL",
+                actionCategory = ApprovalPolicyEngine.CAT_EXTERNAL_COMM,
+                title = "Send approved email",
+                justification = "Test atomic claim",
+                payloadJson = payload
+            ).copy(status = "APPROVED", executionStatus = "APPROVED_PENDING_EXECUTION")
+            db.governanceDao().upsertApproval(approval)
+
+            var calls = 0
+            val fakeEmail = object : ExternalConnector {
+                override fun descriptor() = ConnectorDescriptor(
+                    id = ExternalConnectorRegistry.ID_EMAIL,
+                    category = ConnectorCategory.EMAIL,
+                    displayName = "Test email",
+                    status = ConnectorStatus.UNAVAILABLE,
+                    authState = ConnectorAuthState.UNVERIFIED,
+                    requiredPermissions = setOf("EXTERNAL_EMAIL"),
+                    statusNote = "Configured test connector"
+                )
+                override suspend fun healthCheck() = descriptor()
+                override suspend fun execute(
+                    payload: JSONObject,
+                    context: ConnectorInvocationContext
+                ): ConnectorResult {
+                    calls++
+                    assertEquals(approval.id, context.idempotencyKey)
+                    return ConnectorResult.Failed("NETWORK_AMBIGUOUS", "Simulated ambiguous relay response.", true)
+                }
+            }
+            val connectorRegistry = ExternalConnectorRegistry(initialConnectors = listOf(fakeEmail))
+            val executor = ToolRegistryAndExecutor(
+                db,
+                approvalPolicy,
+                DeliverableFileManager(context, db),
+                OrganizationalKnowledgeService(db),
+                AgentCommunicationEngine(db),
+                connectorRegistry
+            )
+
+            val first = executor.execute(
+                "external.email",
+                payload,
+                ToolExecutionContext("comp-email", agent, approvalId = approval.id)
+            )
+            assertEquals(ToolExecutionStatus.FAILED, first.status)
+            assertEquals(1, calls)
+            assertEquals("EXECUTING", db.governanceDao().getApprovalById(approval.id)?.executionStatus)
+
+            val replay = executor.execute(
+                "external.email",
+                payload,
+                ToolExecutionContext("comp-email", agent, approvalId = approval.id)
+            )
+            assertEquals(ToolExecutionStatus.DENIED, replay.status)
+            assertEquals("EXECUTING", db.governanceDao().getApprovalById(approval.id)?.executionStatus)
+            assertEquals("Only one send attempt may pass the atomic approval claim", 1, calls)
+            assertTrue(db.governanceDao().getAllAuditLogs().any {
+                it.action == "APPROVAL_EXECUTION_REQUIRES_RECONCILIATION" && it.targetId == approval.id
+            })
+        } finally {
+            db.close()
+        }
+    }
+
 }
