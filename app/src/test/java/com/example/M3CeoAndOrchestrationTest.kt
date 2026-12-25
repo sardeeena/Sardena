@@ -560,4 +560,33 @@ class M3CeoAndOrchestrationTest {
         assertTrue(msg.body.contains("Task Execution Status"))
         assertTrue(msg.body.contains("Pending Owner approvals:"))
     }
+    @Test
+    fun executingApproval_cannotBeRevokedOrChangedUntilReconciled() = runBlocking {
+        val engine = makeEngine()
+        val approval = ApprovalEntity(
+            id = "ap-executing",
+            companyId = CompanySeeder.DEFAULT_COMPANY_ID,
+            requestedByEmployeeId = CompanySeeder.OWNER_ID,
+            actionType = "FINANCIAL_TX",
+            title = "Approved transfer",
+            justification = "Execution boundary test",
+            status = "APPROVED",
+            actionPayloadJson = """{"amount":100}""",
+            actionPayloadHash = "test-hash",
+            requestVersion = 1,
+            executionStatus = "EXECUTING"
+        )
+        db.governanceDao().upsertApproval(approval)
+
+        val revoked = engine.decideApproval(
+            approvalId = approval.id,
+            decision = "REVOKED",
+            note = "Attempt revoke while executing",
+            ownerName = "Owner"
+        )
+        assertTrue("An executing approval must not be revoked mid-handler", revoked.isFailure)
+        assertEquals("EXECUTING", db.governanceDao().getApprovalById(approval.id)?.executionStatus)
+        assertEquals("APPROVED", db.governanceDao().getApprovalById(approval.id)?.status)
+    }
+
 }
