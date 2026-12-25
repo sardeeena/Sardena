@@ -189,11 +189,14 @@ class OrchestrationEngine(
      * Never touches COMPLETED, CANCELLED, or currently live in-memory running tasks.
      */
     suspend fun recoverInterruptedWork(): Int = recoveryLock.withLock {
+        val activeCompany = db.companyDao().getPrimaryCompany() ?: return@withLock 0
         val liveIds = taskLock.withLock { runningTaskIds.toSet() }
         var recovered = 0
         val now = System.currentTimeMillis()
         db.withTransaction {
-            val staleExecutions = db.taskDao().getRunningExecutions()
+            val staleExecutions = db.taskDao().getRunningExecutions().filter { execution ->
+                db.taskDao().getById(execution.taskId)?.companyId == activeCompany.id
+            }
             staleExecutions.forEach { ex ->
                 if (ex.taskId !in liveIds) {
                     db.taskDao().upsertExecution(
@@ -205,7 +208,7 @@ class OrchestrationEngine(
                     )
                 }
             }
-            val staleTasks = db.taskDao().getInProgressTasks()
+            val staleTasks = db.taskDao().getInProgressTasks().filter { it.companyId == activeCompany.id }
             staleTasks.forEach { task ->
                 if (task.id in liveIds) return@forEach
                 val nextStatus = if (task.retryCount < task.maxRetries) TaskStatus.QUEUED else TaskStatus.FAILED
@@ -247,7 +250,7 @@ class OrchestrationEngine(
                 }
             }
             if (recovered > 0) {
-                db.employeeDao().suspendActiveExecutionStates()
+                db.employeeDao().suspendActiveExecutionStatesForCompany(activeCompany.id)
             }
         }
         val wfRecovered = runCatching { workflowEngine.recoverInterruptedWorkflows(now) }.getOrDefault(0)
