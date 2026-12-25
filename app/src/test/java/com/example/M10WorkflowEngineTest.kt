@@ -36,7 +36,7 @@ class M10WorkflowEngineTest {
             EmployeeEntity("emp-mkt", "comp-1", "Marcus", "Marketing Lead", "dept-mkt", "SENIOR", toolsCsv = "READ,WRITE,DOC")
         )
         val prefs = SecurityPreferences(context)
-        val files = DeliverableFileManager(context)
+        val files = DeliverableFileManager(context, db)
         val modelRouter = ModelRouter(db, prefs)
         val policies = ApprovalPolicyEngine(db)
         val knowledge = OrganizationalKnowledgeService(db)
@@ -44,7 +44,7 @@ class M10WorkflowEngineTest {
         val tools = ToolRegistryAndExecutor(db, policies, files, knowledge, comm)
         val templates = WorkflowTemplates(db)
         val wfManager = WorkforceManager(db)
-        val engine = AutonomousWorkflowEngine(db, modelRouter, tools, policies, wfManager, templates, comm)
+        val engine = AutonomousWorkflowEngine(db, modelRouter, tools, policies, wfManager, templates, comm, fileManager = files)
         return Triple(db, engine, policies)
     }
 
