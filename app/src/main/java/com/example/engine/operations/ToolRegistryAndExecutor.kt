@@ -650,7 +650,7 @@ class ToolRegistryAndExecutor(
                 id = "external.email",
                 description = "Outbound email connector (Owner-approval gated; external SMTP/API connector unavailable in offline build).",
                 inputSchema = """{"to":"string","subject":"string","body":"string"}""",
-                outputSchema = """{"delivered":"boolean","reason":"string"}""",
+                outputSchema = """{"acceptedByRelay":"boolean","deliveryConfirmed":"boolean","reason":"string"}""",
                 actionCategory = ApprovalPolicyEngine.CAT_EXTERNAL_COMM,
                 requiredPermissions = setOf("EXTERNAL_EMAIL"),
                 riskLevel = RiskLevel.HIGH,
@@ -666,7 +666,8 @@ class ToolRegistryAndExecutor(
                     actorEmployeeId = ctx.agent.id,
                     actionName = "external.email",
                     approvalId = ctx.approvalId,
-                    isEmergencyStopped = paused
+                    isEmergencyStopped = paused,
+                    idempotencyKey = ctx.approvalId
                 )
             )
             mapConnectorResult(result)
