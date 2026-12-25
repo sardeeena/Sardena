@@ -59,7 +59,9 @@ class BackupManager(private val db: SardenaDatabase, private val fileManager: De
         private const val MAX_BACKUP_ARCHIVE_BYTES = 128L * 1024L * 1024L
     }
 
-    suspend fun createEncryptedBackupBytes(password: String): Pair<ByteArray, BackupMetadataEntity> {
+    suspend fun createEncryptedBackupBytes(password: String): Pair<ByteArray, BackupMetadataEntity> = db.withTransaction {
+        // Keep every table read and the resulting backup metadata insert in one Room
+        // snapshot so a concurrent write cannot produce a cross-version archive.
         require(password.length >= 6) { "Backup password must be at least 6 characters." }
         val company = db.companyDao().getPrimaryCompany() ?: error("No company initialized.")
         val depts = db.departmentDao().getAll()
@@ -668,7 +670,7 @@ class BackupManager(private val db: SardenaDatabase, private val fileManager: De
             checksumSha256 = sha
         )
         db.governanceDao().insertBackupMeta(meta)
-        return out to meta
+        out to meta
     }
 
     fun inspectAndDecrypt(archiveBytes: ByteArray, password: String): RestoreResult {
