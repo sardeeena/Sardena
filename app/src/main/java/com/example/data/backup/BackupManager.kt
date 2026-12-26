@@ -1629,8 +1629,14 @@ class BackupManager(private val db: SardenaDatabase, private val fileManager: De
             }
         } catch (failure: Throwable) {
             // Room rolls back metadata; remove files written before the transaction failed.
+            // Preserve cleanup failures as suppressed exceptions instead of silently hiding
+            // an orphaned private file when filesystem deletion itself fails.
             restoredAttachmentPaths.asReversed().forEach { path ->
-                runCatching { fileManager?.deleteRestoredFile(path) }
+                try {
+                    fileManager?.deleteRestoredFile(path)
+                } catch (cleanupFailure: Throwable) {
+                    failure.addSuppressed(cleanupFailure)
+                }
             }
             throw failure
         }
