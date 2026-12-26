@@ -322,9 +322,13 @@ object ProviderUrlValidator {
      * OkHttp Dns implementation that enforces IP-range validation at socket lookup time,
      * reducing DNS-rebinding risk for remote endpoints.
      */
-    fun safeDns(allowLoopback: Boolean, allowPrivateLan: Boolean = false): Dns = object : Dns {
+    fun safeDns(
+        allowLoopback: Boolean,
+        allowPrivateLan: Boolean = false,
+        dnsLookup: (String) -> List<InetAddress> = { Dns.SYSTEM.lookup(it) }
+    ): Dns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
-            val addrs = Dns.SYSTEM.lookup(hostname)
+            val addrs = dnsLookup(hostname)
             for (addr in addrs) {
                 val res = validateResolvedAddress(addr, allowLoopback = allowLoopback, allowPrivateLan = allowPrivateLan)
                 if (res.isFailure) {
