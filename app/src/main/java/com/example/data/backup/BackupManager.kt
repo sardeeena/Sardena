@@ -56,9 +56,12 @@ class BackupManager(private val db: SardenaDatabase, private val fileManager: De
         private const val IV_LEN = 12
         private const val ITERATIONS = 100_000
         private const val MAX_BACKUP_ATTACHMENT_BYTES = 64L * 1024L * 1024L
+        private const val MAX_BACKUP_ARCHIVE_BYTES = 128L * 1024L * 1024L
     }
 
-    suspend fun createEncryptedBackupBytes(password: String): Pair<ByteArray, BackupMetadataEntity> {
+    suspend fun createEncryptedBackupBytes(password: String): Pair<ByteArray, BackupMetadataEntity> = db.withTransaction {
+        // Keep every table read and the resulting backup metadata insert in one Room
+        // snapshot so a concurrent write cannot produce a cross-version archive.
         require(password.length >= 6) { "Backup password must be at least 6 characters." }
         val company = db.companyDao().getPrimaryCompany() ?: error("No company initialized.")
         val depts = db.departmentDao().getAll()
@@ -308,7 +311,7 @@ class BackupManager(private val db: SardenaDatabase, private val fileManager: De
                         if (dl.format == "ATTACHMENT") {
                             val manager = fileManager ?: error("Attachment-aware backup requires the private file manager.")
                             val mime = dl.validationNotes.substringAfter("MIME:", "application/octet-stream").substringBefore(";")
-                            val attachmentBytes = manager.readStoredBytes(dl)
+                            val attachmentBytes = manager.readStoredBytesForBackup(dl.id, company.id)
                             attachmentBytesTotal += attachmentBytes.size
                             require(attachmentBytesTotal <= MAX_BACKUP_ATTACHMENT_BYTES) {
                                 "Attachments in one backup are limited to 64 MB total."
@@ -667,10 +670,13 @@ class BackupManager(private val db: SardenaDatabase, private val fileManager: De
             checksumSha256 = sha
         )
         db.governanceDao().insertBackupMeta(meta)
-        return out to meta
+        out to meta
     }
 
     fun inspectAndDecrypt(archiveBytes: ByteArray, password: String): RestoreResult {
+        if (archiveBytes.size.toLong() > MAX_BACKUP_ARCHIVE_BYTES) {
+            return RestoreResult.Error("Backup archive exceeds the 128 MB safety limit.")
+        }
         if (archiveBytes.size < MAGIC.size + SALT_LEN + IV_LEN + 16) {
             return RestoreResult.Error("Backup archive is corrupted or truncated.")
         }
@@ -686,12 +692,23 @@ class BackupManager(private val db: SardenaDatabase, private val fileManager: De
             val plain = cipher.doFinal(ct)
             val json = JSONObject(String(plain, Charsets.UTF_8))
             var inspectedAttachmentBytes = 0L
+            var inspectedAttachmentBase64Chars = 0L
             json.optJSONArray("deliverables")?.let { attachments ->
                 for (index in 0 until attachments.length()) {
                     val item = attachments.getJSONObject(index)
                     if (item.optString("format") == "ATTACHMENT") {
                         val manager = fileManager ?: error("Attachment-aware backup inspection requires the private file manager.")
-                        val bytes = Base64.decode(item.getString("attachmentBytesBase64"), Base64.DEFAULT)
+                        val encoded = item.getString("attachmentBytesBase64")
+                        val maxEncodedAttachmentChars = ((managerMaxAttachmentBytes() + 2L) / 3L) * 4L
+                        require(encoded.length.toLong() <= maxEncodedAttachmentChars) {
+                            "An attachment exceeds the 20 MB encoded-size limit."
+                        }
+                        inspectedAttachmentBase64Chars += encoded.length
+                        val maxTotalEncodedChars = ((MAX_BACKUP_ATTACHMENT_BYTES + 2L) / 3L) * 4L
+                        require(inspectedAttachmentBase64Chars <= maxTotalEncodedChars) {
+                            "Backup attachment data exceeds the encoded-size safety limit."
+                        }
+                        val bytes = Base64.decode(encoded, Base64.DEFAULT)
                         inspectedAttachmentBytes += bytes.size
                         require(inspectedAttachmentBytes <= MAX_BACKUP_ATTACHMENT_BYTES) {
                             "Backup attachments exceed the 64 MB total limit."
@@ -732,7 +749,10 @@ class BackupManager(private val db: SardenaDatabase, private val fileManager: De
         }
     }
 
-    suspend fun applyRestore(preview: BackupPreview, actorName: String) = db.withTransaction {
+    suspend fun applyRestore(preview: BackupPreview, actorName: String) {
+        val restoredAttachmentPaths = mutableListOf<String>()
+        try {
+            db.withTransaction {
         val json = preview.rawJson
         val cObj = json.getJSONObject("company")
         val companyId = cObj.getString("id")
@@ -1102,7 +1122,15 @@ class BackupManager(private val db: SardenaDatabase, private val fileManager: De
                 val format = o.optString("format", "MD")
                 if (format == "ATTACHMENT") {
                     val manager = fileManager ?: error("Attachment restore requires the private file manager.")
-                    val attachmentBytes = Base64.decode(o.getString("attachmentBytesBase64"), Base64.DEFAULT)
+                    val encodedAttachment = o.getString("attachmentBytesBase64")
+                    val maxEncodedAttachmentChars = ((managerMaxAttachmentBytes() + 2L) / 3L) * 4L
+                    require(encodedAttachment.length.toLong() <= maxEncodedAttachmentChars) {
+                        "An attachment exceeds the 20 MB encoded-size limit."
+                    }
+                    val attachmentBytes = Base64.decode(encodedAttachment, Base64.DEFAULT)
+                    require(attachmentBytes.size.toLong() <= managerMaxAttachmentBytes()) {
+                        "An attachment exceeds the 20 MB decoded-size limit."
+                    }
                     restoredAttachmentBytesTotal += attachmentBytes.size
                     require(restoredAttachmentBytesTotal <= MAX_BACKUP_ATTACHMENT_BYTES) {
                         "Restored attachments exceed the 64 MB backup limit."
@@ -1117,7 +1145,7 @@ class BackupManager(private val db: SardenaDatabase, private val fileManager: De
                         companyId = o.optString("companyId", companyId),
                         createdAt = o.optLong("createdAt", System.currentTimeMillis()),
                         expectedSha256 = o.optString("sha256")
-                    )
+                    ).also { restoredAttachmentPaths += it.filePath }
                 } else DeliverableEntity(
                     id = o.getString("id"),
                     companyId = o.optString("companyId", companyId),
@@ -1598,7 +1626,24 @@ class BackupManager(private val db: SardenaDatabase, private val fileManager: De
                 severity = "WARN"
             )
         )
+            }
+        } catch (failure: Throwable) {
+            // Room rolls back metadata; remove files written before the transaction failed.
+            // Preserve cleanup failures as suppressed exceptions instead of silently hiding
+            // an orphaned private file when filesystem deletion itself fails.
+            restoredAttachmentPaths.asReversed().forEach { path ->
+                try {
+                    fileManager?.deleteRestoredFile(path)
+                } catch (cleanupFailure: Throwable) {
+                    failure.addSuppressed(cleanupFailure)
+                }
+            }
+            throw failure
+        }
     }
+
+    private fun managerMaxAttachmentBytes(): Long =
+        com.example.data.files.DeliverableFileManager.MAX_ATTACHMENT_BYTES.toLong()
 
     private fun deriveKey(password: String, salt: ByteArray): SecretKeySpec {
         val spec = PBEKeySpec(password.toCharArray(), salt, ITERATIONS, 256)

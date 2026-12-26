@@ -123,7 +123,7 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         viewModelScope.launch {
-            orchestrator.officeEvents.collect { evt ->
+            ownerScoped(orchestrator.officeEvents).collect { evt ->
                 _officeEvents.update { (listOf(evt) + it).take(40) }
             }
         }
@@ -140,13 +140,43 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
         refreshConnectors()
     }
 
+    private fun <T> ownerScoped(source: Flow<T>): Flow<T> =
+        _authGate.flatMapLatest { gate ->
+            if (gate is AuthGateState.Unlocked) source else emptyFlow()
+        }
+
+    private fun clearOwnerScopedUiState() {
+        _officeEvents.value = emptyList()
+        _uiState.update {
+            it.copy(
+                company = null, departments = emptyList(), employees = emptyList(),
+                projects = emptyList(), tasks = emptyList(), taskDependencies = emptyList(),
+                recentExecutions = emptyList(), conversations = emptyList(), recentMessages = emptyList(),
+                meetings = emptyList(), deliverables = emptyList(), companyMemory = emptyList(),
+                departmentMemory = emptyList(), employeeMemory = emptyList(), providers = emptyList(),
+                models = emptyList(), approvals = emptyList(), auditLogs = emptyList(),
+                notifications = emptyList(), automations = emptyList(), budgets = emptyList(),
+                backups = emptyList(), officeConfig = null, activeJobCount = 0,
+                ceoPlans = emptyList(), ceoPlanSteps = emptyList(), deliverableVersions = emptyList(),
+                performanceRecords = emptyList(), officeSnapshot = null, teams = emptyList(),
+                discussions = emptyList(), collaborationLimits = null, departmentModelPolicies = emptyList(),
+                workflows = emptyList(), workflowSteps = emptyList(), toolExecutions = emptyList(),
+                approvalPolicies = emptyList(), workflowTemplates = emptyList(),
+                deliverableReviews = emptyList(), learningRecords = emptyList(),
+                operationalSummary = null, operationsMetrics = null, credentialHealth = emptyList(),
+                engineBanner = "Ready • Local-first engine active", effectiveConcurrencyLimit = 2,
+                connectorDescriptors = emptyList(),
+                emailConnectorConfig = SecurityPreferences.EmailConnectorConfig()
+            )
+        }
+    }
     private fun observeOfficeSnapshot() {
         viewModelScope.launch {
-            _uiState
+            ownerScoped(_uiState
                 .map {
                     listOf(it.company, it.departments, it.employees, it.tasks, it.meetings, it.deliverables, it.officeConfig, it.conversations, it.recentMessages)
                 }
-                .distinctUntilChanged()
+                .distinctUntilChanged())
                 .collect {
                     val s = _uiState.value
                     if (s.company == null && s.employees.isEmpty()) return@collect
@@ -176,76 +206,85 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun collectCoreFlows() {
-        viewModelScope.launch { _authGate.collect { v -> _uiState.update { it.copy(authGate = v) } } }
+        viewModelScope.launch {
+            _authGate.collect { gate ->
+                _uiState.update { it.copy(authGate = gate) }
+                if (gate !is AuthGateState.Unlocked) clearOwnerScopedUiState()
+            }
+        }
         viewModelScope.launch { prefs.isDarkTheme.collect { v -> _uiState.update { it.copy(isDarkTheme = v) } } }
         viewModelScope.launch { _snackbar.collect { v -> _uiState.update { it.copy(snackbarMessage = v) } } }
         viewModelScope.launch { _restorePreview.collect { v -> _uiState.update { it.copy(pendingRestorePreview = v) } } }
-        viewModelScope.launch { db.companyDao().observePrimaryCompany().collect { v -> _uiState.update { it.copy(company = v) } } }
-        viewModelScope.launch { db.departmentDao().observeAll().collect { v -> _uiState.update { it.copy(departments = v) } } }
-        viewModelScope.launch { db.employeeDao().observeActive().collect { v -> _uiState.update { it.copy(employees = v) } } }
-        viewModelScope.launch { db.projectDao().observeAll().collect { v -> _uiState.update { it.copy(projects = v) } } }
-        viewModelScope.launch { db.taskDao().observeAll().collect { v -> _uiState.update { it.copy(tasks = v) } } }
-        viewModelScope.launch { db.taskDao().observeAllDependencies().collect { v -> _uiState.update { it.copy(taskDependencies = v) } } }
-        viewModelScope.launch { db.taskDao().observeRecentExecutions().collect { v -> _uiState.update { it.copy(recentExecutions = v) } } }
+        viewModelScope.launch { ownerScoped(db.companyDao().observePrimaryCompany()).collect { v -> _uiState.update { it.copy(company = v) } } }
+        viewModelScope.launch { ownerScoped(db.departmentDao().observeAll()).collect { v -> _uiState.update { it.copy(departments = v) } } }
+        viewModelScope.launch { ownerScoped(db.employeeDao().observeActive()).collect { v -> _uiState.update { it.copy(employees = v) } } }
+        viewModelScope.launch { ownerScoped(db.projectDao().observeAll()).collect { v -> _uiState.update { it.copy(projects = v) } } }
+        viewModelScope.launch { ownerScoped(db.taskDao().observeAll()).collect { v -> _uiState.update { it.copy(tasks = v) } } }
+        viewModelScope.launch { ownerScoped(db.taskDao().observeAllDependencies()).collect { v -> _uiState.update { it.copy(taskDependencies = v) } } }
+        viewModelScope.launch { ownerScoped(db.taskDao().observeRecentExecutions()).collect { v -> _uiState.update { it.copy(recentExecutions = v) } } }
     }
 
     private fun collectOperationsFlows() {
-        viewModelScope.launch { db.communicationDao().observeConversations().collect { v -> _uiState.update { it.copy(conversations = v) } } }
-        viewModelScope.launch { db.communicationDao().observeRecentMessages().collect { v -> _uiState.update { it.copy(recentMessages = v) } } }
-        viewModelScope.launch { db.communicationDao().observeMeetings().collect { v -> _uiState.update { it.copy(meetings = v) } } }
-        viewModelScope.launch { db.knowledgeDao().observeDeliverables().collect { v -> _uiState.update { it.copy(deliverables = v) } } }
-        viewModelScope.launch { db.knowledgeDao().observeCompanyMemory().collect { v -> _uiState.update { it.copy(companyMemory = v) } } }
-        viewModelScope.launch { db.knowledgeDao().observeDepartmentMemory().collect { v -> _uiState.update { it.copy(departmentMemory = v) } } }
-        viewModelScope.launch { db.knowledgeDao().observeEmployeeMemory().collect { v -> _uiState.update { it.copy(employeeMemory = v) } } }
-        viewModelScope.launch { orchestrator.activeJobCount.collect { v -> _uiState.update { it.copy(activeJobCount = v) } } }
-        viewModelScope.launch { orchestrator.lastStatusBanner.collect { v -> _uiState.update { it.copy(engineBanner = v) } } }
+        viewModelScope.launch { ownerScoped(db.communicationDao().observeConversations()).collect { v -> _uiState.update { it.copy(conversations = v) } } }
+        viewModelScope.launch { ownerScoped(db.communicationDao().observeRecentMessages()).collect { v -> _uiState.update { it.copy(recentMessages = v) } } }
+        viewModelScope.launch { ownerScoped(db.communicationDao().observeMeetings()).collect { v -> _uiState.update { it.copy(meetings = v) } } }
+        viewModelScope.launch { ownerScoped(db.knowledgeDao().observeDeliverables()).collect { v -> _uiState.update { it.copy(deliverables = v) } } }
+        viewModelScope.launch { ownerScoped(db.knowledgeDao().observeCompanyMemory()).collect { v -> _uiState.update { it.copy(companyMemory = v) } } }
+        viewModelScope.launch { ownerScoped(db.knowledgeDao().observeDepartmentMemory()).collect { v -> _uiState.update { it.copy(departmentMemory = v) } } }
+        viewModelScope.launch { ownerScoped(db.knowledgeDao().observeEmployeeMemory()).collect { v -> _uiState.update { it.copy(employeeMemory = v) } } }
+        viewModelScope.launch { ownerScoped(orchestrator.activeJobCount).collect { v -> _uiState.update { it.copy(activeJobCount = v) } } }
+        viewModelScope.launch { ownerScoped(orchestrator.lastStatusBanner).collect { v -> _uiState.update { it.copy(engineBanner = v) } } }
     }
 
     private fun collectGovernanceFlows() {
-        viewModelScope.launch { db.aiRegistryDao().observeProviders().collect { v -> _uiState.update { it.copy(providers = v) } } }
-        viewModelScope.launch { db.aiRegistryDao().observeModels().collect { v -> _uiState.update { it.copy(models = v) } } }
-        viewModelScope.launch { db.governanceDao().observeApprovals().collect { v -> _uiState.update { it.copy(approvals = v) } } }
-        viewModelScope.launch { db.governanceDao().observeAuditLogs().collect { v -> _uiState.update { it.copy(auditLogs = v) } } }
-        viewModelScope.launch { db.governanceDao().observeNotifications().collect { v -> _uiState.update { it.copy(notifications = v) } } }
-        viewModelScope.launch { db.governanceDao().observeAutomations().collect { v -> _uiState.update { it.copy(automations = v) } } }
-        viewModelScope.launch { db.governanceDao().observeBudgets().collect { v -> _uiState.update { it.copy(budgets = v) } } }
-        viewModelScope.launch { db.governanceDao().observeOfficeConfig().collect { v -> _uiState.update { it.copy(officeConfig = v) } } }
-        viewModelScope.launch { db.governanceDao().observeBackups().collect { v -> _uiState.update { it.copy(backups = v) } } }
-        viewModelScope.launch { db.ceoDao().observePlans().collect { v -> _uiState.update { it.copy(ceoPlans = v) } } }
-        viewModelScope.launch { db.ceoDao().observeAllSteps().collect { v -> _uiState.update { it.copy(ceoPlanSteps = v) } } }
-        viewModelScope.launch { db.ceoDao().observeAllVersions().collect { v -> _uiState.update { it.copy(deliverableVersions = v) } } }
-        viewModelScope.launch { db.ceoDao().observePerformanceRecords().collect { v -> _uiState.update { it.copy(performanceRecords = v) } } }
-        viewModelScope.launch { db.m9Dao().observeTeams().collect { v -> _uiState.update { it.copy(teams = v) } } }
-        viewModelScope.launch { db.m9Dao().observeDiscussions().collect { v -> _uiState.update { it.copy(discussions = v) } } }
-        viewModelScope.launch { db.m9Dao().observeDepartmentModelPolicies().collect { v -> _uiState.update { it.copy(departmentModelPolicies = v) } } }
+        viewModelScope.launch { ownerScoped(db.aiRegistryDao().observeProviders()).collect { v -> _uiState.update { it.copy(providers = v) } } }
+        viewModelScope.launch { ownerScoped(db.aiRegistryDao().observeModels()).collect { v -> _uiState.update { it.copy(models = v) } } }
+        viewModelScope.launch { ownerScoped(db.governanceDao().observeApprovals()).collect { v -> _uiState.update { it.copy(approvals = v) } } }
+        viewModelScope.launch { ownerScoped(db.governanceDao().observeAuditLogs()).collect { v -> _uiState.update { it.copy(auditLogs = v) } } }
+        viewModelScope.launch { ownerScoped(db.governanceDao().observeNotifications()).collect { v -> _uiState.update { it.copy(notifications = v) } } }
+        viewModelScope.launch { ownerScoped(db.governanceDao().observeAutomations()).collect { v -> _uiState.update { it.copy(automations = v) } } }
+        viewModelScope.launch { ownerScoped(db.governanceDao().observeBudgets()).collect { v -> _uiState.update { it.copy(budgets = v) } } }
+        viewModelScope.launch { ownerScoped(db.governanceDao().observeOfficeConfig()).collect { v -> _uiState.update { it.copy(officeConfig = v) } } }
+        viewModelScope.launch { ownerScoped(db.governanceDao().observeBackups()).collect { v -> _uiState.update { it.copy(backups = v) } } }
+        viewModelScope.launch { ownerScoped(db.ceoDao().observePlans()).collect { v -> _uiState.update { it.copy(ceoPlans = v) } } }
+        viewModelScope.launch { ownerScoped(db.ceoDao().observeAllSteps()).collect { v -> _uiState.update { it.copy(ceoPlanSteps = v) } } }
+        viewModelScope.launch { ownerScoped(db.ceoDao().observeAllVersions()).collect { v -> _uiState.update { it.copy(deliverableVersions = v) } } }
+        viewModelScope.launch { ownerScoped(db.ceoDao().observePerformanceRecords()).collect { v -> _uiState.update { it.copy(performanceRecords = v) } } }
+        viewModelScope.launch { ownerScoped(db.m9Dao().observeTeams()).collect { v -> _uiState.update { it.copy(teams = v) } } }
+        viewModelScope.launch { ownerScoped(db.m9Dao().observeDiscussions()).collect { v -> _uiState.update { it.copy(discussions = v) } } }
+        viewModelScope.launch { ownerScoped(db.m9Dao().observeDepartmentModelPolicies()).collect { v -> _uiState.update { it.copy(departmentModelPolicies = v) } } }
         viewModelScope.launch {
-            val cid = db.companyDao().getPrimaryCompany()?.id ?: CompanySeeder.DEFAULT_COMPANY_ID
-            db.m9Dao().observeCollaborationLimits(cid).collect { v -> _uiState.update { it.copy(collaborationLimits = v) } }
+            ownerScoped(flow {
+                val cid = db.companyDao().getPrimaryCompany()?.id ?: CompanySeeder.DEFAULT_COMPANY_ID
+                emitAll(db.m9Dao().observeCollaborationLimits(cid))
+            }).collect { v -> _uiState.update { it.copy(collaborationLimits = v) } }
         }
-        viewModelScope.launch { db.m10Dao().observeWorkflows().collect { v -> _uiState.update { it.copy(workflows = v) } } }
-        viewModelScope.launch { db.m10Dao().observeAllSteps().collect { v -> _uiState.update { it.copy(workflowSteps = v) } } }
-        viewModelScope.launch { db.m10Dao().observeToolExecutions().collect { v -> _uiState.update { it.copy(toolExecutions = v) } } }
-        viewModelScope.launch { db.m10Dao().observeApprovalPolicies().collect { v -> _uiState.update { it.copy(approvalPolicies = v) } } }
-        viewModelScope.launch { db.m10Dao().observeTemplates().collect { v -> _uiState.update { it.copy(workflowTemplates = v) } } }
-        viewModelScope.launch { db.m10Dao().observeDeliverableReviews().collect { v -> _uiState.update { it.copy(deliverableReviews = v) } } }
-        viewModelScope.launch { db.m10Dao().observeLearningRecords().collect { v -> _uiState.update { it.copy(learningRecords = v) } } }
+        viewModelScope.launch { ownerScoped(db.m10Dao().observeWorkflows()).collect { v -> _uiState.update { it.copy(workflows = v) } } }
+        viewModelScope.launch { ownerScoped(db.m10Dao().observeAllSteps()).collect { v -> _uiState.update { it.copy(workflowSteps = v) } } }
+        viewModelScope.launch { ownerScoped(db.m10Dao().observeToolExecutions()).collect { v -> _uiState.update { it.copy(toolExecutions = v) } } }
+        viewModelScope.launch { ownerScoped(db.m10Dao().observeApprovalPolicies()).collect { v -> _uiState.update { it.copy(approvalPolicies = v) } } }
+        viewModelScope.launch { ownerScoped(db.m10Dao().observeTemplates()).collect { v -> _uiState.update { it.copy(workflowTemplates = v) } } }
+        viewModelScope.launch { ownerScoped(db.m10Dao().observeDeliverableReviews()).collect { v -> _uiState.update { it.copy(deliverableReviews = v) } } }
+        viewModelScope.launch { ownerScoped(db.m10Dao().observeLearningRecords()).collect { v -> _uiState.update { it.copy(learningRecords = v) } } }
         viewModelScope.launch {
-            _uiState.update { it.copy(effectiveConcurrencyLimit = orchestrator.effectiveConcurrencyLimit()) }
+            ownerScoped(flow { emit(orchestrator.effectiveConcurrencyLimit()) }).collect { limit ->
+                _uiState.update { it.copy(effectiveConcurrencyLimit = limit) }
+            }
         }
     }
 
     fun observeMessages(conversationId: String): Flow<List<MessageEntity>> =
-        db.communicationDao().observeMessages(conversationId)
+        ownerScoped(db.communicationDao().observeMessages(conversationId))
 
-    fun searchMessages(query: String): Flow<List<MessageEntity>> = flow {
+    fun searchMessages(query: String): Flow<List<MessageEntity>> = ownerScoped(flow {
         emit(if (query.isBlank()) emptyList() else db.communicationDao().searchMessages(query.trim()))
-    }
+    })
 
     fun observeConversationUnreadCount(conversationId: String): Flow<Int> =
-        db.communicationDao().observeConversationUnreadCount(conversationId, CompanySeeder.OWNER_ID)
+        ownerScoped(db.communicationDao().observeConversationUnreadCount(conversationId, CompanySeeder.OWNER_ID))
 
     fun observeExecutions(taskId: String): Flow<List<TaskExecutionEntity>> =
-        db.taskDao().observeExecutionsForTask(taskId)
+        ownerScoped(db.taskDao().observeExecutionsForTask(taskId))
 
     fun clearSnackbar() { _snackbar.value = null }
 
@@ -888,7 +927,13 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
     fun attachFileToConversation(conversation: ConversationEntity, uri: Uri) {
         viewModelScope.launch {
             runCatching {
-                val attachment = fileManager.importConversationAttachment(uri, CompanySeeder.OWNER_ID, conversation.id)
+                val companyId = _uiState.value.company?.id ?: CompanySeeder.DEFAULT_COMPANY_ID
+                val attachment = fileManager.importConversationAttachment(
+                    uri = uri,
+                    conversationId = conversation.id,
+                    actorId = CompanySeeder.OWNER_ID,
+                    companyId = companyId
+                )
                 db.knowledgeDao().upsertDeliverable(attachment)
                 communicationManager.sendOwnerMessage(
                     conversation.id,
@@ -907,8 +952,8 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
                 val attachment = db.knowledgeDao().getDeliverable(deliverableId)
                     ?: throw IllegalArgumentException("Attachment not found.")
                 require(attachment.format == "ATTACHMENT") { "This message does not contain an attachment." }
-                fileManager.readStoredBytes(attachment)
-                val uri = fileManager.getShareUri(attachment)
+                val companyId = _uiState.value.company?.id ?: CompanySeeder.DEFAULT_COMPANY_ID
+                val uri = fileManager.getShareUri(deliverableId, CompanySeeder.OWNER_ID, companyId)
                 val mime = attachment.validationNotes.substringAfter("MIME:", "application/octet-stream").substringBefore(";")
                 val intent = Intent(Intent.ACTION_VIEW).apply {
                     setDataAndType(uri, mime)
@@ -1043,7 +1088,7 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
                     fileManager.writeTextDeliverable(title, "CSV", csv, CompanySeeder.OWNER_ID, "dept-fin", null, null, "Departments CSV export.")
                 }
                 else -> fileManager.writeTextDeliverable(title, format.uppercase(), content, CompanySeeder.OWNER_ID, "dept-exec", null, null, content.take(160))
-            }
+            }.copy(companyId = _uiState.value.company?.id ?: CompanySeeder.DEFAULT_COMPANY_ID)
             db.knowledgeDao().upsertDeliverable(entity)
             audit("DELIVERABLE_GENERATED", "DELIVERABLE", entity.id, "Generated ${entity.format}: ${entity.fileName}.")
             _snackbar.value = "Saved ${entity.fileName}."
@@ -1428,26 +1473,30 @@ class SardenaViewModel(application: Application) : AndroidViewModel(application)
 
     fun refreshCredentialHealth() {
         viewModelScope.launch {
-            val providers = runCatching { db.aiRegistryDao().getProviders() }.getOrDefault(emptyList())
-            val aliases = providers
-                .filter { it.requiresApiKey && it.secretKeyAlias.isNotBlank() }
-                .map { it.secretKeyAlias to "${it.name} API Key" } +
-                listOf(SecurityPreferences.EMAIL_API_KEY_ALIAS to "Outbound Email API Key")
-            val entries = runCatching { prefs.diagnoseCredentialHealth(aliases) }.getOrDefault(emptyList())
-            _uiState.update { it.copy(credentialHealth = entries) }
+            ownerScoped(flow {
+                val providers = runCatching { db.aiRegistryDao().getProviders() }.getOrDefault(emptyList())
+                val aliases = providers
+                    .filter { it.requiresApiKey && it.secretKeyAlias.isNotBlank() }
+                    .map { it.secretKeyAlias to "${it.name} API Key" } +
+                    listOf(SecurityPreferences.EMAIL_API_KEY_ALIAS to "Outbound Email API Key")
+                emit(runCatching { prefs.diagnoseCredentialHealth(aliases) }.getOrDefault(emptyList()))
+            }).collect { entries -> _uiState.update { it.copy(credentialHealth = entries) } }
         }
     }
 
     fun refreshConnectors() {
         viewModelScope.launch {
-            val descriptors = runCatching { orchestrator.externalConnectorRegistry.healthCheckAll() }
-                .getOrDefault(orchestrator.externalConnectorRegistry.listDescriptors())
-            val emailCfg = runCatching { prefs.readEmailConnectorConfig() }
-                .getOrDefault(SecurityPreferences.EmailConnectorConfig())
-            _uiState.update { it.copy(connectorDescriptors = descriptors, emailConnectorConfig = emailCfg) }
+            ownerScoped(flow {
+                val descriptors = runCatching { orchestrator.externalConnectorRegistry.healthCheckAll() }
+                    .getOrDefault(orchestrator.externalConnectorRegistry.listDescriptors())
+                val emailCfg = runCatching { prefs.readEmailConnectorConfig() }
+                    .getOrDefault(SecurityPreferences.EmailConnectorConfig())
+                emit(descriptors to emailCfg)
+            }).collect { (descriptors, emailCfg) ->
+                _uiState.update { it.copy(connectorDescriptors = descriptors, emailConnectorConfig = emailCfg) }
+            }
         }
     }
-
     fun saveEmailConnectorConfig(endpointUrl: String, fromAddress: String, apiKey: String, enabled: Boolean) {
         viewModelScope.launch {
             val cleanUrl = endpointUrl.trim()

@@ -223,11 +223,24 @@ class AgentCommunicationEngine(
         if (perm is CapabilityCheckResult.Denied) {
             throw SecurityException(perm.reason)
         }
+        require(recipientId == "ALL" || recipientId in activeIds) {
+            "Message recipient must be ALL or an active member of this conversation."
+        }
+        if (relatedDeliverableId != null) {
+            val deliverable = db.knowledgeDao().getDeliverable(relatedDeliverableId)
+                ?: throw IllegalArgumentException("Attachment deliverable not found.")
+            require(deliverable.companyId == conversation.companyId) {
+                "Attachment belongs to another company."
+            }
+        }
 
         if (replyToMessageId != null) {
             val parent = db.communicationDao().getMessage(replyToMessageId)
                 ?: throw IllegalArgumentException("Reply target not found.")
             require(parent.conversationId == conversationId) { "Reply target belongs to another conversation." }
+            require(parent.recipientId == "ALL" || parent.recipientId == sender.id || parent.senderId == sender.id) {
+                "Cannot reply to a message addressed to another participant."
+            }
         }
 
         val (sanitizedBody, injectionSignals) = ScopedContextBuilder.sanitizeUntrustedData(body, maxChars = 4_000)
@@ -434,14 +447,32 @@ class AgentCommunicationEngine(
         conversationId: String,
         requesterId: String
     ): List<MessageEntity> {
+        val conversation = db.communicationDao().getConversation(conversationId)
+            ?: throw IllegalArgumentException("Conversation not found: $conversationId")
+        val company = db.companyDao().getPrimaryCompany()
+            ?: throw SecurityException("Company context is unavailable.")
+        if (conversation.companyId != company.id) {
+            throw SecurityException("Access denied: conversation belongs to another company.")
+        }
+        val allMessages = db.communicationDao().getAllMessages()
+            .filter { it.conversationId == conversationId && it.deletedAt == null }
         if (requesterId == CompanySeeder.OWNER_ID) {
-            return db.communicationDao().getAllMessages().filter { it.conversationId == conversationId && it.deletedAt == null }
+            return allMessages
+        }
+        val requester = db.employeeDao().getById(requesterId)
+        if (requester == null || requester.companyId != conversation.companyId ||
+            requester.status.uppercase() in setOf("SUSPENDED", "ARCHIVED")
+        ) {
+            throw SecurityException("Access denied: requester is not an active employee of this company.")
         }
         val member = db.communicationDao().getMember(conversationId, requesterId)
         if (member?.membershipStatus != "ACTIVE") {
             throw SecurityException("Access denied: $requesterId is not an active member of $conversationId.")
         }
-        return db.communicationDao().getAllMessages().filter { it.conversationId == conversationId && it.deletedAt == null }
+        // A conversation member must not see messages explicitly addressed to another participant.
+        return allMessages.filter {
+            it.recipientId == "ALL" || it.recipientId == requesterId || it.senderId == requesterId
+        }
     }
 
     private suspend fun requireActiveEmployee(employeeId: String): EmployeeEntity {

@@ -533,7 +533,7 @@ data class ApprovalEntity(
     val expiresAt: Long? = null,
     val revokedAt: Long? = null,
     val executedAt: Long? = null,
-    val executionStatus: String = "NONE" // NONE, APPROVED_PENDING_EXECUTION, EXECUTED, DRAFT_ONLY, INVALIDATED
+    val executionStatus: String = "NONE" // NONE, APPROVED_PENDING_EXECUTION, EXECUTING, EXECUTED, DRAFT_ONLY, INVALIDATED
 )
 
 @Entity(

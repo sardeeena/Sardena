@@ -1,5 +1,6 @@
 package com.example.engine.operations
 
+import androidx.room.withTransaction
 import com.example.data.db.*
 import com.example.data.files.DeliverableFileManager
 import com.example.engine.ai.ModelRouter
@@ -198,6 +199,7 @@ class ToolRegistryAndExecutor(
         }
 
         // 4. ApprovalPolicyEngine check (with cryptographic binding check if approvalId provided)
+        var claimedApprovalVersion: Int? = null
         val eval = approvalPolicyEngine.evaluateAction(
             companyId = ctx.companyId,
             actor = ctx.agent,
@@ -243,15 +245,59 @@ class ToolRegistryAndExecutor(
                         now
                     )
                 }
-                val verification = approvalPolicyEngine.verifyExecutionBinding(
-                    approvalId = ctx.approvalId,
-                    expectedActionType = toolId.uppercase().replace('.', '_'),
-                    currentPayloadJson = if (rawParamsJson.isBlank()) "{}" else rawParamsJson,
-                    expectedVersion = ctx.approvalVersion,
-                    expectedTaskId = ctx.taskId.orEmpty(),
-                    expectedCompanyId = ctx.companyId,
-                    nowMs = now
-                )
+                val verification = db.withTransaction {
+                    val checked = approvalPolicyEngine.verifyExecutionBinding(
+                        approvalId = ctx.approvalId,
+                        expectedActionType = toolId.uppercase().replace('.', '_'),
+                        currentPayloadJson = if (rawParamsJson.isBlank()) "{}" else rawParamsJson,
+                        expectedVersion = ctx.approvalVersion,
+                        expectedTaskId = ctx.taskId.orEmpty(),
+                        expectedCompanyId = ctx.companyId,
+                        nowMs = now
+                    )
+                    val configuredEmailCanExecute = checked is ApprovalVerificationResult.Valid &&
+                        checked.isDraftOnly &&
+                        toolId == "external.email" &&
+                        runCatching {
+                            connectorRegistry.get(ExternalConnectorRegistry.ID_EMAIL)
+                                ?.healthCheck()
+                                ?.authState == ConnectorAuthState.UNVERIFIED
+                        }.getOrDefault(false)
+                    if (
+                        checked is ApprovalVerificationResult.Valid &&
+                        (!checked.isDraftOnly || configuredEmailCanExecute)
+                    ) {
+                        val claimed = db.governanceDao().claimApprovalForExecution(
+                            id = ctx.approvalId,
+                            expectedVersion = ctx.approvalVersion,
+                            now = now
+                        )
+                        if (claimed != 1) {
+                            ApprovalVerificationResult.Invalid(
+                                "Approval could not be claimed atomically; it may already be executing, executed, revoked, or expired."
+                            )
+                        } else {
+                            claimedApprovalVersion = ctx.approvalVersion
+                            db.governanceDao().insertAuditLog(
+                                AuditLogEntity(
+                                    id = UUID.randomUUID().toString(),
+                                    companyId = ctx.companyId,
+                                    actorId = ctx.agent.id,
+                                    actorName = ctx.agent.name,
+                                    action = "APPROVAL_EXECUTION_CLAIMED",
+                                    targetType = "APPROVAL",
+                                    targetId = ctx.approvalId,
+                                    details = "Approval atomically claimed for tool '$toolId' (version ${ctx.approvalVersion}); a crash or ambiguous result requires reconciliation before retry.",
+                                    severity = "WARN",
+                                    timestamp = now
+                                )
+                            )
+                            checked
+                        }
+                    } else {
+                        checked
+                    }
+                }
                 if (verification is ApprovalVerificationResult.Invalid) {
                     return recordAndReturn(
                         ctx, toolId, def.riskLevel.name, def.executionMode,
@@ -289,8 +335,45 @@ class ToolRegistryAndExecutor(
             )
         }
 
-        if (result.status == ToolExecutionStatus.SUCCESS && !ctx.approvalId.isNullOrBlank()) {
-            approvalPolicyEngine.markApprovalExecuted(ctx.approvalId, now)
+        if (claimedApprovalVersion != null && result.status != ToolExecutionStatus.SUCCESS) {
+            db.governanceDao().insertAuditLog(
+                AuditLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    companyId = ctx.companyId,
+                    actorId = ctx.agent.id,
+                    actorName = ctx.agent.name,
+                    action = "APPROVAL_EXECUTION_REQUIRES_RECONCILIATION",
+                    targetType = "APPROVAL",
+                    targetId = ctx.approvalId.orEmpty(),
+                    details = "Tool '$toolId' returned ${result.status}; approval remains EXECUTING because provider-side effects may be ambiguous. ${result.errorMessage.take(240)}",
+                    severity = "CRITICAL",
+                    timestamp = System.currentTimeMillis()
+                )
+            )
+        }
+
+        if (result.status == ToolExecutionStatus.SUCCESS &&
+            !ctx.approvalId.isNullOrBlank() &&
+            claimedApprovalVersion != null
+        ) {
+            val finalized = approvalPolicyEngine.markApprovalExecuted(
+                approvalId = ctx.approvalId,
+                nowMs = System.currentTimeMillis(),
+                expectedVersion = claimedApprovalVersion!!
+            )
+            if (!finalized) {
+                return recordAndReturn(
+                    ctx, toolId, def.riskLevel.name, def.executionMode,
+                    sha256(rawParamsJson), redactAndBound(rawParamsJson),
+                    System.currentTimeMillis() - startMs,
+                    ToolExecutionResult(
+                        status = ToolExecutionStatus.FAILED,
+                        summary = "The handler reported success, but approval finalization failed. The approval remains claimed for manual reconciliation; do not retry automatically.",
+                        errorMessage = "APPROVAL_FINALIZATION_REQUIRES_RECONCILIATION"
+                    ),
+                    now
+                )
+            }
         }
 
         return recordAndReturn(
@@ -409,7 +492,7 @@ class ToolRegistryAndExecutor(
                 summary = summary,
                 executionOrigin = ExecutionOrigin.DETERMINISTIC_OFFLINE.name,
                 validationStatus = "PENDING"
-            )
+            ).copy(companyId = ctx.companyId)
             db.knowledgeDao().upsertDeliverable(deliverable)
             ToolExecutionResult(
                 status = ToolExecutionStatus.SUCCESS,
@@ -455,7 +538,7 @@ class ToolRegistryAndExecutor(
                 summary = params.optString("summary", "Workbook with ${rows.size} row(s)."),
                 executionOrigin = ExecutionOrigin.DETERMINISTIC_OFFLINE.name,
                 validationStatus = "PENDING"
-            )
+            ).copy(companyId = ctx.companyId)
             db.knowledgeDao().upsertDeliverable(deliverable)
             ToolExecutionResult(
                 status = ToolExecutionStatus.SUCCESS,
@@ -493,7 +576,7 @@ class ToolRegistryAndExecutor(
                 summary = params.optString("summary", "PDF report generated locally."),
                 executionOrigin = ExecutionOrigin.DETERMINISTIC_OFFLINE.name,
                 validationStatus = "PENDING"
-            )
+            ).copy(companyId = ctx.companyId)
             db.knowledgeDao().upsertDeliverable(deliverable)
             ToolExecutionResult(
                 status = ToolExecutionStatus.SUCCESS,
@@ -609,7 +692,7 @@ class ToolRegistryAndExecutor(
                 id = "external.email",
                 description = "Outbound email connector (Owner-approval gated; external SMTP/API connector unavailable in offline build).",
                 inputSchema = """{"to":"string","subject":"string","body":"string"}""",
-                outputSchema = """{"delivered":"boolean","reason":"string"}""",
+                outputSchema = """{"acceptedByRelay":"boolean","deliveryConfirmed":"boolean","reason":"string"}""",
                 actionCategory = ApprovalPolicyEngine.CAT_EXTERNAL_COMM,
                 requiredPermissions = setOf("EXTERNAL_EMAIL"),
                 riskLevel = RiskLevel.HIGH,
@@ -625,7 +708,8 @@ class ToolRegistryAndExecutor(
                     actorEmployeeId = ctx.agent.id,
                     actionName = "external.email",
                     approvalId = ctx.approvalId,
-                    isEmergencyStopped = paused
+                    isEmergencyStopped = paused,
+                    idempotencyKey = ctx.approvalId
                 )
             )
             mapConnectorResult(result)

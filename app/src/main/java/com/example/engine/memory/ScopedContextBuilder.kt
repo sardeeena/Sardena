@@ -4,6 +4,8 @@ import com.example.data.db.EmployeeEntity
 import com.example.data.db.SardenaDatabase
 import com.example.data.db.TaskStatus
 import com.example.engine.ai.ModelRouter
+import com.example.engine.orchestrator.CapabilityCheckResult
+import com.example.engine.orchestrator.CapabilityGuard
 
 /**
  * Result of scoped, sanitized context retrieval for an AI agent.
@@ -74,6 +76,17 @@ class ScopedContextBuilder(
         var totalChars = 0
         var injectionCount = 0
 
+        // Never build context for a stale, suspended, or foreign-company employee snapshot.
+        val persistedEmployee = db.employeeDao().getById(employee.id)
+        if (persistedEmployee == null ||
+            persistedEmployee.companyId != employee.companyId ||
+            persistedEmployee.status.uppercase() in setOf("SUSPENDED", "ARCHIVED")
+        ) {
+            return ScopedContext(emptyList(), 0, emptyList(), 0)
+        }
+        // Use the current database record for authorization; never trust stale caller-supplied grants.
+        val contextEmployee = persistedEmployee
+
         fun tryAppend(sourceTag: String, label: String, rawContent: String): Boolean {
             if (rawContent.isBlank() || totalChars >= maxTotalChars) return false
             val remaining = (maxTotalChars - totalChars).coerceAtMost(maxSnippetChars)
@@ -92,19 +105,16 @@ class ScopedContextBuilder(
             .filter { it.length >= 4 }
             .toSet()
 
-        val isExecutive = employee.seniority in setOf("C_LEVEL", "OWNER") ||
-            employee.knowledgeScope.equals("COMPANY", ignoreCase = true)
-
-        // 1. Company memory (strictly filtered by accessLevel)
+        // Seniority and explicit grants are authoritative; knowledgeScope is not an elevation grant.
+        // 1. Company memory is isolated by company and unknown access levels fail closed.
         val companyMem = db.knowledgeDao().getAllCompanyMemory()
-            .filter { !it.isArchived }
+            .filter { it.companyId == contextEmployee.companyId && !it.isArchived }
             .filter { mem ->
-                when (mem.accessLevel.uppercase()) {
-                    "OWNER_ONLY" -> employee.seniority == "OWNER"
-                    "EXECUTIVE" -> isExecutive
-                    "RESTRICTED" -> isExecutive || employee.permissionsCsv.contains("READ_RESTRICTED")
-                    else -> true // COMPANY / PUBLIC
-                }
+                CapabilityGuard.checkDepartmentAccess(
+                    actor = employee,
+                    targetDepartmentId = null,
+                    accessLevel = mem.accessLevel
+                ) is CapabilityCheckResult.Allowed
             }
             .sortedByDescending { mem ->
                 val hay = "${mem.title} ${mem.content}".lowercase()
@@ -114,41 +124,72 @@ class ScopedContextBuilder(
             tryAppend("COMPANY_MEM:${mem.category}", mem.title, mem.content)
         }
 
-        // 2. Department memory (strictly isolated to own department unless C-level/OWNER)
-        val deptMem = if (employee.seniority == "OWNER" || employee.seniority == "C_LEVEL") {
+        // 2. Department memory is company-bound and department-scoped.
+        val department = db.departmentDao().getById(contextEmployee.departmentId)
+        val canReadAllDepartments =
+            contextEmployee.seniority.equals("OWNER", true) || contextEmployee.seniority.equals("C_LEVEL", true)
+        val deptMem = if (canReadAllDepartments) {
             db.knowledgeDao().getAllDepartmentMemory()
+                .filter { it.companyId == contextEmployee.companyId }
+        } else if (department?.companyId == contextEmployee.companyId) {
+            db.knowledgeDao().getAllDepartmentMemory()
+                .filter { it.companyId == contextEmployee.companyId && it.departmentId == contextEmployee.departmentId }
         } else {
-            db.knowledgeDao().getDepartmentMemory(employee.departmentId)
+            emptyList()
         }
         deptMem.take(2).forEach { dm ->
             tryAppend("DEPT_MEM:${dm.departmentId}", dm.title, dm.content)
         }
 
-        // 3. Employee private memory (strictly isolated to this employeeId)
-        val empMem = db.knowledgeDao().getEmployeeMemory(employee.id)
+        // 3. Employee private memory is bound to both company and employee identity.
+        val empMem = db.knowledgeDao().getEmployeeMemory(contextEmployee.id)
+            .filter { it.companyId == contextEmployee.companyId && it.employeeId == contextEmployee.id }
         empMem.take(2).forEach { em ->
-            tryAppend("EMP_MEM:${employee.id}", em.keyTopic, em.content)
+            tryAppend("EMP_MEM:${contextEmployee.id}", em.keyTopic, em.content)
         }
 
-        // 4. Shared project context & prior completed task outcomes
+        // 4. Project context is available only to a same-company owner/member/assignee.
         if (!projectId.isNullOrBlank()) {
             val project = db.projectDao().getById(projectId)
-            if (project != null) {
-                tryAppend("PROJECT:${project.id}", project.title, "Objective: ${project.objective} | Status: ${project.status}")
-            }
-            val completedTasks = db.taskDao().getByProject(projectId)
-                .filter { it.status == TaskStatus.COMPLETED.name && it.resultSummary.isNotBlank() }
-                .take(3)
-            completedTasks.forEach { t ->
-                tryAppend("TASK_OUTCOME:${t.id}", t.title, "${t.resultSummary} [origin=${t.executionOrigin}]")
+            if (project != null && project.companyId == contextEmployee.companyId) {
+                val isProjectMember = db.projectDao().getMembers(projectId).any { it.employeeId == contextEmployee.id }
+                val hasAssignedTask = db.taskDao().getByProject(projectId).any {
+                    it.assigneeId == contextEmployee.id && it.companyId == contextEmployee.companyId
+                }
+                val canReadProject = project.ownerEmployeeId == contextEmployee.id || isProjectMember || hasAssignedTask
+                if (canReadProject) {
+                    tryAppend("PROJECT:${project.id}", project.title, "Objective: ${project.objective} | Status: ${project.status}")
+                    val completedTasks = db.taskDao().getByProject(projectId)
+                        .filter { it.companyId == contextEmployee.companyId && it.status == TaskStatus.COMPLETED.name && it.resultSummary.isNotBlank() }
+                        .take(3)
+                    completedTasks.forEach { task ->
+                        tryAppend("TASK_OUTCOME:${task.id}", task.title, "${task.resultSummary} [origin=${task.executionOrigin}]")
+                    }
+                }
             }
         }
 
-        // 5. Recent conversation history (bounded)
+        // 5. Conversation history requires same-company active membership.
         if (!conversationId.isNullOrBlank()) {
-            val recentMsgs = db.communicationDao().getRecentMessagesInConversation(conversationId, 4).reversed()
-            recentMsgs.forEach { m ->
-                tryAppend("MSG:${m.threadType}", m.senderName, m.body)
+            val conversation = db.communicationDao().getConversation(conversationId)
+            if (conversation != null && conversation.companyId == contextEmployee.companyId) {
+                val membership = db.communicationDao().getMember(conversationId, contextEmployee.id)
+                val legacyParticipant = conversation.participantIdsCsv
+                    .split(",").map { it.trim() }.any { it == contextEmployee.id }
+                val isActiveMember = when {
+                    membership != null -> membership.membershipStatus == "ACTIVE"
+                    else -> legacyParticipant
+                }
+                if (isActiveMember) {
+                    val recentMsgs = db.communicationDao()
+                        .getRecentMessagesInConversation(conversationId, 4)
+                        .asReversed()
+                        .filter { it.deletedAt == null }
+                        .filter { it.recipientId == "ALL" || it.recipientId == contextEmployee.id || it.senderId == contextEmployee.id }
+                    recentMsgs.forEach { message ->
+                        tryAppend("MSG:${message.threadType}", message.senderName, message.body)
+                    }
+                }
             }
         }
 

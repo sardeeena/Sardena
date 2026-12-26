@@ -40,7 +40,7 @@ class M3CeoAndOrchestrationTest {
             .allowMainThreadQueries()
             .build()
         prefs = SecurityPreferences(context)
-        files = DeliverableFileManager(context)
+        files = DeliverableFileManager(context, db)
         CompanySeeder.seedIfNeeded(db, "Sardena M3 Test", "Technology", "Owner")
     }
 
@@ -88,6 +88,30 @@ class M3CeoAndOrchestrationTest {
         assertTrue(turn2.plan.extractedConstraints.contains("$25k"))
         assertTrue(turn2.plan.extractedDeadline.contains("2 weeks"))
         assertEquals("CANCELLED", db.ceoDao().getPlanById(turn1.plan.id)?.status)
+    }
+
+    @Test
+    fun ceoRequest_usesPersistedOwnerIdentity_andRejectsInactiveOwner() = runBlocking {
+        val engine = makeEngine()
+        val result = engine.ceoAgent.handleOwnerRequest(
+            ownerText = "Give me a short status briefing",
+            ownerId = "emp-ceo",
+            ownerName = "Forged CEO Identity"
+        )
+        assertTrue(result.isSuccess)
+        val messages = db.communicationDao().getAllMessages()
+            .filter { it.conversationId == CeoExecutiveAgent.DEFAULT_CEO_CONVERSATION_ID }
+        val ownerMessage = messages.first { it.senderRole == "OWNER" }
+        val ceoReply = messages.first { it.senderRole == "C_LEVEL" && it.recipientId == CompanySeeder.OWNER_ID }
+        assertEquals(CompanySeeder.OWNER_ID, ownerMessage.senderId)
+        assertEquals("Owner", ownerMessage.senderName)
+        assertEquals(CompanySeeder.OWNER_ID, ceoReply.recipientId)
+
+        val owner = db.employeeDao().getById(CompanySeeder.OWNER_ID)!!
+        db.employeeDao().update(owner.copy(status = "SUSPENDED"))
+        val denied = engine.ceoAgent.handleOwnerRequest("Create a plan")
+        assertTrue("Inactive persisted Owner must be denied", denied.isFailure)
+        assertTrue(denied.exceptionOrNull() is SecurityException)
     }
 
     // --- 2. Mocked External LLM Provider Path (Clearly Distinct From Offline Engine!) ---
@@ -276,6 +300,45 @@ class M3CeoAndOrchestrationTest {
         assertTrue(engine.reassignTask("t-done", cfo.id, "Too late").isFailure)
     }
 
+    @Test
+    fun taskExecution_rejectsTaskOutsideActiveCompany() = runBlocking {
+        val engine = makeEngine()
+        val foreignTask = TaskEntity(
+            id = "t-foreign-company",
+            companyId = "company-not-active",
+            departmentId = "dept-ops",
+            title = "Foreign task",
+            description = "Must not execute",
+            creatorId = "emp-ceo",
+            assigneeId = "emp-ceo",
+            status = TaskStatus.QUEUED.name
+        )
+        db.taskDao().upsert(foreignTask)
+
+        val result = engine.runTaskNow(foreignTask.id)
+        assertTrue("Cross-company task execution must be denied", result.isFailure)
+        assertTrue(result.exceptionOrNull() is SecurityException)
+        assertEquals(TaskStatus.QUEUED.name, db.taskDao().getById(foreignTask.id)?.status)
+    }
+
+    @Test
+    fun ceoPlanExecution_rejectsPlanOutsideActiveCompany() = runBlocking {
+        val engine = makeEngine()
+        db.ceoDao().upsertPlan(
+            CeoPlanEntity(
+                id = "plan-foreign",
+                companyId = "company-not-active",
+                conversationId = CeoExecutiveAgent.DEFAULT_CEO_CONVERSATION_ID,
+                ownerRequest = "Foreign company plan",
+                status = "PROPOSED"
+            )
+        )
+
+        val result = engine.executeCeoPlan("plan-foreign")
+        assertTrue("Cross-company CEO plan execution must be denied", result.isFailure)
+        assertTrue(result.exceptionOrNull() is SecurityException)
+    }
+
     // --- 5. Memory Isolation & Prompt-Injection Defense ---
 
     @Test
@@ -307,7 +370,7 @@ class M3CeoAndOrchestrationTest {
     // --- 6. Deliverable Validation & Task Completion Integrity ---
 
     @Test
-    fun deliverableValidator_validatesJsonCsvMarkdownPdfAndXlsx() {
+    fun deliverableValidator_validatesJsonCsvMarkdownPdfAndXlsx() = runBlocking {
         assertTrue(DeliverableValidator.validateContent("JSON", """{"summary":"ok","items":[1,2]}""", listOf("summary")).passed)
         assertFalse(DeliverableValidator.validateContent("JSON", """{"a":1}{"b":2}""").passed) // trailing garbage
         assertFalse(DeliverableValidator.validateContent("JSON", """{"a":1,"a":2}""").passed) // duplicate keys
@@ -320,16 +383,70 @@ class M3CeoAndOrchestrationTest {
         assertFalse(DeliverableValidator.validateContent("MD", "Too short").passed)
         assertTrue(DeliverableValidator.validateContent("MD", "# Report\nThis is a verified deliverable body exceeding minimum length.").passed)
 
-        val badPdf = File(context.cacheDir, "bad.pdf").apply { writeText("not a pdf") }
-        val badPdfEntity = DeliverableEntity("bp", CompanySeeder.DEFAULT_COMPANY_ID, "Bad", "PDF", "bad.pdf", badPdf.absolutePath, badPdf.length(), "emp-ceo")
-        assertFalse(DeliverableValidator.validateFile(badPdfEntity).passed)
-        badPdf.delete()
+        assertFalse(DeliverableValidator.validateBytes("PDF", "not a pdf".toByteArray()).passed)
 
         val goodPdf = files.writePdfDeliverable("Good", listOf("Executive summary line"), "emp-ceo", "dept-exec", null, null, "sum")
-        assertTrue(DeliverableValidator.validateFile(goodPdf).passed)
+        db.knowledgeDao().upsertDeliverable(goodPdf)
+        assertTrue(files.validateStoredDeliverable(goodPdf.id, CompanySeeder.DEFAULT_COMPANY_ID).passed)
 
         val goodXlsx = files.writeXlsxDeliverable("Sheet", "S1", listOf("A", "B"), listOf(listOf("1", "2")), "emp-ceo", "dept-exec", null, null, "sum")
-        assertTrue(DeliverableValidator.validateFile(goodXlsx).passed)
+        db.knowledgeDao().upsertDeliverable(goodXlsx)
+        assertTrue(files.validateStoredDeliverable(goodXlsx.id, CompanySeeder.DEFAULT_COMPANY_ID).passed)
+    }
+
+    @Test
+    fun deliverableFileReads_requirePersistedOwnerAndRoomRecord() = runBlocking {
+        val securedFiles = DeliverableFileManager(context, db)
+        val deliverable = securedFiles.writeTextDeliverable(
+            title = "Owner private report",
+            format = "TXT",
+            content = "A verified private report body.",
+            createdByEmployeeId = CompanySeeder.OWNER_ID,
+            departmentId = "dept-exec",
+            projectId = null,
+            taskId = null,
+            summary = "Owner-only test artifact"
+        )
+        db.knowledgeDao().upsertDeliverable(deliverable)
+
+        assertEquals(
+            "A verified private report body.",
+            String(
+                securedFiles.readStoredBytes(
+                    deliverable.id,
+                    CompanySeeder.OWNER_ID,
+                    CompanySeeder.DEFAULT_COMPANY_ID
+                ),
+                Charsets.UTF_8
+            )
+        )
+        assertFalse(
+            runCatching {
+                securedFiles.readStoredBytes(
+                    deliverable.id,
+                    "emp-ceo",
+                    CompanySeeder.DEFAULT_COMPANY_ID
+                )
+            }.isSuccess
+        )
+        assertFalse(
+            runCatching {
+                securedFiles.readStoredBytes(
+                    "forged-deliverable-id",
+                    CompanySeeder.OWNER_ID,
+                    CompanySeeder.DEFAULT_COMPANY_ID
+                )
+            }.isSuccess
+        )
+        assertFalse(
+            runCatching {
+                securedFiles.readStoredBytes(
+                    deliverable.id,
+                    CompanySeeder.OWNER_ID,
+                    "another-company"
+                )
+            }.isSuccess
+        )
     }
 
     @Test
@@ -443,4 +560,33 @@ class M3CeoAndOrchestrationTest {
         assertTrue(msg.body.contains("Task Execution Status"))
         assertTrue(msg.body.contains("Pending Owner approvals:"))
     }
+    @Test
+    fun executingApproval_cannotBeRevokedOrChangedUntilReconciled() = runBlocking {
+        val engine = makeEngine()
+        val approval = ApprovalEntity(
+            id = "ap-executing",
+            companyId = CompanySeeder.DEFAULT_COMPANY_ID,
+            requestedByEmployeeId = CompanySeeder.OWNER_ID,
+            actionType = "FINANCIAL_TX",
+            title = "Approved transfer",
+            justification = "Execution boundary test",
+            status = "APPROVED",
+            actionPayloadJson = """{"amount":100}""",
+            actionPayloadHash = "test-hash",
+            requestVersion = 1,
+            executionStatus = "EXECUTING"
+        )
+        db.governanceDao().upsertApproval(approval)
+
+        val revoked = engine.decideApproval(
+            approvalId = approval.id,
+            decision = "REVOKED",
+            note = "Attempt revoke while executing",
+            ownerName = "Owner"
+        )
+        assertTrue("An executing approval must not be revoked mid-handler", revoked.isFailure)
+        assertEquals("EXECUTING", db.governanceDao().getApprovalById(approval.id)?.executionStatus)
+        assertEquals("APPROVED", db.governanceDao().getApprovalById(approval.id)?.status)
+    }
+
 }

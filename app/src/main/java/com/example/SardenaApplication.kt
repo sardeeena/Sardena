@@ -101,7 +101,7 @@ class SardenaApplication : Application() {
         }
         database = SardenaDatabase.getInstance(this)
         securityPrefs = SecurityPreferences(this)
-        fileManager = DeliverableFileManager(this)
+        fileManager = DeliverableFileManager(this, database)
         backupManager = BackupManager(database, fileManager)
         godotBridge = ReflectiveGodotBridge(this)
         godotSyncManager = GodotBridgeSyncManager(godotBridge)
@@ -119,6 +119,8 @@ class SardenaApplication : Application() {
         // Startup recovery & background sync coordinated safely via atomic DB claims + WorkManager unique work
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             runCatching {
+                // Reconcile files orphaned by process death before normal recovery/sync.
+                runCatching { fileManager.cleanupOrphanedFiles() }
                 orchestrator.syncConfiguredConcurrency()
                 orchestrator.recoverInterruptedWork()
                 database.companyDao().getPrimaryCompany()?.let { company ->

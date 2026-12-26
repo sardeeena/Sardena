@@ -12,6 +12,7 @@ import com.example.engine.orchestrator.ApprovalIntegrity
 import com.example.engine.orchestrator.ApprovalVerificationResult
 import com.example.engine.orchestrator.OrchestrationEngine
 import com.example.engine.orchestrator.TaskStateMachine
+import com.example.engine.work.recordTaskExecutionWorkerFailure
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -44,7 +45,7 @@ class M2ExecutionIntegrityTest {
             .allowMainThreadQueries()
             .build()
         prefs = SecurityPreferences(context)
-        files = DeliverableFileManager(context)
+        files = DeliverableFileManager(context, db)
         fakeProviderBehavior = null
         qaProviderBehavior = null
         engine = OrchestrationEngine(
@@ -724,4 +725,162 @@ class M2ExecutionIntegrityTest {
         db.employeeDao().upsertAll(extra)
         assertTrue(db.employeeDao().getAll().size >= 45)
     }
+    @Test
+    fun recoverInterruptedWork_blocksTaskWithExecutingApprovalInsteadOfRequeueing() = runTest {
+        seedCompany()
+        val task = seedTask(
+            id = "t-approved-interrupted",
+            status = TaskStatus.IN_PROGRESS.name,
+            retryCount = 0,
+            maxRetries = 3
+        )
+        val approval = ApprovalEntity(
+            id = "ap-approved-interrupted",
+            companyId = CompanySeeder.DEFAULT_COMPANY_ID,
+            requestedByEmployeeId = CompanySeeder.OWNER_ID,
+            actionType = "EXTERNAL_EMAIL",
+            title = "Approved email",
+            justification = "Simulate process death during send",
+            relatedTaskId = task.id,
+            status = "APPROVED",
+            executionStatus = "EXECUTING"
+        )
+        db.governanceDao().upsertApproval(approval)
+        db.taskDao().upsert(task.copy(
+            approvalId = approval.id,
+            approvalActionType = approval.actionType,
+            requiresApproval = true
+        ))
+
+        engine.recoverInterruptedWork()
+
+        val recovered = db.taskDao().getById(task.id)!!
+        assertEquals(TaskStatus.BLOCKED.name, recovered.status)
+        assertEquals(0, recovered.retryCount)
+        assertTrue(recovered.lastError.contains("manual reconciliation", ignoreCase = true))
+        assertTrue(db.governanceDao().getAllAuditLogs().any {
+            it.action == "APPROVED_ACTION_RECONCILIATION_REQUIRED" && it.targetId == task.id
+        })
+        assertEquals(
+            "EXECUTING",
+            db.governanceDao().getApprovalById(approval.id)?.executionStatus
+        )
+    }
+
+
+    @Test
+    fun workerFailureWithExecutingApproval_blocksTaskAndRequiresReconciliation() = runTest {
+        seedCompany()
+        val task = seedTask(
+            id = "t-worker-ambiguous",
+            status = TaskStatus.IN_PROGRESS.name,
+            retryCount = 0,
+            maxRetries = 3
+        )
+        val approval = ApprovalEntity(
+            id = "ap-worker-ambiguous",
+            companyId = CompanySeeder.DEFAULT_COMPANY_ID,
+            requestedByEmployeeId = CompanySeeder.OWNER_ID,
+            actionType = "EXTERNAL_EMAIL",
+            title = "Approved external send",
+            justification = "Simulate a lost connector response",
+            relatedTaskId = task.id,
+            status = "APPROVED",
+            executionStatus = "EXECUTING"
+        )
+        db.governanceDao().upsertApproval(approval)
+        db.taskDao().upsert(task.copy(
+            approvalId = approval.id,
+            approvalActionType = approval.actionType,
+            requiresApproval = true
+        ))
+
+        recordTaskExecutionWorkerFailure(
+            db = db,
+            taskId = task.id,
+            error = IllegalStateException("Remote connector response was lost; Authorization: Bearer abcdefghijklmnop"),
+            now = 1_800_000_000_000L
+        )
+
+        val blocked = db.taskDao().getById(task.id)!!
+        assertEquals(TaskStatus.BLOCKED.name, blocked.status)
+        assertEquals(0, blocked.retryCount)
+        assertTrue(blocked.lastError.contains("Remote connector response was lost", ignoreCase = true))
+        val audit = db.governanceDao().getAllAuditLogs().single {
+            it.action == "APPROVED_ACTION_RECONCILIATION_REQUIRED" && it.targetId == task.id
+        }
+        assertEquals("CRITICAL", audit.severity)
+        assertTrue(audit.details.contains(approval.id))
+        assertFalse(audit.details.contains("abcdefghijklmnop"))
+        assertTrue(audit.details.contains("Bearer [REDACTED]"))
+        assertEquals("EXECUTING", db.governanceDao().getApprovalById(approval.id)?.executionStatus)
+    }
+
+
+    @Test
+    fun workerFailureWithExecutingApproval_blocksAlreadyFailedTaskBeforeRetry() = runTest {
+        seedCompany()
+        val task = seedTask(
+            id = "t-worker-failed-ambiguous",
+            status = TaskStatus.FAILED.name,
+            retryCount = 0,
+            maxRetries = 3
+        )
+        val approval = ApprovalEntity(
+            id = "ap-worker-failed-ambiguous",
+            companyId = CompanySeeder.DEFAULT_COMPANY_ID,
+            requestedByEmployeeId = CompanySeeder.OWNER_ID,
+            actionType = "EXTERNAL_EMAIL",
+            title = "Approved external send",
+            justification = "Simulate a returned failure after an ambiguous side effect",
+            relatedTaskId = task.id,
+            status = "APPROVED",
+            executionStatus = "EXECUTING"
+        )
+        db.governanceDao().upsertApproval(approval)
+        db.taskDao().upsert(task.copy(
+            approvalId = approval.id,
+            approvalActionType = approval.actionType,
+            requiresApproval = true
+        ))
+
+        recordTaskExecutionWorkerFailure(
+            db = db,
+            taskId = task.id,
+            error = IllegalStateException("Connector returned an ambiguous failure"),
+            now = 1_800_000_000_100L
+        )
+
+        val blocked = db.taskDao().getById(task.id)!!
+        assertEquals(TaskStatus.BLOCKED.name, blocked.status)
+        assertEquals(0, blocked.retryCount)
+        assertTrue(db.governanceDao().getAllAuditLogs().any {
+            it.action == "APPROVED_ACTION_RECONCILIATION_REQUIRED" &&
+                it.targetId == task.id && it.severity == "CRITICAL"
+        })
+    }
+
+
+    @Test
+    fun providerUrlValidator_blocksSpecialUseAndDeprecatedSiteLocalRanges() {
+        assertTrue(ProviderUrlValidator.validate("https://198.51.100.8/v1", hasApiKey = false).isFailure)
+        assertTrue(ProviderUrlValidator.validate("https://203.0.113.12/v1", hasApiKey = false).isFailure)
+        assertTrue(ProviderUrlValidator.validate("https://[2001:db8::1]/v1", hasApiKey = false).isFailure)
+        assertTrue(
+            ProviderUrlValidator.validateResolvedAddress(
+                java.net.InetAddress.getByName("fec0::1"),
+                allowLoopback = false,
+                allowPrivateLan = false
+            ).isFailure
+        )
+        assertTrue(
+            ProviderUrlValidator.validate(
+                rawUrl = "https://rebind.example/v1",
+                hasApiKey = false,
+                resolveDns = true,
+                dnsResolver = { listOf(java.net.InetAddress.getByName("10.20.30.40")) }
+            ).isFailure
+        )
+    }
+
 }

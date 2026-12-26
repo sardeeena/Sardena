@@ -106,7 +106,8 @@ class OrchestrationEngine(
         workforceManager = workforceManager,
         workflowTemplates = workflowTemplates,
         communicationEngine = agentCommEngine,
-        godotSyncManager = godotSyncManager
+        godotSyncManager = godotSyncManager,
+        fileManager = files
     )
     val qualityAndLearning = QualityAndLearningService(db, knowledgeService, godotSyncManager)
     val operationsMetrics = OperationsMetricsService(db)
@@ -188,11 +189,14 @@ class OrchestrationEngine(
      * Never touches COMPLETED, CANCELLED, or currently live in-memory running tasks.
      */
     suspend fun recoverInterruptedWork(): Int = recoveryLock.withLock {
+        val activeCompany = db.companyDao().getPrimaryCompany() ?: return@withLock 0
         val liveIds = taskLock.withLock { runningTaskIds.toSet() }
         var recovered = 0
         val now = System.currentTimeMillis()
         db.withTransaction {
-            val staleExecutions = db.taskDao().getRunningExecutions()
+            val staleExecutions = db.taskDao().getRunningExecutions().filter { execution ->
+                db.taskDao().getById(execution.taskId)?.companyId == activeCompany.id
+            }
             staleExecutions.forEach { ex ->
                 if (ex.taskId !in liveIds) {
                     db.taskDao().upsertExecution(
@@ -204,14 +208,23 @@ class OrchestrationEngine(
                     )
                 }
             }
-            val staleTasks = db.taskDao().getInProgressTasks()
+            val staleTasks = db.taskDao().getInProgressTasks().filter { it.companyId == activeCompany.id }
             staleTasks.forEach { task ->
                 if (task.id in liveIds) return@forEach
-                val nextStatus = if (task.retryCount < task.maxRetries) TaskStatus.QUEUED else TaskStatus.FAILED
-                val note = if (nextStatus == TaskStatus.QUEUED) {
-                    "Recovered after interruption — re-queued (attempt ${task.retryCount + 1}/${task.maxRetries + 1})."
-                } else {
-                    "Interrupted and retry budget exhausted."
+                val approvalExecutionInFlight = db.governanceDao()
+                    .getApprovalsForTask(task.id)
+                    .any { it.executionStatus == "EXECUTING" }
+                val nextStatus = when {
+                    approvalExecutionInFlight -> TaskStatus.BLOCKED
+                    task.retryCount < task.maxRetries -> TaskStatus.QUEUED
+                    else -> TaskStatus.FAILED
+                }
+                val note = when (nextStatus) {
+                    TaskStatus.BLOCKED ->
+                        "Approved action was interrupted while its approval was EXECUTING. Provider-side effects are unknown; manual reconciliation is required and automatic replay is forbidden."
+                    TaskStatus.QUEUED ->
+                        "Recovered after interruption — re-queued (attempt ${task.retryCount + 1}/${task.maxRetries + 1})."
+                    else -> "Interrupted and retry budget exhausted."
                 }
                 val updatedRows = db.taskDao().transitionIfStatus(
                     id = task.id,
@@ -223,10 +236,13 @@ class OrchestrationEngine(
                     now = now
                 )
                 if (updatedRows > 0) {
-                    // Increment retry counter cleanly without clobbering concurrent changes
-                    val refreshed = db.taskDao().getById(task.id)
-                    if (refreshed != null) {
-                        db.taskDao().upsert(refreshed.copy(retryCount = refreshed.retryCount + 1, updatedAt = now))
+                    // Only ordinary idempotent task work consumes a retry budget.
+                    // Claimed approvals stay blocked until an Owner reconciles provider state.
+                    if (nextStatus == TaskStatus.QUEUED) {
+                        val refreshed = db.taskDao().getById(task.id)
+                        if (refreshed != null) {
+                            db.taskDao().upsert(refreshed.copy(retryCount = refreshed.retryCount + 1, updatedAt = now))
+                        }
                     }
                     db.governanceDao().insertAuditLog(
                         AuditLogEntity(
@@ -234,11 +250,11 @@ class OrchestrationEngine(
                             companyId = task.companyId,
                             actorId = "SYSTEM",
                             actorName = "Recovery Engine",
-                            action = "PROCESS_INTERRUPTION_RECOVERY",
+                            action = if (approvalExecutionInFlight) "APPROVED_ACTION_RECONCILIATION_REQUIRED" else "PROCESS_INTERRUPTION_RECOVERY",
                             targetType = "TASK",
                             targetId = task.id,
                             details = note,
-                            severity = "WARN",
+                            severity = if (approvalExecutionInFlight) "CRITICAL" else "WARN",
                             timestamp = now
                         )
                     )
@@ -246,7 +262,7 @@ class OrchestrationEngine(
                 }
             }
             if (recovered > 0) {
-                db.employeeDao().suspendActiveExecutionStates()
+                db.employeeDao().suspendActiveExecutionStatesForCompany(activeCompany.id)
             }
         }
         val wfRecovered = runCatching { workflowEngine.recoverInterruptedWorkflows(now) }.getOrDefault(0)
@@ -696,7 +712,12 @@ class OrchestrationEngine(
         _activeJobCount.value = runningTaskIds.size
         return try {
             val task = db.taskDao().getById(taskId) ?: return Result.failure(IllegalArgumentException("Task not found."))
-            val convId = task.projectId?.let { "conv-$it" } ?: "conv-exec-room"
+            val activeCompany = db.companyDao().getPrimaryCompany()
+                ?: return Result.failure(IllegalStateException("Company not initialized."))
+            if (task.companyId != activeCompany.id) {
+                return Result.failure(SecurityException("Task is outside the active company scope."))
+            }
+            val convId = task.projectId?.let { "conv-$it" }.orEmpty()
             val outcome = executeSingleTaskInternal(taskId, convId)
             outcome ?: Result.failure(IllegalStateException("Task did not execute (paused, blocked, or failed)."))
         } finally {
@@ -751,8 +772,18 @@ class OrchestrationEngine(
             }
         }
 
-        val emp = db.employeeDao().getById(task.assigneeId) ?: return Result.failure(IllegalStateException("Assignee missing."))
+        if (task.companyId != company.id) {
+            return Result.failure(SecurityException("Task is outside the active company scope."))
+        }
+        val emp = db.employeeDao().getById(task.assigneeId)
+            ?: return Result.failure(IllegalStateException("Assignee missing."))
+        if (emp.companyId != company.id || emp.status in setOf("ARCHIVED", "SUSPENDED")) {
+            return Result.failure(SecurityException("Task assignee is not an active member of the task company."))
+        }
         val dept = db.departmentDao().getById(emp.departmentId)
+        if (dept != null && dept.companyId != company.id) {
+            return Result.failure(SecurityException("Task department is outside the active company scope."))
+        }
         val zone = dept?.floorZone ?: "OPEN_PLAN"
 
         val capCheck = CapabilityGuard.checkEmployeeForTask(
@@ -930,9 +961,12 @@ class OrchestrationEngine(
                     summary = "${origin.name} via ${response.providerLabel}${if (fallbackUsed) " [FALLBACK]" else ""}.",
                     executionOrigin = origin.name,
                     currentVersion = claimedTask.outputVersion
-                )
+                ).copy(companyId = claimedTask.companyId)
 
-                val validation = DeliverableValidator.validateFile(rawDeliv)
+                // Persist the newly generated record first; validation resolves it again from Room
+                // and reads only its managed private-storage file, never caller-supplied filePath.
+                db.knowledgeDao().upsertDeliverable(rawDeliv)
+                val validation = files.validateStoredDeliverable(rawDeliv.id, rawDeliv.companyId)
                 val deliv = rawDeliv.copy(
                     validationStatus = validation.status,
                     validationNotes = validation.notes
@@ -1145,6 +1179,16 @@ class OrchestrationEngine(
         val approval = db.governanceDao().getApprovalById(approvalId)
             ?: return@withTransaction Result.failure(IllegalArgumentException("Approval not found."))
         val now = System.currentTimeMillis()
+        if (
+            approval.executionStatus == "EXECUTING" &&
+            decision.uppercase() in setOf("REVOKED", "REJECTED", "CHANGES_REQUESTED")
+        ) {
+            return@withTransaction Result.failure(
+                IllegalStateException(
+                    "This approval is currently executing. Do not change or revoke it while a handler may be performing an external side effect; reconcile execution first."
+                )
+            )
+        }
         val relatedTask = approval.relatedTaskId?.let { db.taskDao().getById(it) }
 
         val updatedApproval = when (decision.uppercase()) {
@@ -1290,6 +1334,24 @@ class OrchestrationEngine(
                 ?: return@withTransaction ApprovedClaimOutcome.Done(Result.failure(IllegalArgumentException("Approval not found.")))
             val task = approval.relatedTaskId?.let { db.taskDao().getById(it) }
                 ?: return@withTransaction ApprovedClaimOutcome.Done(Result.failure(IllegalStateException("Associated task missing.")))
+            if (approval.companyId != company.id || task.companyId != company.id) {
+                return@withTransaction ApprovedClaimOutcome.Done(
+                    Result.failure(SecurityException("Approval or associated task is outside the active company scope."))
+                )
+            }
+            val assignee = db.employeeDao().getById(task.assigneeId)
+                ?: return@withTransaction ApprovedClaimOutcome.Done(Result.failure(SecurityException("Approved task assignee is missing.")))
+            if (assignee.companyId != company.id || assignee.status.uppercase() in setOf("SUSPENDED", "ARCHIVED")) {
+                return@withTransaction ApprovedClaimOutcome.Done(
+                    Result.failure(SecurityException("Approved task assignee is not active in the approval company."))
+                )
+            }
+            val department = db.departmentDao().getById(assignee.departmentId)
+            if (department != null && department.companyId != company.id) {
+                return@withTransaction ApprovedClaimOutcome.Done(
+                    Result.failure(SecurityException("Approved task department is outside the active company scope."))
+                )
+            }
 
             val check = ApprovalIntegrity.verifyApprovalForExecution(
                 approval = approval,
@@ -1477,23 +1539,36 @@ class OrchestrationEngine(
                 )
                 if (updated > 0) {
                     val parentTask = db.taskDao().getById(completedTaskId)
-                    val convId = child.projectId?.let { "conv-$it" } ?: "conv-exec-room"
-                    db.communicationDao().insertMessage(
-                        MessageEntity(
-                            id = UUID.randomUUID().toString(),
-                            conversationId = convId,
-                            senderId = parentTask?.assigneeId ?: "emp-ceo",
-                            senderName = "Workflow Handoff",
-                            recipientId = child.assigneeId,
-                            messageType = "DELEGATION",
-                            body = "Handoff unlocked: prerequisite \"${parentTask?.title ?: completedTaskId}\" completed. \"${child.title}\" is now QUEUED.",
-                            relatedProjectId = child.projectId,
-                            relatedTaskId = child.id,
-                            timestamp = now,
-                            senderRole = "SYSTEM",
-                            threadType = "HANDOFF"
-                        )
-                    )
+                    // Projectless tasks must never write handoff details into a shared executive room.
+                    val convId = child.projectId?.let { "conv-$it" }
+                    if (convId != null) {
+                        val conversation = db.communicationDao().getConversation(convId)
+                        val participants = conversation?.participantIdsCsv.orEmpty()
+                            .split(",").map { it.trim() }.toSet()
+                        if (
+                            conversation != null &&
+                            conversation.companyId == child.companyId &&
+                            parentTask != null && parentTask.assigneeId in participants &&
+                            child.assigneeId in participants
+                        ) {
+                            db.communicationDao().insertMessage(
+                                MessageEntity(
+                                    id = UUID.randomUUID().toString(),
+                                    conversationId = convId,
+                                    senderId = parentTask.assigneeId,
+                                    senderName = "Workflow Handoff",
+                                    recipientId = child.assigneeId,
+                                    messageType = "DELEGATION",
+                                    body = "Handoff unlocked: prerequisite \"${parentTask.title}\" completed. \"${child.title}\" is now QUEUED.",
+                                    relatedProjectId = child.projectId,
+                                    relatedTaskId = child.id,
+                                    timestamp = now,
+                                    senderRole = "SYSTEM",
+                                    threadType = "HANDOFF"
+                                )
+                            )
+                        }
+                    }
                     if (db.companyDao().getPrimaryCompany()?.isPaused != true) {
                         workScheduler.enqueueTask(child.id)
                     }
@@ -1522,6 +1597,9 @@ class OrchestrationEngine(
         }
         val plan = db.ceoDao().getPlanById(planId)
             ?: return Result.failure(IllegalArgumentException("CEO plan not found."))
+        if (plan.companyId != company.id) {
+            return Result.failure(SecurityException("CEO plan is outside the active company scope."))
+        }
         if (plan.status !in setOf("PROPOSED", "APPROVED")) {
             return Result.failure(IllegalStateException("Plan cannot be executed from status ${plan.status}."))
         }
@@ -1532,6 +1610,34 @@ class OrchestrationEngine(
         val ceo = db.employeeDao().getById("emp-ceo")
             ?: db.employeeDao().getAll().firstOrNull { it.seniority == "C_LEVEL" }
             ?: return Result.failure(IllegalStateException("CEO employee missing."))
+        if (ceo.companyId != company.id || ceo.status in setOf("ARCHIVED", "SUSPENDED")) {
+            return Result.failure(SecurityException("CEO is not an active member of the plan company."))
+        }
+        for (step in steps) {
+            if (step.planId != plan.id) {
+                return Result.failure(SecurityException("CEO plan contains a step linked to another plan."))
+            }
+            val department = db.departmentDao().getById(step.departmentId)
+                ?: return Result.failure(IllegalStateException("Plan department is missing: ${step.departmentId}"))
+            if (department.companyId != company.id) {
+                return Result.failure(SecurityException("Plan department is outside the active company scope."))
+            }
+            val assignee = db.employeeDao().getById(step.assigneeId)
+                ?: return Result.failure(IllegalStateException("Plan assignee is missing: ${step.assigneeId}"))
+            if (assignee.companyId != company.id || assignee.status in setOf("ARCHIVED", "SUSPENDED")) {
+                return Result.failure(SecurityException("Plan assignee is not an active member of the plan company."))
+            }
+            val capability = CapabilityGuard.checkEmployeeForTask(
+                employee = assignee,
+                department = department,
+                requiredToolsCsv = step.requiredToolsCsv,
+                requiresApproval = step.requiresApproval,
+                approvalActionType = step.approvalActionType
+            )
+            if (capability is CapabilityCheckResult.Denied) {
+                return Result.failure(SecurityException("Plan step ${step.id} is not authorized: ${capability.reason}"))
+            }
+        }
 
         val now = System.currentTimeMillis()
         val projectId = plan.projectId ?: "proj-${UUID.randomUUID().toString().take(8)}"

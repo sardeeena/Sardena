@@ -130,6 +130,80 @@ class M9CommunicationAndDiscussionTest {
     }
 
     @Test
+    fun authorizedMessageReads_hideMessagesAddressedToOtherMembersAndRejectUnknownRecipients() = runTest {
+        val conversationId = "conv-recipient-visibility"
+        db.communicationDao().upsertConversation(
+            ConversationEntity(
+                id = conversationId,
+                companyId = "comp-1",
+                title = "Recipient visibility",
+                conversationType = "GROUP",
+                participantIdsCsv = "${CompanySeeder.OWNER_ID},emp-eng,emp-fin,emp-mkt"
+            )
+        )
+        db.communicationDao().insertConversationMembers(
+            listOf(CompanySeeder.OWNER_ID, "emp-eng", "emp-fin", "emp-mkt").map { participantId ->
+                ConversationMemberEntity(
+                    conversationId = conversationId,
+                    participantId = participantId,
+                    participantType = if (participantId == CompanySeeder.OWNER_ID) "OWNER" else "EMPLOYEE",
+                    memberRole = if (participantId == CompanySeeder.OWNER_ID) "OWNER" else "MEMBER"
+                )
+            }
+        )
+        db.communicationDao().insertMessages(
+            listOf(
+                MessageEntity(
+                    id = "msg-public",
+                    conversationId = conversationId,
+                    senderId = "emp-fin",
+                    senderName = "Farid Fin",
+                    recipientId = "ALL",
+                    messageType = "TEXT",
+                    body = "Shared update"
+                ),
+                MessageEntity(
+                    id = "msg-to-eng",
+                    conversationId = conversationId,
+                    senderId = "emp-fin",
+                    senderName = "Farid Fin",
+                    recipientId = "emp-eng",
+                    messageType = "TEXT",
+                    body = "Engineering-only update"
+                ),
+                MessageEntity(
+                    id = "msg-to-fin",
+                    conversationId = conversationId,
+                    senderId = "emp-mkt",
+                    senderName = "Maya Mkt",
+                    recipientId = "emp-fin",
+                    messageType = "TEXT",
+                    body = "Finance-only update"
+                )
+            )
+        )
+
+        val engineeringView = commEngine.readAuthorizedMessages(conversationId, "emp-eng")
+        assertTrue(engineeringView.any { it.id == "msg-public" })
+        assertTrue(engineeringView.any { it.id == "msg-to-eng" })
+        assertFalse(engineeringView.any { it.id == "msg-to-fin" })
+
+        // The Owner observer can still review all messages in this company's conversation.
+        val ownerView = commEngine.readAuthorizedMessages(conversationId, CompanySeeder.OWNER_ID)
+        assertEquals(3, ownerView.size)
+
+        val invalidRecipient = runCatching {
+            commEngine.sendAgentMessage(
+                conversationId = conversationId,
+                senderEmployeeId = "emp-eng",
+                body = "This must not be routed to a non-member.",
+                recipientId = "emp-out"
+            )
+        }
+        assertTrue(invalidRecipient.exceptionOrNull() is IllegalArgumentException)
+    }
+
+    @Test
     fun temporaryTeamFormationAndDissolution_persistsAndEmitsEvent() = runTest {
         val (team, channel) = commEngine.formTemporaryTeam(
             creatorId = "emp-ceo",

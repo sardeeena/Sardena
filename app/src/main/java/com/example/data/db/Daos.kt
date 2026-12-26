@@ -108,6 +108,9 @@ interface EmployeeDao {
     @Query("UPDATE employees SET tasksFailed = tasksFailed + 1, status = 'ACTIVE', currentActivity = :activity WHERE id = :id")
     suspend fun incrementFailed(id: String, activity: String)
 
+    @Query("UPDATE employees SET status = 'ACTIVE', currentActivity = 'Idle — operations paused' WHERE companyId = :companyId AND status IN ('WORKING', 'MEETING')")
+    suspend fun suspendActiveExecutionStatesForCompany(companyId: String)
+
     @Query("UPDATE employees SET status = 'ACTIVE', currentActivity = 'Idle — operations paused' WHERE status IN ('WORKING', 'MEETING')")
     suspend fun suspendActiveExecutionStates()
 
@@ -737,6 +740,19 @@ interface GovernanceDao {
     """)
     suspend fun claimApprovalForExecution(id: String, expectedVersion: Int, now: Long): Int
 
+    /** Finalizes only the worker that successfully claimed this approval. */
+    @Query("""
+        UPDATE approvals
+        SET executionStatus = 'EXECUTED', executedAt = :now
+        WHERE id = :id
+          AND status = 'APPROVED'
+          AND executionStatus = 'EXECUTING'
+          AND revokedAt IS NULL
+          AND executedAt IS NULL
+          AND requestVersion = :expectedVersion
+    """)
+    suspend fun completeApprovalExecution(id: String, expectedVersion: Int, now: Long): Int
+
     @Query("DELETE FROM approvals")
     suspend fun clearApprovals()
 
@@ -761,6 +777,9 @@ interface GovernanceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertNotification(notification: AppNotificationEntity)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertNotificationIfAbsent(notification: AppNotificationEntity): Long
+
     @Query("UPDATE notifications SET isRead = 1")
     suspend fun markAllNotificationsRead()
 
@@ -781,6 +800,9 @@ interface GovernanceDao {
 
     @Query("SELECT * FROM budgets ORDER BY departmentId ASC")
     fun observeBudgets(): Flow<List<BudgetEntity>>
+
+    @Query("SELECT * FROM budgets")
+    suspend fun getAllBudgets(): List<BudgetEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertBudgets(budgets: List<BudgetEntity>)

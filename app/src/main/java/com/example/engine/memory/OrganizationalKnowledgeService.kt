@@ -149,13 +149,22 @@ class OrganizationalKnowledgeService(
         limit: Int = 10,
         now: Long = System.currentTimeMillis()
     ): List<KnowledgeSearchHit> {
+        val persistedEmployee = db.employeeDao().getById(employee.id) ?: return emptyList()
+        if (
+            persistedEmployee.companyId != employee.companyId ||
+            persistedEmployee.status.uppercase() in setOf("SUSPENDED", "ARCHIVED")
+        ) {
+            return emptyList()
+        }
+        // Authorization always uses the current persisted grants, never caller-supplied snapshots.
+        val requester = persistedEmployee
         val queryTerms = tokenize(query).toSet()
         val all = db.knowledgeDao().getAllCompanyMemory()
-            .filter { it.companyId == employee.companyId && !it.isArchived }
+            .filter { it.companyId == requester.companyId && !it.isArchived }
 
         return all.mapNotNull { mem ->
             val access = CapabilityGuard.checkDepartmentAccess(
-                actor = employee,
+                actor = requester,
                 targetDepartmentId = null,
                 accessLevel = mem.accessLevel
             )

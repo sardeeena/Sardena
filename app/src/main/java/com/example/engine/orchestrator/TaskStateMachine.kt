@@ -165,6 +165,7 @@ object ApprovalIntegrity {
 
     val EXTERNAL_UNIMPLEMENTED_ACTIONS = setOf(
         "EXTERNAL_EMAIL",
+        "EXTERNAL_PUBLISH",
         "PUBLISH_CONTENT",
         "FINANCIAL_TX",
         "PURCHASE",

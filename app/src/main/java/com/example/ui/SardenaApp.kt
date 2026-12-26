@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.db.CompanySeeder
 import com.example.ui.components.StatusBadge
 import com.example.ui.office.VirtualOfficeScreen
 import com.example.ui.screens.*
@@ -397,6 +398,8 @@ fun SardenaApp(viewModel: SardenaViewModel, initialConversationId: String? = nul
                     "reports" -> ReportsDeliverablesScreen(
                         deliverables = state.deliverables,
                         fileManager = viewModel.fileManager,
+                        actorId = CompanySeeder.OWNER_ID,
+                        companyId = state.company?.id ?: CompanySeeder.DEFAULT_COMPANY_ID,
                         onGenerateReport = viewModel::generateCustomReport
                     )
                     "owner" -> OwnerOfficeScreen(

@@ -288,7 +288,12 @@ object ProviderUrlValidator {
             // Benchmarking 198.18.0.0/15, Documentation, Multicast, Reserved
             if (a == 198 && c in 18..19) return Result.failure(SecurityException("Blocked reserved benchmark IPv4 address."))
             if (a >= 224) return Result.failure(SecurityException("Blocked multicast/reserved IPv4 address."))
-            if (a == 192 && c == 0 && b[2] == 2) return Result.failure(SecurityException("Blocked documentation IPv4 address."))
+            // Special-use and documentation-only ranges are not valid remote AI endpoints.
+            if ((a == 192 && c == 0 && b[2] in 0..2) ||
+                (a == 192 && c == 88 && b[2] == 99) ||
+                (a == 198 && c == 51 && b[2] == 100) ||
+                (a == 203 && c == 0 && b[2] == 113)
+            ) return Result.failure(SecurityException("Blocked special-use/documentation IPv4 address."))
             return Result.success(Unit)
         }
 
@@ -296,14 +301,18 @@ object ProviderUrlValidator {
             val raw = effective.address.map { it.toInt() and 0xFF }
             if (effective.isAnyLocalAddress) return Result.failure(SecurityException("Blocked unspecified IPv6 address (::)."))
             if (effective.isLinkLocalAddress) return Result.failure(SecurityException("Blocked link-local IPv6 address."))
+            if (effective.isSiteLocalAddress) return Result.failure(SecurityException("Blocked deprecated site-local IPv6 address."))
             if (effective.isMulticastAddress) return Result.failure(SecurityException("Blocked multicast IPv6 address."))
             if (effective.isLoopbackAddress) {
                 return if (allowLoopback) Result.success(Unit)
                 else Result.failure(SecurityException("Blocked loopback IPv6 address for remote endpoint."))
             }
-            // ULA fc00::/7
+            // ULA fc00::/7 and documentation-only 2001:db8::/32.
             if ((raw[0] and 0xFE) == 0xFC && !allowPrivateLan) {
                 return Result.failure(SecurityException("Blocked private IPv6 ULA address."))
+            }
+            if (raw[0] == 0x20 && raw[1] == 0x01 && raw[2] == 0x0D && raw[3] == 0xB8) {
+                return Result.failure(SecurityException("Blocked documentation IPv6 address."))
             }
         }
         return Result.success(Unit)
@@ -313,9 +322,13 @@ object ProviderUrlValidator {
      * OkHttp Dns implementation that enforces IP-range validation at socket lookup time,
      * reducing DNS-rebinding risk for remote endpoints.
      */
-    fun safeDns(allowLoopback: Boolean, allowPrivateLan: Boolean = false): Dns = object : Dns {
+    fun safeDns(
+        allowLoopback: Boolean,
+        allowPrivateLan: Boolean = false,
+        dnsLookup: (String) -> List<InetAddress> = { Dns.SYSTEM.lookup(it) }
+    ): Dns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
-            val addrs = Dns.SYSTEM.lookup(hostname)
+            val addrs = dnsLookup(hostname)
             for (addr in addrs) {
                 val res = validateResolvedAddress(addr, allowLoopback = allowLoopback, allowPrivateLan = allowPrivateLan)
                 if (res.isFailure) {

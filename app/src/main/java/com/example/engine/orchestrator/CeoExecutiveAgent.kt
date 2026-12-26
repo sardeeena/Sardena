@@ -62,6 +62,17 @@ class CeoExecutiveAgent(
         }
         val company = db.companyDao().getPrimaryCompany()
             ?: return Result.failure(IllegalStateException("Company not initialized."))
+        val persistedOwner = db.employeeDao().getById(CompanySeeder.OWNER_ID)
+            ?: return Result.failure(SecurityException("Authorized Owner profile not found."))
+        if (persistedOwner.companyId != company.id ||
+            persistedOwner.seniority != "OWNER" ||
+            persistedOwner.status != "ACTIVE"
+        ) {
+            return Result.failure(SecurityException("Owner identity is not authorized for this company."))
+        }
+        // Caller-supplied identity fields are untrusted. Persisted Owner identity is authoritative.
+        val authorizedOwnerId = persistedOwner.id
+        val authorizedOwnerName = persistedOwner.name
         if (company.isPaused) {
             return Result.failure(IllegalStateException("Emergency Stop is active. Resume operations before sending directives."))
         }
@@ -70,15 +81,15 @@ class CeoExecutiveAgent(
             ?: return Result.failure(IllegalStateException("No CEO profile found."))
 
         val now = System.currentTimeMillis()
-        ensureConversation(conversationId, company.id, ceo, ownerId, clean, now)
+        ensureConversation(conversationId, company.id, ceo, authorizedOwnerId, clean, now)
 
         // Persist Owner message
         db.communicationDao().insertMessage(
             MessageEntity(
                 id = UUID.randomUUID().toString(),
                 conversationId = conversationId,
-                senderId = ownerId,
-                senderName = ownerName,
+                senderId = authorizedOwnerId,
+                senderName = authorizedOwnerName,
                 recipientId = ceo.id,
                 messageType = "TEXT",
                 body = clean,
@@ -125,7 +136,7 @@ class CeoExecutiveAgent(
                 conversationId = conversationId,
                 senderId = ceo.id,
                 senderName = "${ceo.name} (CEO)",
-                recipientId = ownerId,
+                recipientId = authorizedOwnerId,
                 messageType = "RESULT",
                 body = briefing,
                 timestamp = now + 5,
@@ -171,7 +182,7 @@ class CeoExecutiveAgent(
             conversationId = conversationId,
             senderId = ceo.id,
             senderName = "${ceo.name} (CEO)",
-            recipientId = ownerId,
+            recipientId = authorizedOwnerId,
             messageType = if (draft.providerError != null) "ESCALATION" else "TEXT",
             body = draft.replyBody,
             timestamp = now + 10,
@@ -681,6 +692,20 @@ class CeoExecutiveAgent(
                     lastMessageAt = now
                 )
             )
+            db.communicationDao().insertConversationMembers(
+                listOf(
+                    ConversationMemberEntity(conversationId, ownerId, "OWNER", "OWNER", now, now),
+                    ConversationMemberEntity(conversationId, ceo.id, "EMPLOYEE", "MEMBER", now, now)
+                )
+            )
+        } else {
+            require(existing.companyId == companyId && existing.conversationType == "OWNER_CEO") {
+                "CEO conversation is outside the authorized company scope."
+            }
+            val activeMembers = db.communicationDao().getActiveMembers(conversationId).map { it.participantId }.toSet()
+            require(ownerId in activeMembers && ceo.id in activeMembers) {
+                "CEO conversation requires active Owner and CEO membership."
+            }
         }
     }
 
