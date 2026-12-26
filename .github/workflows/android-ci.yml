@@ -93,38 +93,38 @@ jobs:
           echo "$GODOT_DIR" >> "$GITHUB_PATH"
           echo "GODOT_BIN=$GODOT_DIR/Godot_v4.8-stable_linux.x86_64" >> "$GITHUB_ENV"
 
-      - name: Configure resilient Maven Central mirror for Godot's generated Gradle build
+      - name: Route generated Godot Gradle dependencies through the resilient Maven Central mirror
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p "$HOME/.gradle/init.d"
           cat > "$HOME/.gradle/init.d/sardena-maven-mirror.gradle" <<'EOF'
-          // Godot generates a separate Gradle project during Android AAR export.
-          // Put Google's Maven Central mirror before Maven Central to avoid transient
-          // repo.maven.apache.org HTTP 429 responses on GitHub-hosted runners.
-          gradle.beforeSettings { settings ->
-              settings.pluginManagement.repositories {
-                  maven {
-                      name = "SardenaGoogleMavenCentralMirror"
-                      url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
-                  }
-              }
-              settings.dependencyResolutionManagement.repositories {
-                  maven {
-                      name = "SardenaGoogleMavenCentralMirror"
-                      url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+          // Godot creates a separate Gradle build at export time. Rewrite the
+          // Maven Central repository URL after each generated settings/build
+          // script has been evaluated. Merely appending a mirror is insufficient:
+          // Gradle can stop resolution on a 429 from the first repository.
+          def sardenaMirror = java.net.URI.create("https://maven-central.storage-download.googleapis.com/maven2/")
+          def sardenaRewriteCentral = { repositories ->
+              repositories.each { repository ->
+                  if (repository instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository) {
+                      def url = repository.url.toString()
+                      if (url.contains("repo.maven.apache.org/maven2") || url.contains("repo1.maven.org/maven2")) {
+                          repository.url = sardenaMirror
+                          println("Sardena CI: routed ${repository.name} through Google Maven Central mirror")
+                      }
                   }
               }
           }
 
-          // Keep the generated build's repository policy intact. Its settings
-          // script uses PREFER_SETTINGS, so dependency repositories belong only
-          // in dependencyResolutionManagement above. Add the mirror only to the
-          // separate buildscript classpath repository handler.
-          gradle.beforeProject { project ->
-              project.buildscript.repositories.maven {
-                  name = "SardenaGoogleMavenCentralBuildscriptMirror"
-                  url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+          gradle.settingsEvaluated { settings ->
+              sardenaRewriteCentral(settings.pluginManagement.repositories)
+              sardenaRewriteCentral(settings.dependencyResolutionManagement.repositories)
+          }
+
+          gradle.projectsEvaluated {
+              gradle.rootProject.allprojects { project ->
+                  sardenaRewriteCentral(project.repositories)
+                  sardenaRewriteCentral(project.buildscript.repositories)
               }
           }
           EOF
