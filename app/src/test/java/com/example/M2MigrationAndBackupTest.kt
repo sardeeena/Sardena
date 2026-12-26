@@ -31,6 +31,36 @@ import javax.crypto.spec.SecretKeySpec
 @Config(sdk = [36])
 class M2MigrationAndBackupTest {
 
+    @Test
+    fun startupOrphanCleanup_removesOnlyOldUnreferencedPrivateFiles() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, SardenaDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val directory = java.io.File(context.filesDir, "deliverables").apply { mkdirs() }
+        val now = 2_000_000_000_000L
+        val stale = java.io.File(directory, "orphan-stale.bin").apply {
+            writeBytes(byteArrayOf(1, 2, 3))
+            setLastModified(now - 48L * 60L * 60L * 1000L)
+        }
+        val recent = java.io.File(directory, "orphan-recent.bin").apply {
+            writeBytes(byteArrayOf(4, 5, 6))
+            setLastModified(now - 60L * 60L * 1000L)
+        }
+        try {
+            CompanySeeder.seedIfNeeded(db, "Cleanup Co", "Ops", "Owner")
+            val manager = com.example.data.files.DeliverableFileManager(context, db)
+            assertEquals(1, manager.cleanupOrphanedFiles(now = now))
+            assertFalse("Stale unreferenced file should be removed", stale.exists())
+            assertTrue("Recent file may still belong to an in-flight write", recent.exists())
+        } finally {
+            stale.delete()
+            recent.delete()
+            directory.delete()
+            db.close()
+        }
+    }
+
     // 19. Backup & restore of new v2 execution, approval, and dependency records (and no secrets leaked!)
     @Test
     fun encryptedBackupV2_roundTripsDependenciesExecutionsApprovals_withoutSecrets() = runBlocking {
