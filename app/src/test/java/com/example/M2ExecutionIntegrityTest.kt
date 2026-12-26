@@ -12,6 +12,7 @@ import com.example.engine.orchestrator.ApprovalIntegrity
 import com.example.engine.orchestrator.ApprovalVerificationResult
 import com.example.engine.orchestrator.OrchestrationEngine
 import com.example.engine.orchestrator.TaskStateMachine
+import com.example.engine.work.recordTaskExecutionWorkerFailure
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -764,6 +765,53 @@ class M2ExecutionIntegrityTest {
             "EXECUTING",
             db.governanceDao().getApprovalById(approval.id)?.executionStatus
         )
+    }
+
+
+    @Test
+    fun workerFailureWithExecutingApproval_blocksTaskAndRequiresReconciliation() = runTest {
+        seedCompany()
+        val task = seedTask(
+            id = "t-worker-ambiguous",
+            status = TaskStatus.IN_PROGRESS.name,
+            retryCount = 0,
+            maxRetries = 3
+        )
+        val approval = ApprovalEntity(
+            id = "ap-worker-ambiguous",
+            companyId = CompanySeeder.DEFAULT_COMPANY_ID,
+            requestedByEmployeeId = CompanySeeder.OWNER_ID,
+            actionType = "EXTERNAL_EMAIL",
+            title = "Approved external send",
+            justification = "Simulate a lost connector response",
+            relatedTaskId = task.id,
+            status = "APPROVED",
+            executionStatus = "EXECUTING"
+        )
+        db.governanceDao().upsertApproval(approval)
+        db.taskDao().upsert(task.copy(
+            approvalId = approval.id,
+            approvalActionType = approval.actionType,
+            requiresApproval = true
+        ))
+
+        recordTaskExecutionWorkerFailure(
+            db = db,
+            taskId = task.id,
+            error = IllegalStateException("Remote connector response was lost"),
+            now = 1_800_000_000_000L
+        )
+
+        val blocked = db.taskDao().getById(task.id)!!
+        assertEquals(TaskStatus.BLOCKED.name, blocked.status)
+        assertEquals(0, blocked.retryCount)
+        assertTrue(blocked.lastError.contains("ambiguous", ignoreCase = true))
+        val audit = db.governanceDao().getAllAuditLogs().single {
+            it.action == "APPROVED_ACTION_RECONCILIATION_REQUIRED" && it.targetId == task.id
+        }
+        assertEquals("CRITICAL", audit.severity)
+        assertTrue(audit.details.contains(approval.id))
+        assertEquals("EXECUTING", db.governanceDao().getApprovalById(approval.id)?.executionStatus)
     }
 
 }
