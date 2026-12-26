@@ -860,4 +860,27 @@ class M2ExecutionIntegrityTest {
         })
     }
 
+
+    @Test
+    fun providerUrlValidator_blocksSpecialUseAndDeprecatedSiteLocalRanges() {
+        assertTrue(ProviderUrlValidator.validate("https://198.51.100.8/v1", hasApiKey = false).isFailure)
+        assertTrue(ProviderUrlValidator.validate("https://203.0.113.12/v1", hasApiKey = false).isFailure)
+        assertTrue(ProviderUrlValidator.validate("https://[2001:db8::1]/v1", hasApiKey = false).isFailure)
+        assertTrue(
+            ProviderUrlValidator.validateResolvedAddress(
+                java.net.InetAddress.getByName("fec0::1"),
+                allowLoopback = false,
+                allowPrivateLan = false
+            ).isFailure
+        )
+        assertTrue(
+            ProviderUrlValidator.validate(
+                rawUrl = "https://rebind.example/v1",
+                hasApiKey = false,
+                resolveDns = true,
+                dnsResolver = { listOf(java.net.InetAddress.getByName("10.20.30.40")) }
+            ).isFailure
+        )
+    }
+
 }
