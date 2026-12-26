@@ -247,7 +247,7 @@ jobs:
           test -f "$ANDROID_AVD_HOME/sardena-ci.ini"
           emulator -avd sardena-ci -port 5554 -no-window -gpu swiftshader_indirect \
             -no-snapshot-load -no-snapshot-save -wipe-data -noaudio -no-boot-anim \
-            -accel off -memory 4096 -cores 4 -partition-size 4096 > "$RUNNER_TEMP/sardena-emulator.log" 2>&1 &
+            -accel off -memory 3072 -cores 2 -partition-size 4096 > "$RUNNER_TEMP/sardena-emulator.log" 2>&1 &
           EMULATOR_PID=$!
           diagnostics() {
             echo "--- Emulator log ---"
@@ -322,15 +322,28 @@ jobs:
             exit 1
           fi
           adb -s emulator-5554 wait-for-device
-          # sys.boot_completed can be true while first-boot system services are still
-          # compiling and restarting under the TCG-only software CPU runner.
-          # Give the guest a settling window before installing/starting the app.
-          echo "Allowing Android system services to settle after first boot."
-          sleep 60
+          # sys.boot_completed can precede system_server readiness on the TCG-only
+          # runner. Use a bounded package/settings service health check instead of
+          # assuming a fixed delay is sufficient.
+          echo "Waiting for Android package and settings services."
+          services_deadline=$((SECONDS + 240))
+          services_ready=false
+          while [ "$SECONDS" -lt "$services_deadline" ]; do
+            if adb -s emulator-5554 shell pm list packages >/dev/null 2>&1 &&
+              adb -s emulator-5554 shell settings get system screen_off_timeout >/dev/null 2>&1; then
+              services_ready=true
+              break
+            fi
+            sleep 10
+          done
+          if [ "$services_ready" != true ]; then
+            diagnostics
+            echo "Android package/settings services did not remain available after boot."
+            exit 1
+          fi
           adb -s emulator-5554 shell settings put global window_animation_scale 0 || true
           adb -s emulator-5554 shell settings put global transition_animation_scale 0 || true
           adb -s emulator-5554 shell settings put global animator_duration_scale 0 || true
-          adb -s emulator-5554 shell pm list packages >/dev/null
           adb -s emulator-5554 shell df -h /data /
           install_with_diagnostics() {
             local apk="$1"
