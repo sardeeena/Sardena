@@ -805,7 +805,7 @@ class M2ExecutionIntegrityTest {
         val blocked = db.taskDao().getById(task.id)!!
         assertEquals(TaskStatus.BLOCKED.name, blocked.status)
         assertEquals(0, blocked.retryCount)
-        assertTrue(blocked.lastError.contains("ambiguous", ignoreCase = true))
+        assertTrue(blocked.lastError.contains("Remote connector response was lost", ignoreCase = true))
         val audit = db.governanceDao().getAllAuditLogs().single {
             it.action == "APPROVED_ACTION_RECONCILIATION_REQUIRED" && it.targetId == task.id
         }
