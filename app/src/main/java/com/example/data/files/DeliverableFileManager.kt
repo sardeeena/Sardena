@@ -219,6 +219,33 @@ class DeliverableFileManager(private val context: Context, private val db: Sarde
         }
     }
 
+    /**
+     * Removes stale files left behind if the process died between writing an attachment
+     * and committing its Room row. Only old, unreferenced regular files directly inside
+     * private deliverable storage are eligible; recent files are left alone because a
+     * concurrent import/restore may still be preparing their database transaction.
+     *
+     * @return number of orphan files successfully removed.
+     */
+    suspend fun cleanupOrphanedFiles(
+        now: Long = System.currentTimeMillis(),
+        minimumAgeMs: Long = 24L * 60L * 60L * 1000L
+    ): Int {
+        require(minimumAgeMs >= 60L * 60L * 1000L) { "Orphan cleanup age must be at least one hour." }
+        val root = baseDir.canonicalFile
+        val referencedNames = database().knowledgeDao().getAllDeliverables()
+            .mapTo(mutableSetOf()) { it.fileName }
+        val cutoff = now - minimumAgeMs
+        var removed = 0
+        root.listFiles()?.forEach { candidate ->
+            val canonical = runCatching { candidate.canonicalFile }.getOrNull() ?: return@forEach
+            if (canonical.parentFile != root || !canonical.isFile) return@forEach
+            if (canonical.name in referencedNames || canonical.lastModified() > cutoff) return@forEach
+            if (canonical.delete()) removed++
+        }
+        return removed
+    }
+
     private fun extensionForMime(mime: String): String = when (mime) {
         "image/jpeg" -> "jpg"
         "image/png" -> "png"
