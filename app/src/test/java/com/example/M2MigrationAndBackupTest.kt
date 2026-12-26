@@ -38,7 +38,7 @@ class M2MigrationAndBackupTest {
             .allowMainThreadQueries()
             .build()
         val directory = java.io.File(context.filesDir, "deliverables").apply { mkdirs() }
-        val now = 2_000_000_000_000L
+        val now = System.currentTimeMillis()
         val stale = java.io.File(directory, "orphan-stale.bin").apply {
             writeBytes(byteArrayOf(1, 2, 3))
             setLastModified(now - 48L * 60L * 60L * 1000L)
