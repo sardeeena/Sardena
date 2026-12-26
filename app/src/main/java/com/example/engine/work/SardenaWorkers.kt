@@ -16,6 +16,61 @@ import java.util.UUID
  * Safe under retries, app restarts, and competing triggers because the underlying
  * OrchestrationEngine uses atomic Room claims (WHERE status = 'QUEUED').
  */
+/**
+ * Atomically records a worker exception without making an ambiguous approved
+ * external action retryable. Kept independent of WorkManager for direct Room tests.
+ */
+internal suspend fun recordTaskExecutionWorkerFailure(
+    db: com.example.data.db.SardenaDatabase,
+    taskId: String,
+    error: Throwable,
+    now: Long
+) {
+    val errMsg = ModelRouter.redactSecrets(error.message ?: error::class.java.simpleName)
+    db.withTransaction {
+        val current = db.taskDao().getById(taskId) ?: return@withTransaction
+        if (current.status != TaskStatus.IN_PROGRESS.name) return@withTransaction
+        val approvalInFlight = db.governanceDao()
+            .getApprovalsForTask(current.id)
+            .firstOrNull { it.executionStatus == "EXECUTING" }
+        if (approvalInFlight != null) {
+            val blocked = db.taskDao().transitionIfStatus(
+                id = current.id,
+                expectedStatus = TaskStatus.IN_PROGRESS.name,
+                toStatus = TaskStatus.BLOCKED.name,
+                summary = "Approved action outcome is ambiguous after worker error; manual reconciliation is required.",
+                lastError = errMsg,
+                origin = current.executionOrigin,
+                now = now
+            )
+            if (blocked > 0) {
+                db.governanceDao().insertAuditLog(
+                    AuditLogEntity(
+                        id = UUID.randomUUID().toString(),
+                        companyId = current.companyId,
+                        actorId = "SYSTEM",
+                        actorName = "Task Execution Worker",
+                        action = "APPROVED_ACTION_RECONCILIATION_REQUIRED",
+                        targetType = "TASK",
+                        targetId = current.id,
+                        details = "Worker failed while approval ${approvalInFlight.id} remained EXECUTING. Remote side effects are unknown; automatic retry is forbidden. Error: $errMsg",
+                        severity = "CRITICAL",
+                        timestamp = now
+                    )
+                )
+            }
+        } else {
+            db.taskDao().recordFailureFromInProgress(
+                id = current.id,
+                summary = "Worker error: $errMsg",
+                lastError = errMsg,
+                nextRetryAt = null,
+                updatedAt = now
+            )
+        }
+    }
+}
+
 class TaskExecutionWorker(
     appContext: Context,
     params: WorkerParameters
@@ -48,54 +103,7 @@ class TaskExecutionWorker(
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
-            val now = System.currentTimeMillis()
-            val stuck = app.database.taskDao().getById(taskId)
-            val errMsg = ModelRouter.redactSecrets(t.message ?: t::class.java.simpleName)
-            if (stuck != null && stuck.status == TaskStatus.IN_PROGRESS.name) {
-                // A connector may have completed a remote side effect before throwing or
-                // losing its response. Never turn an EXECUTING approval into a retryable
-                // FAILED task: preserve the claim and require Owner reconciliation.
-                app.database.withTransaction {
-                    val approvalInFlight = app.database.governanceDao()
-                        .getApprovalsForTask(stuck.id)
-                        .firstOrNull { it.executionStatus == "EXECUTING" }
-                    if (approvalInFlight != null) {
-                        val blocked = app.database.taskDao().transitionIfStatus(
-                            id = stuck.id,
-                            expectedStatus = TaskStatus.IN_PROGRESS.name,
-                            toStatus = TaskStatus.BLOCKED.name,
-                            summary = "Approved action outcome is ambiguous after worker error; manual reconciliation is required.",
-                            lastError = errMsg,
-                            origin = stuck.executionOrigin,
-                            now = now
-                        )
-                        if (blocked > 0) {
-                            app.database.governanceDao().insertAuditLog(
-                                AuditLogEntity(
-                                    id = UUID.randomUUID().toString(),
-                                    companyId = stuck.companyId,
-                                    actorId = "SYSTEM",
-                                    actorName = "Task Execution Worker",
-                                    action = "APPROVED_ACTION_RECONCILIATION_REQUIRED",
-                                    targetType = "TASK",
-                                    targetId = stuck.id,
-                                    details = "Worker failed while approval ${approvalInFlight.id} remained EXECUTING. Remote side effects are unknown; automatic retry is forbidden. Error: $errMsg",
-                                    severity = "CRITICAL",
-                                    timestamp = now
-                                )
-                            )
-                        }
-                    } else {
-                        app.database.taskDao().recordFailureFromInProgress(
-                            id = stuck.id,
-                            summary = "Worker error: $errMsg",
-                            lastError = errMsg,
-                            nextRetryAt = null,
-                            updatedAt = now
-                        )
-                    }
-                }
-            }
+            recordTaskExecutionWorkerFailure(app.database, taskId, t, System.currentTimeMillis())
             kotlin.Result.failure(t)
         }
         if (outcome.isSuccess) {
