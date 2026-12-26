@@ -29,14 +29,14 @@ internal suspend fun recordTaskExecutionWorkerFailure(
     val errMsg = ModelRouter.redactSecrets(error.message ?: error::class.java.simpleName)
     db.withTransaction {
         val current = db.taskDao().getById(taskId) ?: return@withTransaction
-        if (current.status != TaskStatus.IN_PROGRESS.name) return@withTransaction
+        if (current.status !in setOf(TaskStatus.IN_PROGRESS.name, TaskStatus.FAILED.name)) return@withTransaction
         val approvalInFlight = db.governanceDao()
             .getApprovalsForTask(current.id)
             .firstOrNull { it.executionStatus == "EXECUTING" }
         if (approvalInFlight != null) {
             val blocked = db.taskDao().transitionIfStatus(
                 id = current.id,
-                expectedStatus = TaskStatus.IN_PROGRESS.name,
+                expectedStatus = current.status,
                 toStatus = TaskStatus.BLOCKED.name,
                 summary = "Approved action outcome is ambiguous after worker error; manual reconciliation is required.",
                 lastError = errMsg,
@@ -108,6 +108,13 @@ class TaskExecutionWorker(
         }
         if (outcome.isSuccess) {
             return Result.success()
+        }
+
+        // A failed Result can be just as ambiguous as a thrown exception: runTaskNow
+        // may have persisted FAILED after a connector's remote side effect. Reconcile
+        // before the retry branch so an EXECUTING approval can never be re-queued.
+        outcome.exceptionOrNull()?.let { failure ->
+            recordTaskExecutionWorkerFailure(app.database, taskId, failure, System.currentTimeMillis())
         }
 
         // Re-check Emergency Stop before deciding retry vs stop
