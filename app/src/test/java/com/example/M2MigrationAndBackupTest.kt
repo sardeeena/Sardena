@@ -47,15 +47,33 @@ class M2MigrationAndBackupTest {
             writeBytes(byteArrayOf(4, 5, 6))
             setLastModified(now - 60L * 60L * 1000L)
         }
+        val referenced = java.io.File(directory, "referenced.bin").apply {
+            writeBytes(byteArrayOf(7, 8, 9))
+            setLastModified(now - 48L * 60L * 60L * 1000L)
+        }
         try {
             CompanySeeder.seedIfNeeded(db, "Cleanup Co", "Ops", "Owner")
+            db.knowledgeDao().upsertDeliverable(
+                DeliverableEntity(
+                    id = "persisted-attachment",
+                    companyId = CompanySeeder.DEFAULT_COMPANY_ID,
+                    title = "Persisted",
+                    format = "ATTACHMENT",
+                    fileName = referenced.name,
+                    filePath = referenced.absolutePath,
+                    sizeBytes = 3L,
+                    createdByEmployeeId = CompanySeeder.OWNER_ID
+                )
+            )
             val manager = com.example.data.files.DeliverableFileManager(context, db)
             assertEquals(1, manager.cleanupOrphanedFiles(now = now))
             assertFalse("Stale unreferenced file should be removed", stale.exists())
             assertTrue("Recent file may still belong to an in-flight write", recent.exists())
+            assertTrue("Persisted deliverable files must never be removed", referenced.exists())
         } finally {
             stale.delete()
             recent.delete()
+            referenced.delete()
             directory.delete()
             db.close()
         }
