@@ -816,4 +816,48 @@ class M2ExecutionIntegrityTest {
         assertEquals("EXECUTING", db.governanceDao().getApprovalById(approval.id)?.executionStatus)
     }
 
+
+    @Test
+    fun workerFailureWithExecutingApproval_blocksAlreadyFailedTaskBeforeRetry() = runTest {
+        seedCompany()
+        val task = seedTask(
+            id = "t-worker-failed-ambiguous",
+            status = TaskStatus.FAILED.name,
+            retryCount = 0,
+            maxRetries = 3
+        )
+        val approval = ApprovalEntity(
+            id = "ap-worker-failed-ambiguous",
+            companyId = CompanySeeder.DEFAULT_COMPANY_ID,
+            requestedByEmployeeId = CompanySeeder.OWNER_ID,
+            actionType = "EXTERNAL_EMAIL",
+            title = "Approved external send",
+            justification = "Simulate a returned failure after an ambiguous side effect",
+            relatedTaskId = task.id,
+            status = "APPROVED",
+            executionStatus = "EXECUTING"
+        )
+        db.governanceDao().upsertApproval(approval)
+        db.taskDao().upsert(task.copy(
+            approvalId = approval.id,
+            approvalActionType = approval.actionType,
+            requiresApproval = true
+        ))
+
+        recordTaskExecutionWorkerFailure(
+            db = db,
+            taskId = task.id,
+            error = IllegalStateException("Connector returned an ambiguous failure"),
+            now = 1_800_000_000_100L
+        )
+
+        val blocked = db.taskDao().getById(task.id)!!
+        assertEquals(TaskStatus.BLOCKED.name, blocked.status)
+        assertEquals(0, blocked.retryCount)
+        assertTrue(db.governanceDao().getAllAuditLogs().any {
+            it.action == "APPROVED_ACTION_RECONCILIATION_REQUIRED" &&
+                it.targetId == task.id && it.severity == "CRITICAL"
+        })
+    }
+
 }
