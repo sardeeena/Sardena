@@ -798,7 +798,7 @@ class M2ExecutionIntegrityTest {
         recordTaskExecutionWorkerFailure(
             db = db,
             taskId = task.id,
-            error = IllegalStateException("Remote connector response was lost"),
+            error = IllegalStateException("Remote connector response was lost; Authorization: Bearer abcdefghijklmnop"),
             now = 1_800_000_000_000L
         )
 
@@ -811,6 +811,8 @@ class M2ExecutionIntegrityTest {
         }
         assertEquals("CRITICAL", audit.severity)
         assertTrue(audit.details.contains(approval.id))
+        assertFalse(audit.details.contains("abcdefghijklmnop"))
+        assertTrue(audit.details.contains("Bearer [REDACTED]"))
         assertEquals("EXECUTING", db.governanceDao().getApprovalById(approval.id)?.executionStatus)
     }
 
