@@ -11,9 +11,26 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.net.URI
+import java.net.InetAddress
+import java.net.UnknownHostException
 
 @RunWith(RobolectricTestRunner::class)
 class M8SecurityAndRedirectTest {
+
+    @Test
+    fun socketTimeDnsLookupRejectsMixedPublicAndPrivateAnswers() {
+        val dns = ProviderUrlValidator.safeDns(
+            allowLoopback = false,
+            dnsLookup = {
+                listOf(
+                    InetAddress.getByName("8.8.8.8"),
+                    InetAddress.getByName("192.168.1.10")
+                )
+            }
+        )
+        val error = runCatching { dns.lookup("provider.example") }.exceptionOrNull()
+        assertTrue("A mixed public/private DNS answer must be rejected at socket lookup", error is UnknownHostException)
+    }
 
     @Test
     fun crossOriginRedirectBlockedWithoutApiKey() {
